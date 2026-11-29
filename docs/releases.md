@@ -601,6 +601,38 @@ The heading takes the release number when it ships.
 - **The host node's own device share** (its `Vulkan0`, ... rows) shows under that node in an instance's `nodes`, like a worker's row; it used to be listed as unmatched. Host-side buffers stay in `host_memory`.
 - **Profile `description`**: optional free text, one line, at most 500 characters. Shown in `/api/config`, `/api/profiles`, `/api/models` and both UIs' profile lists. Changing only the description does not make a loaded model stale.
 
+## 0.1.11
+
+A programs release on a newer llama build (`potluck-llama-v0.2.0`, `ad6c1ede63013c58e321cd95322fa06d5eefc635`): the `inkling2_loop` model architecture is supported. No agent, wire, or configuration changes.
+
+### What is new
+
+- **A newer llama build** (`potluck-llama-v0.2.0`, commit `ad6c1ede63013c58e321cd95322fa06d5eefc635`): the `inkling2_loop` model architecture is supported. Potluck's `builds.json` now names this fork for both `llama` and `rpc-server`.
+
+### What does not change
+
+- **No agent release**: the agent binary and its behavior are unchanged. Agents that serve 0.1.10 continue to work (once the scheduler accepts them as 0.1.11).
+- **No wire changes**: the registration, heartbeat, and launch contracts are identical to 0.1.10.
+- **No configuration changes**: all settings remain the same.
+- **No database changes**: no schema migration is needed.
+
+### What changes without any setting
+
+- Every agent must be 0.1.11: 0.1.10 agents are refused with `agent_too_old` and update themselves; a Docker agent exits (75) and needs the image `potluck-agent:0.1.11`.
+- A 0.1.11 scheduler serves the 0.1.10 agent (same binary), so it refuses older agents and accepts its own 0.1.11 agent. Agents never downgrade.
+- The scheduler's llama-server and rpc-server now use `ad6c1ede` (`potluck-llama-v0.2.0`), which supports `inkling2_loop`.
+
+### What to do at the roll-out
+
+- Make `programs/0.1.11/` on the scheduler's host:
+  - `release.json`: `"release": "0.1.11"`, with `builds.llama` set to `ad6c1ede63013c58e321cd95322fa06d5eefc635` (the full commit as written for potluck-llama-v0.2.0).
+  - `agent/`: the 0.1.11 `potluck-agent-linux-amd64` (same binary as 0.1.10, copy it), `potluck-starter.sh` (unchanged, copy it), and `SHA256SUMS` over both.
+  - The platform folders (`linux-amd64-vulkan`, `linux-amd64-cuda`, ...) with the new `llama-server` and `rpc-server` binaries from the `potluck-llama-v0.2.0` fork, each with its updated `SHA256SUMS`.
+- Keep `programs/0.1.10/release.json` in place: stored needs without a recorded build are matched through the served release's `release.json`.
+- Build `potluck-agent:0.1.11` for the Docker laptop (deploy/agent/Dockerfile with the served binary) before the switch.
+- Start the 0.1.11 scheduler. The consoles are refused with `agent_too_old`, download 0.1.11 from the scheduler and come back; on the Docker node run `potluck-agent-setup --docker ...` again (or start the new image).
+- Check: `curl -s $H/api/nodes | jq '.nodes[] | {name, state, release}'` shows 0.1.11 everywhere, and `GET /api/needs` shows the same trusted count as before.
+
 ## 0.1.10
 
 An agent release on the same llama build as 0.1.9 (`03c9c28`): the scheduler code changes only to serve it, name its sha256 and refuse older agents.

@@ -53,8 +53,10 @@ package agentproto
 // Nvidia device's free figure from the Nvidia exporter at every heartbeat,
 // the setup script opening 50061, the same-release re-fetch
 // (RegisterAnswer.AgentSHA256), and --log-level debug naming the source of
-// allowed API calls. Release numbers compare by number: 0.1.9 < 0.1.10.
-const Release = "0.1.10"
+// allowed API calls. 0.1.11 is a programs release with a newer llama build
+// (potluck-llama-v0.2.0: ad6c1ede) that adds inkling2_loop support; no agent
+// or wire changes, and release numbers compare by number: 0.1.10 < 0.1.11.
+const Release = "0.1.11"
 
 // Ports, all fixed (agent contract section 3).
 const (
