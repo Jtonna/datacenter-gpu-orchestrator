@@ -157,17 +157,12 @@ export function runsColumn(d, r, res) {
   const set = patch => navigate('benchmarks', r.rest.length > 1 ? ['runs'] : r.rest, Object.assign({}, q, patch, { page: '' }), true);
   const models = [{ id: '', label: 'any' }].concat((catalog.models || []).filter(m => m.file).map(m => ({ id: m.file, label: m.name || m.file })));
   if (q.model && !models.some(m => m.id === q.model)) models.push({ id: q.model, label: modelName(q.model) });
-  const pillsHere = VIEWS.map(([id, label]) => {
-    if (id === show) {
-      return [id, label, ''];
-    }
-    return [id, label, viewHref(id)];
-  });
   return h('div', { class: 'bp-runsp' + (r.rest.length > 1 ? ' beside' : '') },
     h('div.bp-tools', { role: 'group', 'aria-label': 'Views and filters' },
-      h('div.zpills', { role: 'group', 'aria-label': 'Show' }, pillsHere.map(([id, label, href]) => id === show
-        ? h('button.fc.on', { type: 'button', 'aria-pressed': 'true', 'data-view': id }, label)
-          : h('button.fc', { type: 'button', 'aria-pressed': 'false', 'data-view': id, onclick: () => setQuery({ show: id }) }, label))),
+      // the views as pills, the Zones page's (.zpills, .fc); each one a link, so it opens in a new tab too
+      h('div.zpills', { role: 'group', 'aria-label': 'Views' }, VIEWS.map(([id, label]) => id === show
+        ? h('a.fc.on', { href: viewHref(id), 'aria-current': 'page', 'data-view': id }, label)
+        : h('a.fc', { href: viewHref(id), 'data-view': id }, label))),
       h('span.grow'),
       show === 'runs' ? [
         filterSelect('Kind', KINDS, q.kind || '', v => set({ kind: v })),

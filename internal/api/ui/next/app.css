@@ -946,6 +946,8 @@ table.runs{width:100%;border-collapse:collapse;position:relative} /* relative: a
 .pop::before{content:"";position:absolute;left:-6px;top:var(--arrow-y);width:10px;height:10px;background:#fff;border-left:1px solid #c5cec9;border-bottom:1px solid #c5cec9;transform:rotate(45deg)}
 /* Zones (Zones-Fleet and its boards; views/zones.js) */
 .zpills{display:flex;align-items:center;gap:12px;height:34px;flex:none}
+a.fc{display:inline-flex;align-items:center;text-decoration:none}
+.bp-runsp .zpills{height:auto;min-height:34px;flex-wrap:wrap;gap:8px;flex:0 1 auto;min-width:0}
 .zfleet{background:#fff;border:1px solid #dfe5e1;border-radius:12px;box-sizing:border-box;min-width:0;display:flex;flex-direction:column;overflow:hidden;min-height:calc(100vh - 88px)}
 .ztools{display:flex;align-items:center;gap:8px;height:48px;flex:none;padding:0 14px}
 .ztools-r{margin-left:auto;display:flex;gap:8px;align-items:center}
