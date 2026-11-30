@@ -126,6 +126,17 @@ type needOp struct {
 	host  *needstore.HostOverhead
 	dev   *needstore.DeviceOverhead // one node's measured per-device overhead (deviceoverhead.go)
 	drop  bool                      // with dev: delete that row instead
+	// projection.go: a projection to write, the key of one to delete, or a
+	// node's measured residual (shape "" for a residual: it is per node)
+	proj    *needstore.Projection
+	projDel string
+	resid   *needstore.Residual
+}
+
+// shapeDelete: op deletes every row of its shape (rec, host, dev and the
+// projection fields all unset).
+func (op needOp) shapeDelete() bool {
+	return op.rec == nil && op.host == nil && op.dev == nil && op.proj == nil && op.projDel == "" && op.resid == nil
 }
 
 // key is what the writer merges ops by: the shape, and the device count of
@@ -136,6 +147,15 @@ func (op needOp) key() string {
 	}
 	if op.dev != nil {
 		return fmt.Sprintf("%s\x00device\x00%s\x00%d", op.shape, op.dev.Node, op.dev.Devices)
+	}
+	if op.proj != nil {
+		return op.shape + "\x00projection\x00" + op.proj.Key
+	}
+	if op.projDel != "" {
+		return op.shape + "\x00projection\x00" + op.projDel
+	}
+	if op.resid != nil {
+		return "\x00residual\x00" + op.resid.Node + "\x00" + op.resid.LlamaBuild
 	}
 	if op.rec == nil {
 		return op.shape
@@ -180,6 +200,7 @@ func (c *schedCore) dropLearned(shape, name, why string) {
 	delete(c.learned, shape)
 	c.forgetHostOverheads(shape)   // hostoverhead.go
 	c.forgetDeviceOverheads(shape) // deviceoverhead.go
+	c.forgetProjections(shape)     // projection.go
 	if c.persist {
 		c.needOps = append(c.needOps, needOp{shape: shape})
 	}
@@ -212,6 +233,7 @@ func (c *schedCore) restoreNeeds(st NeedStore) {
 	}
 	c.restoreHostOverheads(st)   // hostoverhead.go
 	c.restoreDeviceOverheads(st) // deviceoverhead.go
+	c.restoreProjections(st)     // projection.go
 	restored, used := 0, 0
 	for _, r := range recs {
 		c.putLearned(learnedFromRecord(r))
@@ -258,6 +280,7 @@ func learnedFromRecord(r needstore.Record) *learnedNeed {
 // size (the file was replaced under the same name). Called when the
 // provider's figure is (re)computed.
 func (c *schedCore) checkModelBytes(p *core.Profile, base NeedInfo) {
+	c.dropOtherModelProjections(p, base.FileBytes) // projection.go
 	for _, l := range c.learnedOf(p) {
 		if l.modelBytes > 0 && base.FileBytes > 0 && l.modelBytes != base.FileBytes {
 			c.dropLearned(shapeOf(p), p.Name, fmt.Sprintf("the model file is %d bytes, it was %d when measured", base.FileBytes, l.modelBytes))
@@ -294,6 +317,7 @@ func (c *schedCore) forgetNeed(name string) (bool, error) {
 	delete(c.warnedLow, name)
 	hadHost := c.forgetHostOverheads(shape)             // hostoverhead.go
 	hadHost = c.forgetDeviceOverheads(shape) || hadHost // deviceoverhead.go
+	hadHost = c.forgetProjections(shape) || hadHost     // projection.go
 	if c.persist {
 		c.needOps = append(c.needOps, needOp{shape: shape})
 	}
@@ -327,6 +351,18 @@ func applyNeedOps(st NeedStore, ops []needOp, log *slog.Logger) {
 		case op.dev != nil:
 			if ds, ok := st.(DeviceOverheadStore); ok {
 				err = ds.PutDevice(*op.dev)
+			}
+		case op.proj != nil:
+			if ps, ok := st.(ProjectionStore); ok {
+				err = ps.PutProjection(*op.proj)
+			}
+		case op.projDel != "":
+			if ps, ok := st.(ProjectionStore); ok {
+				err = ps.DeleteProjection(op.projDel)
+			}
+		case op.resid != nil:
+			if ps, ok := st.(ProjectionStore); ok {
+				err = ps.PutResidual(*op.resid)
 			}
 		case op.rec == nil:
 			err = st.Delete(op.shape)
@@ -377,9 +413,9 @@ func (w *needWriter) queue(ops []needOp) {
 		w.mu.Lock()
 		defer supervise.Unlocked("scheduler", w.mu.Unlock)
 		for _, op := range ops {
-			if op.rec == nil && op.host == nil && op.dev == nil { // a delete of the shape makes its queued writes moot
+			if op.shapeDelete() { // a delete of the shape makes its queued writes moot
 				for k, q := range w.pending {
-					if q.shape == op.shape && (q.rec != nil || q.host != nil || q.dev != nil) {
+					if q.shape == op.shape && !q.shapeDelete() {
 						delete(w.pending, k)
 						w.order = slices.DeleteFunc(w.order, func(o string) bool { return o == k })
 					}

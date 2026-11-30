@@ -368,6 +368,10 @@ type nodeState struct {
 	// model_source_unreachable; the node is not used until then (agents.go).
 	agentHold time.Time
 
+	// projecting is the job of the projection pass that runs on the node
+	// (projpass.go); 0 when none. Such a node is not free.
+	projecting uint64
+
 	// lastFile is the model file of the last load that became ready on the
 	// node; "" when none since the scheduler started. Used only to word the
 	// reload-from-cache line (reloadcache.go, CacheFlag).
@@ -501,6 +505,9 @@ type schedCore struct {
 	// preferMargin: the per-node margin counts as part of what a placement
 	// must hold, for the try that prefers placements meeting it (tight.go).
 	preferMargin bool
+
+	// proj is the node memory projections (projection.go).
+	proj projState
 }
 
 func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build instance.BuildOptions, log *slog.Logger) *schedCore {

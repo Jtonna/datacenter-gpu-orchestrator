@@ -1,0 +1,360 @@
+package scheduler
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
+)
+
+// Projected per-node memory (docs/design/projected-node-memory.md). For a
+// placement of two or more nodes with no trusted per-node figures of its
+// own, llama.cpp's llama-fit-params, run with the host's real arguments plus
+// --fit-print on, says what each device takes: model, context and compute
+// MiB. That projection becomes a per-node basis of its own, BasisProjected,
+// below every figure a real load measured (peaks, learned per-node figures)
+// and above the estimate (need x split fraction).
+//
+// This file keeps the projections: their key, trust, restore, forget and
+// store writes. projshares.go turns one into per-node shares; projpass.go
+// runs the tool; projresidual.go measures the device runtime beyond it.
+//
+// Any doubt keeps today's estimate: the setting off, a scope this version
+// does not cover, the tool missing or of another build, a failed or
+// implausible run, a row of another llama build or model file.
+
+// BasisProjected is a reserved figure from a projection (reserve.go).
+const BasisProjected = "projected"
+
+// projRow is one projection, of this run or restored at start.
+type projRow struct {
+	needstore.Projection
+	restored bool
+}
+
+// projFail is a failed projection of one key, kept in memory only: no new
+// run for that key until the llama build, the model file or the
+// arguments change (each changes the key) or the shape is forgotten.
+type projFail struct {
+	shape  string
+	reason string
+	at     time.Time
+}
+
+// projState is what the core keeps about projections.
+type projState struct {
+	bin, build, toolErr string // fit_params_bin, its llama build, and why it cannot be used ("" when it can)
+
+	rows      map[string]*projRow     // by key
+	failed    map[string]projFail     // by key
+	passes    map[uint64]*projPass    // running passes by job (projpass.go)
+	residuals map[residKey]*hostOH    // measured device runtime by node and build (projresidual.go)
+	stateOf   map[string]projectionAt // profile -> its last pass outcome, for the plan
+}
+
+// residKey is a residual's key: the node and the llama build.
+type residKey struct {
+	node  core.NodeID
+	build string
+}
+
+// projPass is one running projection: short worker launches on the
+// placement's remote nodes (no expect_mib), the tool, then their stop.
+type projPass struct {
+	job     uint64
+	profile string
+	nodes   []core.NodeID
+	in      projInput
+	started time.Time
+}
+
+// projectionAt is the outcome of a profile's last pass.
+type projectionAt struct {
+	state, reason string
+	at            time.Time
+}
+
+// ProjectionStore keeps projections and residuals (needstore.Store). A
+// NeedStore without it keeps them for the run only.
+type ProjectionStore interface {
+	AllProjection() ([]needstore.Projection, []needstore.Skipped, error)
+	PutProjection(needstore.Projection) error
+	DeleteProjection(key string) error
+	AllResidual() ([]needstore.Residual, error)
+	PutResidual(needstore.Residual) error
+}
+
+// projectionOn: node_memory_projection is not off.
+func (c *schedCore) projectionOn() bool {
+	m := c.cfg.Defaults.NodeMemoryProjection
+	return m != "" && m != config.ProjectionOff
+}
+
+// toolReady says why the tool cannot be used now, or "".
+func (c *schedCore) toolReady() string {
+	switch {
+	case c.proj.toolErr != "":
+		return c.proj.toolErr
+	case c.proj.bin == "" || c.proj.build == "":
+		return "llama-fit-params was not checked at start"
+	case !c.buildsAgree(c.proj.build):
+		return fmt.Sprintf("llama-fit-params is llama build %s, not the build the host program and the served release agree on", c.proj.build)
+	}
+	return ""
+}
+
+// projectionScope says why placement pl of p is outside what this version
+// projects, or "": agents membership, a llama profile on two or more nodes,
+// hosted on the scheduler's machine, with a split that does not follow live
+// budgets; node_memory_projection forced takes forced placements only.
+func (c *schedCore) projectionScope(p *core.Profile, pl core.Placement) string {
+	switch {
+	case !c.projectionOn():
+		return "node_memory_projection is off"
+	case !c.agents:
+		return "only agents membership is projected"
+	case p.Kind != core.KindLlama:
+		return "only a llama profile is projected"
+	case len(pl.Nodes) < 2:
+		return "a single node needs no projection"
+	case hostOf(p, pl) != "":
+		return "a host on a node is not projected in this version: the host process runs there and builds its own command line"
+	case c.cfg.Defaults.NodeMemoryProjection == config.ProjectionForced && len(p.ForceNodes) == 0:
+		return "node_memory_projection is forced and the profile has no force_nodes"
+	case !fixedSplit(p, pl):
+		return "the split follows the nodes' live budgets, so it is not known before the load (set tensor_split, or use stable placement)"
+	}
+	return ""
+}
+
+// fixedSplit: pl's split weights do not follow live budgets (instance
+// splitWeights): an explicit split, the profile's, or steady split weights.
+func fixedSplit(p *core.Profile, pl core.Placement) bool {
+	if len(pl.TensorSplit) > 0 || len(p.TensorSplit) > 0 {
+		return true
+	}
+	for _, n := range pl.Nodes {
+		if n.SplitMiB <= 0 {
+			return false
+		}
+	}
+	return len(pl.Nodes) > 1
+}
+
+// projKeyDoc is everything that changes a projection's answer; the key is
+// its hash.
+type projKeyDoc struct {
+	Shape      string   `json:"shape"`
+	Nodes      []string `json:"nodes"` // device order
+	Argv       []string `json:"argv"`  // without the program; the model path relative, the RPC list as node ids
+	Env        []string `json:"env"`
+	LlamaBuild string   `json:"llama_build"`
+	ModelBytes int64    `json:"model_bytes"`
+}
+
+// projInput is what one run of the tool for p on pl needs, and its key.
+type projInput struct {
+	key     string
+	keyDoc  json.RawMessage
+	shape   string
+	argv    []string // as run, with the program
+	stored  []string // argv as stored and keyed
+	env     []string
+	devices []string
+	bytes   int64
+}
+
+// projectionInput builds the run of the tool for p on pl and its key.
+// modelBytes is the model file's size. An error says why there is none.
+func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelBytes int64) (projInput, error) {
+	bin := c.proj.bin
+	if bin == "" {
+		bin = c.cfg.Defaults.FitParamsBin
+	}
+	argv, devices, err := instance.ProjectArgs(*p, pl, c.build, bin)
+	if err != nil {
+		return projInput{}, err
+	}
+	if modelBytes <= 0 {
+		return projInput{}, fmt.Errorf("the model file's size is not known")
+	}
+	in := projInput{shape: shapeOf(p), argv: argv, devices: devices, bytes: modelBytes,
+		env: append(instance.ChildEnvOverrides(*p, pl), c.projectionFileLoadEnv(pl)...)}
+	var remotes []string
+	ids := make([]string, len(pl.Nodes))
+	for i, n := range pl.Nodes {
+		ids[i] = string(n.ID)
+		if !n.Local {
+			remotes = append(remotes, string(n.ID))
+		}
+	}
+	in.stored = slices.Clone(argv[1:])
+	for i := 0; i+1 < len(in.stored); i++ {
+		switch in.stored[i] {
+		case "--model":
+			in.stored[i+1] = p.Model
+		case "--rpc":
+			in.stored[i+1] = strings.Join(remotes, ",")
+		}
+	}
+	doc, err := json.Marshal(projKeyDoc{Shape: in.shape, Nodes: ids, Argv: in.stored, Env: in.env, LlamaBuild: c.llamaBuild, ModelBytes: modelBytes})
+	if err != nil {
+		return projInput{}, err
+	}
+	sum := sha256.Sum256(doc)
+	in.key, in.keyDoc = hex.EncodeToString(sum[:]), doc
+	return in, nil
+}
+
+// projectionFileLoadEnv is the host child's LLAMA_RPC_FILE_LOAD for a load
+// with agent workers on pl (rpcFileLoadEnv), which the tool gets too.
+func (c *schedCore) projectionFileLoadEnv(pl core.Placement) []string {
+	for _, n := range pl.Nodes {
+		if !n.Local {
+			if c.cfg.Defaults.WorkerModelDir {
+				return []string{EnvRPCFileLoad + "=required"}
+			}
+			return []string{EnvRPCFileLoad + "=0"}
+		}
+	}
+	return nil
+}
+
+// projectionFor is the trusted projection of p on pl and its input, or why
+// there is none. A row of another llama build is ignored (it neither raises
+// nor lowers); so is one whose devices do not name pl's nodes in order.
+func (c *schedCore) projectionFor(p *core.Profile, pl core.Placement, modelBytes int64) (*projRow, projInput, string) {
+	if why := c.projectionScope(p, pl); why != "" {
+		return nil, projInput{}, why
+	}
+	in, err := c.projectionInput(p, pl, modelBytes)
+	if err != nil {
+		return nil, in, err.Error()
+	}
+	row := c.proj.rows[in.key]
+	if row == nil {
+		return nil, in, "no projection for this node set and split yet"
+	}
+	d := row.Doc
+	if !c.buildsAgree(d.LlamaBuild) {
+		return nil, in, fmt.Sprintf("the projection is of llama build %s, not the one in use", d.LlamaBuild)
+	}
+	if d.ModelBytes != modelBytes || len(d.Devices) != len(pl.Nodes) {
+		return nil, in, "the projection is of another model file or device count"
+	}
+	for i, dev := range d.Devices {
+		if dev.Node != string(pl.Nodes[i].ID) {
+			return nil, in, "the projection names other nodes"
+		}
+	}
+	return row, in, ""
+}
+
+// putProjection keeps row and queues it for the store.
+func (c *schedCore) putProjection(row *projRow) {
+	if c.proj.rows == nil {
+		c.proj.rows = map[string]*projRow{}
+	}
+	c.proj.rows[row.Key] = row
+	delete(c.proj.failed, row.Key)
+	c.changed = true
+	if c.persist {
+		pr := row.Projection
+		c.needOps = append(c.needOps, needOp{shape: row.Shape, proj: &pr})
+	}
+}
+
+// restoreProjections reads the stored projections and residuals
+// (restoreNeeds). A store that cannot be read only warns.
+func (c *schedCore) restoreProjections(st NeedStore) {
+	ps, ok := st.(ProjectionStore)
+	if !ok {
+		return
+	}
+	rows, skipped, err := ps.AllProjection()
+	if err != nil {
+		c.log.Warn("stored node memory projections cannot be read; split loads are planned on the estimate until projected again", "err", err)
+	}
+	if len(skipped) > 0 {
+		c.log.Warn("some stored node memory projections were ignored", "count", len(skipped))
+	}
+	for _, r := range rows {
+		if c.proj.rows == nil {
+			c.proj.rows = map[string]*projRow{}
+		}
+		c.proj.rows[r.Key] = &projRow{Projection: r, restored: true}
+	}
+	res, err := ps.AllResidual()
+	if err != nil {
+		c.log.Warn("stored projection residuals cannot be read; projected loads plan with device_overhead_mib", "err", err)
+	}
+	for _, r := range res {
+		if c.proj.residuals == nil {
+			c.proj.residuals = map[residKey]*hostOH{}
+		}
+		c.proj.residuals[residKey{core.NodeID(r.Node), r.LlamaBuild}] = &hostOH{HostOverhead: r, restored: true}
+	}
+	if len(rows)+len(res) > 0 {
+		c.log.Info("node memory projections restored", "projections", len(rows), "residuals", len(res))
+	}
+}
+
+// forgetProjections drops shape's projections and failed runs in memory
+// (the store's rows go with the shape's delete); it reports whether there
+// were any.
+func (c *schedCore) forgetProjections(shape string) bool {
+	had := false
+	for k, r := range c.proj.rows {
+		if r.Shape == shape {
+			delete(c.proj.rows, k)
+			had = true
+		}
+	}
+	for k, f := range c.proj.failed {
+		if f.shape == shape {
+			delete(c.proj.failed, k)
+			had = true
+		}
+	}
+	if had {
+		c.changed = true
+	}
+	return had
+}
+
+// dropOtherModelProjections drops p's projections of a model file of
+// another size than bytes (checkModelBytes), in memory and in the store.
+func (c *schedCore) dropOtherModelProjections(p *core.Profile, bytes int64) {
+	if bytes <= 0 {
+		return
+	}
+	shape := shapeOf(p)
+	for k, r := range c.proj.rows {
+		if r.Shape == shape && r.Doc.ModelBytes != bytes {
+			delete(c.proj.rows, k)
+			c.changed = true
+			if c.persist {
+				c.needOps = append(c.needOps, needOp{shape: shape, projDel: k})
+			}
+			c.log.Info("node memory projection dropped: the model file changed", "profile", p.Name, "was_bytes", r.Doc.ModelBytes, "now_bytes", bytes)
+		}
+	}
+}
+
+// hasProjections: shape has projections in memory.
+func (c *schedCore) hasProjections(shape string) bool {
+	for _, r := range c.proj.rows {
+		if r.Shape == shape {
+			return true
+		}
+	}
+	return false
+}
