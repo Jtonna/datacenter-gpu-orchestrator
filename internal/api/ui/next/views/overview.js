@@ -318,7 +318,10 @@ registerView({
 
     function header(p) {
       return h('div.ov-head', { key: 'head' },
-        segmented(PERIODS, p.period, id => setQuery({ period: id === layout().period ? '' : id, date: r.query.date }), 'Period'),
+        // a switch from a period that holds now lands on the one of the new period that holds now: the date
+        // in the address is kept only while looking at the past (a Month that holds today, opened with an
+        // older date, must not hand Day that older day)
+        segmented(PERIODS, p.period, id => setQuery({ period: id === layout().period ? '' : id, date: p.current ? '' : r.query.date }), 'Period'),
         p.period === 'all' ? null : dateStepper({
           label: p.label, value: p.date, max: ymd(Date.now()),
           prevLabel: 'Previous ' + p.period, nextLabel: 'Next ' + p.period,
