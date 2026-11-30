@@ -604,6 +604,26 @@ type PlanMemory struct {
 	// decide.
 	Decides bool
 	Note    string
+	// Projection says whether the rows are projected by llama-fit-params
+	// and, when not, why (projection.go); nil with
+	// defaults.node_memory_projection off.
+	Projection *PlanProjection
+}
+
+// PlanProjection is the node memory projection of a plan.
+type PlanProjection struct {
+	// State: used, none, not_run, running, failed or untrusted.
+	State string
+	// Reason says why a projection is not used ("" when it is).
+	Reason string `view:"omitempty"`
+	// MeasuredAt, LlamaBuild and ToolMS describe the run used, or the
+	// failed one.
+	MeasuredAt time.Time `view:"omitempty"`
+	LlamaBuild string    `view:"omitempty"`
+	ToolMS     int64     `view:"omitempty"`
+	// HostModelMiB is what llama.cpp projects for the model in the host
+	// process's own memory.
+	HostModelMiB int `view:"omitempty"`
 }
 
 // PlanMemoryNode is one node of PlanMemory. AvailableMiB is the figure the
@@ -648,6 +668,15 @@ type PlanMemoryNode struct {
 	DeviceOverheadMiB        int       `view:"omitempty"`
 	DeviceOverheadSource     string    `view:"omitempty"`
 	DeviceOverheadMeasuredAt time.Time `view:"omitempty"`
+	// On a row of basis projected: the model, context and compute buffers
+	// llama.cpp projects on the node and the device runtime added (the
+	// node's measured residual or device_overhead_mib, RuntimeSource);
+	// absent on any other row (projshares.go).
+	ProjectedModelMiB   int    `view:"omitempty"`
+	ProjectedContextMiB int    `view:"omitempty"`
+	ProjectedComputeMiB int    `view:"omitempty"`
+	RuntimeMiB          int    `view:"omitempty"`
+	RuntimeSource       string `view:"omitempty"`
 	// SpareMiB is AvailableMiB - WillTakeMiB: what the node keeps beyond
 	// the load before the margin. Tight: the node holds the load without
 	// its margin only (0 <= spare < margin; tight.go), short of the margin

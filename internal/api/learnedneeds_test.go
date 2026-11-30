@@ -187,3 +187,34 @@ func TestNeedsListsDeviceOverheads(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// GET /api/needs has no projection part with node_memory_projection off
+// (the default), and the part's rows have their documented fields.
+func TestNeedsProjectionOnlyWhenOn(t *testing.T) {
+	e, _, _ := cfgEnv(t)
+	code, got := e.cdo("GET", "/api/needs", "", nil)
+	if _, ok := got["projection"]; code != 200 || ok {
+		t.Fatalf("%d projection %v with the setting off", code, got["projection"])
+	}
+	b, _ := json.Marshal(jsonView(scheduler.NeedsProjection{Setting: "forced", ToolBin: "llama-fit-params", ToolBuild: "aaaaaaa1",
+		Projections: []scheduler.ProjectionRow{{Key: "k", Profile: "m", Nodes: []string{"a", "b"},
+			Devices: []scheduler.ProjectionRowDevice{{Name: "RPC0", Node: "a", ModelMiB: 1}}}},
+		Residuals: []scheduler.ResidualRow{{Node: "a", LlamaBuild: "aaaaaaa1", MiB: 188}}}))
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	for _, k := range []string{"setting", "tool_bin", "tool_build", "tool_problem", "projections", "residuals"} {
+		if _, ok := m[k]; !ok {
+			t.Errorf("no %q in %s", k, b)
+		}
+	}
+	p := m["projections"].([]any)[0].(map[string]any)
+	for _, k := range []string{"key", "profile", "devices", "nodes", "llama_build", "model_bytes", "measured_at", "tool_ms", "argv", "trusted", "host_model_mib"} {
+		if _, ok := p[k]; !ok {
+			t.Errorf("no %q in projection row %v", k, p)
+		}
+	}
+	r := m["residuals"].([]any)[0].(map[string]any)
+	if r["mib"] != float64(188) || r["llama_build"] != "aaaaaaa1" {
+		t.Fatalf("residual row %v", r)
+	}
+}

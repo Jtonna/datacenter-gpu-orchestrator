@@ -147,13 +147,17 @@ func (s *Server) handleNeeds(w http.ResponseWriter, r *http.Request) {
 	for _, d := range doc.DeviceOverheads {
 		devices = append(devices, deviceOverheadJSON(d))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"needs": out, "host_build": doc.HostBuild, "release": doc.Release,
+	body := map[string]any{"needs": out, "host_build": doc.HostBuild, "release": doc.Release,
 		"served_build": doc.ServedBuild, "host_overheads": hosts, "host_overhead_setting_mib": doc.HostOverheadSettingMiB,
 		"host_overhead_setting_only": doc.HostOverheadSettingOnly,
 		"device_overheads":           devices, "device_overhead_setting_mib": doc.DeviceOverheadSettingMiB,
 		"device_overhead_setting_only": doc.DeviceOverheadSettingOnly,
 		"derivation_check":             map[string]any{"tolerance_mib": doc.DeriveToleranceMiB, "pairs": pairs},
-		"peak_cycles":                  s.peaks.viewWith(s.profileShapes())}) // peakcycles.go: collected only
+		"peak_cycles":                  s.peaks.viewWith(s.profileShapes())} // peakcycles.go: collected only
+	if doc.Projection != nil { // node_memory_projection on: the projections and runtime residuals
+		body["projection"] = jsonView(doc.Projection)
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 // profileShapes is the set of shapes the profiles in force have

@@ -310,6 +310,18 @@ type NeedsDoc struct {
 	DeviceOverheads           []HostOverheadRow
 	DeviceOverheadSettingMiB  int
 	DeviceOverheadSettingOnly bool
+	// Projection is the node memory projections and the measured device
+	// runtime residuals (projplan.go); nil with
+	// defaults.node_memory_projection off.
+	Projection *NeedsProjection
+}
+
+// NeedsProjection is the projection part of NeedsDoc.
+type NeedsProjection struct {
+	Setting                         string
+	ToolBin, ToolBuild, ToolProblem string
+	Projections                     []ProjectionRow
+	Residuals                       []ResidualRow
 }
 
 // learnedRows lists every measurement, by shape and device count.

@@ -933,7 +933,7 @@ func (s *Scheduler) Needs(ctx context.Context) (NeedsDoc, error) {
 			HostOverheads: c.hostOverheadRows(), HostOverheadSettingMiB: max(c.cfg.Defaults.HostOverheadMiB, 0),
 			HostOverheadSettingOnly: c.cfg.Defaults.HostOverheadSettingOnly,
 			DeviceOverheads:         c.deviceOverheadRows(), DeviceOverheadSettingMiB: max(c.cfg.Defaults.DeviceOverheadMiB, 0),
-			DeviceOverheadSettingOnly: c.cfg.Defaults.DeviceOverheadSettingOnly}
+			DeviceOverheadSettingOnly: c.cfg.Defaults.DeviceOverheadSettingOnly, Projection: c.needsProjection()}
 	})
 }
 

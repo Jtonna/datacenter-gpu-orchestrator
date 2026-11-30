@@ -563,6 +563,19 @@ func (c *schedCore) nodeReservation(id core.NodeID, n core.Node, s *NodeStatus) 
 // planNote explains the weights and context split of the memory section.
 const planNote = "weights are the model file's share by the split fraction; context is the rest of the share (KV cache, compute buffers, device overhead); will_take adds the fill reserve, or is the stored peak when that is higher"
 
+// planNoteProjected is planNote for rows projected by llama-fit-params.
+const planNoteProjected = "weights are the model buffer llama.cpp projects on the node for this node set and split; context is its context and compute buffers plus the device runtime (projected_*_mib, runtime_mib); will_take adds the fill reserve, or is the stored peak when that is higher"
+
+// projectedWords names the projection in a refusal whose rows use it.
+func projectedWords(rows []PlanMemoryNode) string {
+	for _, r := range rows {
+		if r.Basis == BasisProjected {
+			return "; per-node figures projected by llama-fit-params for this node set and split"
+		}
+	}
+	return ""
+}
+
 // gateOn: a reservation setting is on, so every placement is held to the
 // memory rows (reserveGate); with the defaults the old rules decide alone.
 func (c *schedCore) gateOn() bool { return c.newRules() || c.cfg.Defaults.PlacementUsesReserved }
@@ -589,6 +602,10 @@ func (c *schedCore) memoryRows(p *core.Profile, pl core.Placement, freed map[str
 		e.HostOverheadMiB = r.Host - e.HostMemoryMiB
 		if h := hostOf(p, pl); h != "" && h == pn.ID {
 			_, e.HostOverheadSource, e.HostOverheadMeasuredAt = c.hostOverheadOf(p, pn.ID, len(pl.Nodes)) // hostoverhead.go
+		}
+		if r.Proj != nil { // projshares.go
+			e.ProjectedModelMiB, e.ProjectedContextMiB, e.ProjectedComputeMiB = r.Proj.model, r.Proj.context, r.Proj.compute
+			e.RuntimeMiB, e.RuntimeSource = r.Proj.runtime, r.Proj.runtimeSrc
 		}
 		if r.Basis == BasisEstimated { // deviceoverhead.go: the per-device overhead in this row's figures
 			e.DeviceOverheadMiB, e.DeviceOverheadSource, e.DeviceOverheadMeasuredAt = c.deviceOverheadOf(p, pn.ID, len(pl.Nodes))
@@ -636,9 +653,9 @@ func (c *schedCore) reserveGate(p *core.Profile, pl core.Placement, victims []st
 	}
 	if node, by := c.rowsShort(rows); by > 0 {
 		if !c.marginCounts() {
-			return fmt.Sprintf("memory reservation: short by %d MiB on %s even without the margin (weights + context + fill reserve above what it has, the headroom kept)", by, node)
+			return fmt.Sprintf("memory reservation: short by %d MiB on %s even without the margin (weights + context + fill reserve above what it has, the headroom kept)", by, node) + projectedWords(rows)
 		}
-		return fmt.Sprintf("memory reservation: node %s would be short by %d MiB (weights + context + fill reserve + margin above what it has)", node, by)
+		return fmt.Sprintf("memory reservation: node %s would be short by %d MiB (weights + context + fill reserve + margin above what it has)", node, by) + projectedWords(rows)
 	}
 	return ""
 }
@@ -680,6 +697,12 @@ func (c *schedCore) planMemory(p *core.Profile, placed *core.Placement, victims 
 		return nil
 	}
 	m.Nodes = rows
+	if c.projectionOn() { // projection.go: nil with the setting off
+		m.Projection = c.planProjection(p, pl, rows)
+		if m.Projection.State == ProjectionUsed {
+			m.Note = strings.Replace(m.Note, planNote, planNoteProjected, 1)
+		}
+	}
 	m.ShortNode, m.ShortfallMiB = c.rowsShort(rows)
 	m.Fits = !m.Hypothetical && m.ShortfallMiB == 0
 	m.TightFit = len(c.markTight(m.Nodes)) > 0 && m.Fits
