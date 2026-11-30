@@ -90,6 +90,20 @@ type Programs struct {
 	// HostErr why it could not be read or why it is not the release's build.
 	HostBuild string
 	HostErr   string
+	// FitParamsBin is the llama-fit-params program (fit_params_bin), checked
+	// at start like the host program: FitParamsBuild is its commit, and
+	// FitParamsErr why it cannot be read or is not the release's build (the
+	// scheduler's projection is then unavailable; nothing else changes).
+	FitParamsBin   string
+	FitParamsBuild string
+	FitParamsErr   string
+}
+
+// FitParamsTool is the llama-fit-params program checked at start: its path,
+// its build, and why it cannot be used ("" when it can).
+func (p *Pool) FitParamsTool() (bin, build, problem string) {
+	pr := p.o.Programs
+	return pr.FitParamsBin, pr.FitParamsBuild, pr.FitParamsErr
 }
 
 // Options configure a Pool.

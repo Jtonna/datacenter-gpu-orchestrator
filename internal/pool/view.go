@@ -694,6 +694,17 @@ func (p *Pool) ReleaseStatus() map[string]any {
 	if pr.HostErr != "" {
 		m["host_build_error"] = pr.HostErr
 	}
+	// The projection's tool, shown only while node_memory_projection is on.
+	if c := p.o.Config; c != nil && c() != nil && c().Defaults.NodeMemoryProjection != config.ProjectionOff && c().Defaults.NodeMemoryProjection != "" {
+		fp := map[string]any{"bin": pr.FitParamsBin, "available": pr.FitParamsErr == "" && pr.FitParamsBuild != ""}
+		if pr.FitParamsBuild != "" {
+			fp["build"] = pr.FitParamsBuild
+		}
+		if pr.FitParamsErr != "" {
+			fp["error"] = pr.FitParamsErr
+		}
+		m["fit_params"] = fp
+	}
 	return m
 }
 

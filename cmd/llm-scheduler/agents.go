@@ -77,7 +77,34 @@ func loadPrograms(ctx context.Context, cfg *config.Config, log *slog.Logger) poo
 	if pr.HostErr != "" {
 		log.Error("same-build rule: loads are refused", "server_bin", cfg.Defaults.ServerBin, "reason", pr.HostErr)
 	}
+	pr.FitParamsBin = cfg.Defaults.FitParamsBin
+	pr.FitParamsBuild, pr.FitParamsErr = fitParamsCheck(ctx, cfg.Defaults.FitParamsBin, rel.Builds["llama"])
+	if cfg.Defaults.NodeMemoryProjection != config.ProjectionOff {
+		if pr.FitParamsErr != "" {
+			log.Warn("node memory projection is unavailable; split loads are planned on the estimate", "fit_params_bin", cfg.Defaults.FitParamsBin, "reason", pr.FitParamsErr)
+		} else {
+			log.Info("node memory projection tool checked", "fit_params_bin", cfg.Defaults.FitParamsBin, "llama_build", pr.FitParamsBuild)
+		}
+	}
 	return pr
+}
+
+// fitParamsCheck runs llama-fit-params' --version and compares its commit
+// with the release's llama build: a projection by another build describes
+// another program. A problem leaves the projection unavailable.
+func fitParamsCheck(ctx context.Context, bin, want string) (got, problem string) {
+	if bin == "" {
+		return "", "fit_params_bin is empty"
+	}
+	got, err := release.HostBuild(ctx, bin)
+	if err != nil {
+		return "", fmt.Sprintf("the build of %s cannot be read: %v", bin, err)
+	}
+	if !release.SameCommit(got, want) {
+		return got, fmt.Sprintf("%s is llama build %s, but release %s serves build %s; a projection must come from the served build",
+			bin, got, potluckRelease, want)
+	}
+	return got, ""
 }
 
 // hostBuildCheck runs the host program's --version and compares its commit
