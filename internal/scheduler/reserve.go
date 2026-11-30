@@ -313,6 +313,7 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 // is measured against it (measured use, peaks).
 func (c *schedCore) recordBaseFree(in *inst) {
 	in.baseFree = map[core.NodeID]int{}
+	in.baseAvail = map[core.NodeID]int{}
 	in.baseUnsettled = map[core.NodeID]bool{}
 	for _, pn := range in.placement.Nodes {
 		if c.unsettledBase(pn.ID) {
@@ -320,6 +321,9 @@ func (c *schedCore) recordBaseFree(in *inst) {
 		}
 		if n, ok := c.raw[pn.ID]; ok && !n.FreeUnknown {
 			in.baseFree[pn.ID] = n.FreeMiB
+		}
+		if n, ok := c.raw[pn.ID]; ok && n.SharedMemory && n.MemAvailableMiB > 0 {
+			in.baseAvail[pn.ID] = n.MemAvailableMiB
 		}
 	}
 	in.planned, _ = c.reservedShares(in.prof, in.placement) // peakcycle.go: reported only

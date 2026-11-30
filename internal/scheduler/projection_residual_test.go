@@ -15,7 +15,16 @@ import (
 // compute on each node, 96 MiB of the 4096 MiB file on the host.
 func projectedDevHarness(t *testing.T) *harness {
 	t.Helper()
+	return projectedDevHarnessWith(t, false)
+}
+
+// projectedDevHarnessWith is projectedDevHarness; fileLoad: worker_model_dir
+// is on (the workers read their share from their own model directory; it is
+// part of the projection's key).
+func projectedDevHarnessWith(t *testing.T, fileLoad bool) *harness {
+	t.Helper()
 	h := devHarness(t)
+	h.cfg.Defaults.WorkerModelDir = fileLoad
 	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionForced
 	h.c.proj.bin, h.c.proj.build = "llama-fit-params", "aaaaaaa1"
 	h.cfg.Profiles["e"].TensorSplit = []int{1, 1}
@@ -24,24 +33,70 @@ func projectedDevHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fig := needstore.ProjectionFigures{ModelMiB: 2000, ContextMiB: 300, ComputeMiB: 200}
+	fig := needstore.ProjectionFigures{ModelMiB: 2000, ContextMiB: 400, ComputeMiB: 1800}
 	h.c.putProjection(&projRow{Projection: needstore.Projection{Key: in.key, Shape: in.shape, Doc: needstore.ProjectionDoc{
 		Schema: needstore.ProjectionSchema, Key: in.keyDoc, Profile: "e", Argv: in.stored,
 		Devices: []needstore.ProjectionDevice{{Name: in.devices[0], Node: "a", ProjectionFigures: fig}, {Name: in.devices[1], Node: "b", ProjectionFigures: fig}},
 		Host:    needstore.ProjectionFigures{ModelMiB: 96}, LlamaBuild: "aaaaaaa1", ModelBytes: 1 << 32, MeasuredAt: t0}}})
-	h.viewChanged()
+	availReported(h)
 	return h
+}
+
+// availReported: the consoles report MemAvailable (15000 MiB, the average
+// the same), as agents do; the residual is read on it.
+func availReported(h *harness) {
+	for _, id := range []core.NodeID{"a", "b"} {
+		h.view.modify(id, func(n *core.Node) {
+			n.MemAvailableMiB, n.MemAvailableAvgMiB, n.MemAvailableAvgKnown = 15000, 15000, true
+		})
+	}
+	h.viewChanged()
+}
+
+// availDrops: the consoles' MemAvailable (and its average) fall by what each
+// gave up (a load on shared memory takes it from MemAvailable).
+func availDrops(h *harness, used map[core.NodeID]int) {
+	for id, u := range used {
+		h.view.modify(id, func(n *core.Node) { n.MemAvailableMiB -= u; n.MemAvailableAvgMiB = n.MemAvailableMiB })
+	}
+	h.viewChanged()
+}
+
+// projectedLoad loads e on a and b with no bytes measured on the wire
+// (workers that read their share from their own model directory), the
+// log putting log MiB on each (none when 0), and the nodes giving up used
+// MiB of MemAvailable; the device free figure does not move (read only
+// before the launch, as an integrated device's is).
+func projectedLoad(h *harness, log float64, used map[core.NodeID]int) {
+	h.t.Helper()
+	if !h.cfg.Defaults.WorkerModelDir {
+		h.t.Fatalf("projectedLoad needs worker_model_dir on (projectedDevHarnessWith)")
+	}
+	w := h.request("e")
+	h.step(evWorkersLaunched{iid: h.lastLaunch().spec.IID, res: WorkerResult{LaunchIDs: map[core.NodeID]string{}}})
+	in := h.inst("e")
+	in.peerSent, in.sentBytes = map[string]int64{}, 0
+	if log > 0 {
+		setLoad(h, "e", rpcDev(addrA, log, 0, 0), rpcDev(addrB, log, 0, 0))
+	}
+	h.healthy("e")
+	h.release(h.granted(w))
+	for _, id := range []core.NodeID{"a", "b"} {
+		h.view.modify(id, func(n *core.Node) { n.FreeAvgMiB, n.FreeAvgKnown = n.FreeMiB, true })
+	}
+	availDrops(h, used)
 }
 
 // A load planned with a projection gives a runtime residual on every worker,
 // per node and llama build, and no per-device overhead reading:
-// R = given up - projected (2500), never below the log's part (4350 - 2500).
+// R = given up - projected (4200), never below the log's part (4350 - 4200).
 func TestProjectionResidual_ReadInPlaceOfTheDeviceOverhead(t *testing.T) {
 	h := projectedDevHarness(t)
 	st := openNeedStore(t)
 	h.c.persist = true
 	e := h.cfg.Profiles["e"]
 	twoConsoleLoad(h, 4600, 4300)
+	availDrops(h, map[core.NodeID]int{"a": 4600, "b": 4300})
 	if h.inst("e").proj == nil {
 		t.Fatal("the load did not keep its projected figures")
 	}
@@ -50,11 +105,11 @@ func TestProjectionResidual_ReadInPlaceOfTheDeviceOverhead(t *testing.T) {
 		t.Fatal("a per-device overhead was read from a projected load")
 	}
 	a, b := h.c.proj.residuals[residKey{"a", "aaaaaaa1"}], h.c.proj.residuals[residKey{"b", "aaaaaaa1"}]
-	if a == nil || b == nil || a.MiB != 2100 || b.MiB != 1850 || a.LogHostMiB != 1850 {
+	if a == nil || b == nil || a.MiB != 400 || b.MiB != 150 || a.LogHostMiB != 150 {
 		t.Fatalf("a %+v b %+v", a, b)
 	}
 	// the next projected plan adds the residual, not device_overhead_mib
-	if mib, src := h.c.runtimeOn("a"); mib != 2100 || src != RuntimeMeasured {
+	if mib, src := h.c.runtimeOn("a"); mib != 400 || src != RuntimeMeasured {
 		t.Fatalf("runtime %d %s", mib, src)
 	}
 	flushNeeds(h, st)
@@ -63,8 +118,8 @@ func TestProjectionResidual_ReadInPlaceOfTheDeviceOverhead(t *testing.T) {
 		t.Fatalf("stored %+v %v", rows, err)
 	}
 	// keep the higher
-	h.c.addResidual(h.inst("e"), deviceReading{id: "a", mib: 900})
-	if h.c.proj.residuals[residKey{"a", "aaaaaaa1"}].MiB != 2100 {
+	h.c.addResidual(h.inst("e"), deviceReading{id: "a", mib: 100})
+	if h.c.proj.residuals[residKey{"a", "aaaaaaa1"}].MiB != 400 {
 		t.Fatal("a lower reading lowered the figure at once")
 	}
 }
@@ -88,8 +143,9 @@ func TestProjectionResidual_SettingOffReadsTheDeviceOverhead(t *testing.T) {
 func TestProjectionResidual_Bounds(t *testing.T) {
 	h := projectedDevHarness(t)
 	twoConsoleLoad(h, 1000, 1000) // gave up less than projected: R would be negative
+	availDrops(h, map[core.NodeID]int{"a": 1000, "b": 1000})
 	h.advance(h.cfg.Defaults.FreeAverageWindow + time.Second)
-	if a := h.c.proj.residuals[residKey{"a", "aaaaaaa1"}]; a == nil || a.MiB != 1850 {
+	if a := h.c.proj.residuals[residKey{"a", "aaaaaaa1"}]; a == nil || a.MiB != 150 {
 		t.Fatalf("a %+v: want the log's part", a)
 	}
 	h.c.addResidual(h.inst("e"), deviceReading{id: core.NodeID("b"), mib: needstore.MaxResidualMiB + 1})
@@ -108,10 +164,10 @@ func TestProjectionResidual_FirstLoadAfterItsPass(t *testing.T) {
 	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionForced
 	h.c.proj.bin, h.c.proj.build = "llama-fit-params", "aaaaaaa1"
 	h.cfg.Profiles["e"].TensorSplit = []int{1, 1}
-	h.viewChanged()
+	availReported(h)
 	w := h.request("e")
 	ef := h.lastProject()
-	fig := [3]int{2000, 300, 200}
+	fig := [3]int{2000, 400, 1800}
 	h.step(evProjected{job: ef.job, res: fitparams.Result{Stdout: fitPrint(h.passDevices(ef), [][3]int{fig, fig}, [3]int{96, 0, 0})}})
 	h.advance(time.Second)
 	if len(h.wlaunches) != 0 {
@@ -134,13 +190,75 @@ func TestProjectionResidual_FirstLoadAfterItsPass(t *testing.T) {
 	for id, used := range map[core.NodeID]int{"a": 4600, "b": 4300} {
 		h.view.modify(id, func(n *core.Node) { n.FreeMiB -= used; n.FreeAvgMiB, n.FreeAvgKnown = n.FreeMiB, true })
 	}
-	h.viewChanged()
+	availDrops(h, map[core.NodeID]int{"a": 4600, "b": 4300})
 	h.advance(h.cfg.Defaults.FreeAverageWindow + time.Second)
 	a, b := h.c.proj.residuals[residKey{"a", "aaaaaaa1"}], h.c.proj.residuals[residKey{"b", "aaaaaaa1"}]
-	if a == nil || b == nil || a.MiB != 2100 || b.MiB != 1850 {
+	if a == nil || b == nil || a.MiB != 400 || b.MiB != 150 {
 		t.Fatalf("a %+v b %+v", a, b)
 	}
-	if mib, src := h.c.runtimeOn("a"); mib != 2100 || src != RuntimeMeasured {
+	if mib, src := h.c.runtimeOn("a"); mib != 400 || src != RuntimeMeasured {
 		t.Fatalf("runtime %d %s", mib, src)
+	}
+}
+
+// worker_model_dir on: the workers read their share from their own model
+// directory, so almost nothing crosses the wire, and the load log is not
+// needed. The residual is what the node gave up on MemAvailable (the page
+// cache the read leaves behind counts as available, so it does not inflate
+// it) less the projected model + context + compute (4200).
+func TestProjectionResidual_FileLoadWorkersWithoutWireBytes(t *testing.T) {
+	h := projectedDevHarnessWith(t, true)
+	projectedLoad(h, 0, map[core.NodeID]int{"a": 4390, "b": 4300})
+	h.advance(h.cfg.Defaults.FreeAverageWindow + time.Second)
+	a, b := h.c.proj.residuals[residKey{"a", "aaaaaaa1"}], h.c.proj.residuals[residKey{"b", "aaaaaaa1"}]
+	if a == nil || b == nil || a.MiB != 190 || b.MiB != 100 || a.Cause != needstore.CauseLoad {
+		t.Fatalf("a %+v b %+v", a, b)
+	}
+	if mib, src := h.c.runtimeOn("a"); mib != 190 || src != RuntimeMeasured {
+		t.Fatalf("runtime %d %s", mib, src)
+	}
+}
+
+// A reading above needstore.MaxResidualMiB (1536) is not the runtime: it is
+// discarded and device_overhead_mib stays.
+func TestProjectionResidual_AboveTheBoundIsDiscarded(t *testing.T) {
+	h := projectedDevHarnessWith(t, true)
+	projectedLoad(h, 0, map[core.NodeID]int{"a": 4200 + needstore.MaxResidualMiB + 1, "b": 4400})
+	h.advance(h.cfg.Defaults.FreeAverageWindow + time.Second)
+	if a := h.c.proj.residuals[residKey{"a", "aaaaaaa1"}]; a != nil {
+		t.Fatalf("a reading above the bound was kept: %+v", a)
+	}
+	if mib, src := h.c.runtimeOn("a"); mib != h.cfg.Defaults.DeviceOverheadMiB || src != RuntimeFromSetting {
+		t.Fatalf("runtime on a %d %s, want the setting", mib, src)
+	}
+	if b := h.c.proj.residuals[residKey{"b", "aaaaaaa1"}]; b == nil || b.MiB != 200 {
+		t.Fatalf("b %+v", b)
+	}
+}
+
+// A node that gave up less than projected gives a residual of 0, stored and
+// shown as floored (cause load_floored), never a negative one. A figure that
+// did not follow the load at all (less than half the projection) gives no
+// reading.
+func TestProjectionResidual_FlooredAtZero(t *testing.T) {
+	h := projectedDevHarnessWith(t, true)
+	st := openNeedStore(t)
+	h.c.persist = true
+	projectedLoad(h, 2400, map[core.NodeID]int{"a": 4100, "b": 800}) // the log's 2400 is below 4200 too
+	h.advance(h.cfg.Defaults.FreeAverageWindow + time.Second)
+	a := h.c.proj.residuals[residKey{"a", "aaaaaaa1"}]
+	if a == nil || a.MiB != 0 || a.Cause != needstore.CauseLoadFloored {
+		t.Fatalf("a %+v", a)
+	}
+	if b := h.c.proj.residuals[residKey{"b", "aaaaaaa1"}]; b != nil {
+		t.Fatalf("b's figure did not follow the load, yet a reading was kept: %+v", b)
+	}
+	flushNeeds(h, st)
+	rows, err := st.AllResidual()
+	if err != nil || len(rows) != 1 || rows[0].MiB != 0 || rows[0].Cause != needstore.CauseLoadFloored {
+		t.Fatalf("stored %+v %v", rows, err)
+	}
+	if rs := h.c.residualRows(); len(rs) != 1 || rs[0].Cause != needstore.CauseLoadFloored {
+		t.Fatalf("rows %+v", rs)
 	}
 }

@@ -44,6 +44,9 @@ const RecordSchema = 1
 // Causes of a stored figure.
 const (
 	CauseLoad = "load" // measured by a load that became ready
+	// CauseLoadFloored: a runtime residual read by a load whose node gave
+	// up less than the projection said, kept at 0 (never negative).
+	CauseLoadFloored = "load_floored"
 	// a watchdog or OOM kill raised it: the cause is the exit reason
 )
 

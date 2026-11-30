@@ -90,6 +90,9 @@ type ResidualRow struct {
 	MeasuredAt       time.Time
 	Profile          string
 	Restored, InUse  bool
+	// Cause is the reading in force's: load, or load_floored (the node
+	// gave up less than projected; kept at 0).
+	Cause string `view:"omitempty"`
 }
 
 // projectionRows lists the kept projections, by profile then key.
@@ -116,7 +119,7 @@ func (c *schedCore) residualRows() []ResidualRow {
 	out := make([]ResidualRow, 0, len(c.proj.residuals))
 	for k, e := range c.proj.residuals {
 		out = append(out, ResidualRow{Node: c.nodeName(k.node), LlamaBuild: k.build, MiB: e.MiB, LogPartMiB: e.LogHostMiB,
-			MeasuredAt: e.MeasuredAt, Profile: e.Profile, Restored: e.restored, InUse: k.build != "" && k.build == c.llamaBuild})
+			MeasuredAt: e.MeasuredAt, Profile: e.Profile, Restored: e.restored, InUse: k.build != "" && k.build == c.llamaBuild, Cause: e.Cause})
 	}
 	slices.SortFunc(out, func(a, b ResidualRow) int {
 		return strings.Compare(a.Node+"\x00"+a.LlamaBuild, b.Node+"\x00"+b.LlamaBuild)

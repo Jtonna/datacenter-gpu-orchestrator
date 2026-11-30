@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
 )
@@ -37,25 +38,33 @@ func (c *schedCore) projAtCreate(in *inst) {
 	in.proj = shares
 }
 
-// residualReadings reads the runtime residual on every worker node of in,
-// as deviceReadings reads D: wait is true while a figure is not known or a
-// node is moving.
+// residualReadings reads the runtime residual on every worker node of in:
+// wait is true while a figure is not known or a node is moving.
+//
+// It does not use the bytes sent on the wire (the cold-load test of the
+// per-device reading, deviceReadings): the projection already says what
+// the node's model, context and compute buffers take, and each worker
+// launch is a new process, so the node gives them up whichever way the
+// weights arrive (pushed, or read by the worker from its own model
+// directory). The load log is not needed either; when it names the node,
+// its part beyond the projection is a lower bound.
+//
+// What the node gave up (givenUp) is read on the figure that leaves the
+// page cache out: on a node whose device shares system memory, MemAvailable
+// (the kernel counts reclaimable cache as available, so a model file the
+// worker read and the OS keeps cached does not count as given up); on a
+// device with memory of its own, the device's free figure (the page cache is
+// not on the device).
 func (c *schedCore) residualReadings(in *inst) (out []deviceReading, wait bool) {
 	if len(in.proj) != len(in.placement.Nodes) || c.llamaBuild == "" {
 		return nil, false
-	}
-	for i := range in.placement.Nodes {
-		if _, ok := c.reportedOn(in, in.placement.Nodes[i].ID); !ok {
-			return nil, false // the log does not account for every node
-		}
 	}
 	if !c.fresh {
 		return nil, true
 	}
 	for _, i := range deviceWorkers(in) {
 		id := in.placement.Nodes[i].ID
-		start, ok := in.baseFree[id]
-		if !ok || in.baseUnsettled[id] {
+		if _, ok := in.baseFree[id]; !ok || in.baseUnsettled[id] {
 			continue
 		}
 		n, ok := c.raw[id]
@@ -65,16 +74,44 @@ func (c *schedCore) residualReadings(in *inst) (out []deviceReading, wait bool) 
 		if d := n.FreeMiB - n.FreeAvgMiB; d > deviceMovingMiB || d < -deviceMovingMiB {
 			return nil, true
 		}
-		logMiB, _ := c.reportedOn(in, id)
-		if !coldLoad(in.peerSent[in.placement.Nodes[i].Addr], in.sentBytes > 0, float64(logMiB)) {
-			continue // a cached reload: the node gave up almost nothing
+		given, how, ok := c.givenUp(in, id, n)
+		if !ok {
+			return nil, true
 		}
 		p := in.proj[i].model + in.proj[i].context + in.proj[i].compute
-		logPart := logMiB - p
-		used := start - n.FreeAvgMiB - p
-		out = append(out, deviceReading{id: id, mib: max(used, logPart, 0), logPart: logPart})
+		logPart := 0
+		if logMiB, ok := c.reportedOn(in, id); ok {
+			logPart = logMiB - p
+		}
+		if given < p/2 {
+			// The figure did not follow the load (a device figure read only
+			// before the launch): it gives no reading. The load log's part
+			// beyond the projection, when there is one, still does.
+			c.log.Info("device runtime: the node's figure did not follow the load; only the load log's part is read", "profile", in.prof.Name,
+				"node", c.nodeName(id), "given_up_mib", given, "projected_mib", p, "figure", how, "log_part_mib", logPart)
+			if logPart > 0 {
+				out = append(out, deviceReading{id: id, mib: logPart, logPart: logPart})
+			}
+			continue
+		}
+		r := max(given-p, logPart)
+		out = append(out, deviceReading{id: id, mib: max(r, 0), logPart: logPart, floored: r < 0})
 	}
 	return out, false
+}
+
+// givenUp is what node id gave up for in since it was created, on the
+// figure that leaves the page cache out (residualReadings), and which
+// figure it is. ok is false while that figure is not known.
+func (c *schedCore) givenUp(in *inst, id core.NodeID, n core.Node) (mib int, how string, ok bool) {
+	if n.SharedMemory {
+		base, have := in.baseAvail[id]
+		if !have || !n.MemAvailableAvgKnown {
+			return 0, "", false
+		}
+		return base - n.MemAvailableAvgMiB, "MemAvailable", true
+	}
+	return in.baseFree[id] - n.FreeAvgMiB, "device free", true
 }
 
 // addResidual applies one reading by the keep-the-higher rule, stores the
@@ -94,7 +131,11 @@ func (c *schedCore) addResidual(in *inst, r deviceReading) {
 		e = &hostOH{HostOverhead: needstore.Residual{Node: string(r.id), LlamaBuild: c.llamaBuild}}
 	}
 	was := e.MiB
-	outcome := e.Add(needstore.HostReading{MiB: r.mib, At: c.now, Cause: needstore.CauseLoad}, false)
+	cause := needstore.CauseLoad
+	if r.floored {
+		cause = needstore.CauseLoadFloored
+	}
+	outcome := e.Add(needstore.HostReading{MiB: r.mib, At: c.now, Cause: cause}, false)
 	e.LogHostMiB, e.Release, e.Profile, e.restored = r.logPart, c.buildRelease, in.prof.Name, false
 	if c.proj.residuals == nil {
 		c.proj.residuals = map[residKey]*hostOH{}
@@ -109,6 +150,9 @@ func (c *schedCore) addResidual(in *inst, r deviceReading) {
 	c.log.Info("measured device runtime beyond the projection", "profile", in.prof.Name, "node", c.nodeName(r.id), "reading_mib", r.mib,
 		"in_force_mib", e.MiB, "rule", outcome, "log_part_mib", r.logPart, "llama_build", c.llamaBuild)
 	why := "the figure in force"
+	if r.floored {
+		why = "the node gave up less than projected: kept at 0, the figure in force"
+	}
 	if outcome == needstore.HostKept {
 		why = fmt.Sprintf("the figure in force stays %d MiB (keep the higher)", was)
 	} else if outcome == needstore.HostLowered {

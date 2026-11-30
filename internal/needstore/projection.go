@@ -69,8 +69,14 @@ type Projection struct {
 // force and LogHostMiB the log's part of the latest reading.
 type Residual = HostOverhead
 
-// MaxResidualMiB is the largest residual kept.
-const MaxResidualMiB = MaxDeviceOverheadMiB
+// MaxResidualMiB is the largest residual kept. The residual is the device
+// runtime beyond the projected model, context and compute buffers: the
+// driver's own allocations, a few hundred MiB on the devices seen (about
+// 190 MiB measured by hand on a shared-memory console, against a 600 MiB
+// stand-in). A reading above this says the free figure moved for another
+// reason (another process, memory not given back), not the runtime: it is
+// discarded and the figure in force (or device_overhead_mib) stays.
+const MaxResidualMiB = 1536
 
 var projectionMigrations = []func(*sql.Tx) error{
 	execMigration(`

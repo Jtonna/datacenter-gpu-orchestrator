@@ -226,6 +226,7 @@ type deviceReading struct {
 	id      core.NodeID
 	mib     int
 	logPart int
+	floored bool // a runtime residual below 0, kept at 0 (projresidual.go)
 }
 
 // deviceReadings reads every worker node of in. wait is true when a figure
