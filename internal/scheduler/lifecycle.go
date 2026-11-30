@@ -45,6 +45,8 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 			panic(fmt.Sprintf("scheduler: node %s placed for %s but claimed by %s", n.ID, p.Name, ns.claim))
 		case ns.settle != setNone:
 			panic(fmt.Sprintf("scheduler: node %s placed for %s while %s", n.ID, p.Name, ns.settle))
+		case ns.projecting != 0: // projpass.go: a node of a running pass is not free
+			panic(fmt.Sprintf("scheduler: node %s placed for %s while projection pass %d runs there", n.ID, p.Name, ns.projecting))
 		case c.quarantined(n.ID):
 			panic(fmt.Sprintf("scheduler: node %s placed for %s while quarantined", n.ID, p.Name))
 		}
