@@ -146,6 +146,12 @@ func TestUINextOverview(t *testing.T) {
 			"expect": []string{"Mon 5 Jan 2026", "00:00", "24:00"}, "absent": []string{"· today", "24 h ago"}},
 		map[string]any{"name": "overview: a week", "route": "#/overview?period=week", "status": st, "expect": []string{"· this week", "per day", "Mon", "Sun"}},
 		map[string]any{"name": "overview: a month", "route": "#/overview?period=month", "status": st, "expect": []string{"· this month", "per day"}},
+		// a period switch from a current period lands on now: this month opened with an older date, then Day
+		map[string]any{"name": "overview: Day after a current Month is today", "route": "#/overview?period=month&date=" + now.Format("2006-01") + "-01", "status": st,
+			"click": []string{".ov-head .seg button:first-child"}, "expect": []string{"· today", "per hour"}, "absent": []string{"· this month"}},
+		// looking at the past, the date is kept: a past month, then Day, is a day of that month
+		map[string]any{"name": "overview: Day after a past Month keeps its date", "route": "#/overview?period=month&date=2026-01-05", "status": st,
+			"click": []string{".ov-head .seg button:first-child"}, "expect": []string{"Mon 5 Jan 2026"}, "absent": []string{"· today"}},
 		map[string]any{"name": "overview: all time", "route": "#/overview?period=all", "status": st, "expect": []string{"per day"}, "none": []string{"div.stepper"}},
 		map[string]any{"name": "overview: history begins", "route": "#/overview?date=2020-01-06", "status": st, "expect": []string{"History begins at"}},
 		// the requests list and the report it links to
