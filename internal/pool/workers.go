@@ -643,26 +643,26 @@ func (p *Pool) StopWait(iid uint64) []core.NodeID {
 	jobs := p.stopJobs(iid, nil)
 	p.stops.Add(1)
 	defer p.stops.Done()
-	var (
-		mu  sync.Mutex
-		out []core.NodeID
-		wg  sync.WaitGroup
-	)
+	// Each stop writes only its own slot, so no lock is taken; the slots are
+	// read after wg.Wait, which Fanout.Go releases only once run or onPanic
+	// has returned.
+	ended := make([]bool, len(jobs))
+	var wg sync.WaitGroup
 	fan := supervise.NewFanout("pool.stop_wait")
-	for _, j := range jobs {
+	for i, j := range jobs {
 		fan.Go(&wg, func() {
-			if !p.stopLaunch(j.l, false, j.lost) {
-				mu.Lock()
-				out = append(out, j.l.node)
-				mu.Unlock()
-			}
-		}, func(any) { // its stop panicked: not known to have ended
-			mu.Lock()
-			out = append(out, j.l.node)
-			mu.Unlock()
+			ended[i] = p.stopLaunch(j.l, false, j.lost)
+		}, func(any) {
+			ended[i] = false // its stop panicked: not known to have ended
 		})
 	}
 	wg.Wait()
+	var out []core.NodeID
+	for i, j := range jobs {
+		if !ended[i] {
+			out = append(out, j.l.node)
+		}
+	}
 	return out
 }
 
