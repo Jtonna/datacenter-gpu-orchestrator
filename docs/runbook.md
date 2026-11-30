@@ -396,6 +396,19 @@ Both launch paths pass `--cache-ram` and `--ctx-checkpoints` explicitly, once ea
 - To plan with the setting again without losing the figures: `curl -s -X PATCH $H/api/config/settings -H 'X-Comment: per-device overhead from the setting' -d '{"device_overhead_setting_only":true}'`; null uses them again.
 - They live in `needs_device_overhead` (ledger `needs_device_migrations` v1). Earlier images never look at it and open the database as before.
 
+### Per-node memory projected by llama.cpp (opt-in)
+
+`node_memory_projection` (default `off`) makes the scheduler ask llama.cpp how a split model's memory lands on each node before its first load there, in place of need x split fraction. Use it for a model whose loads on several nodes are refused (or start and then run out of memory) although the cluster has the memory in total.
+
+- Check the tool: `curl -s $H/api/system | jq .programs.fit_params`. `available` must be true and `build` the llama build of `server_bin`. The tool is checked once at start (`fit_params_bin`, default `llama-fit-params`; a change needs a restart). Shown only with the setting on.
+- Turn it on: `curl -s -X PATCH $H/api/config/settings -H 'X-Comment: projected node memory' -d '{"node_memory_projection":"forced"}'`. `forced` covers profiles with `force_nodes` and `tensor_split`; `multi_node` also automatic placements with a fixed split. A profile with `host: node` is never projected.
+- Before the first load, the plan says `memory.projection.state: not_run`. When the load is asked for and every node of the placement is free, the request waits a few seconds while the pass runs (`running`): each node shows a short worker launch labelled `projection: <model file>` without `expect_mib`; the history has a `nodeMemoryProjection` event with the tool's command line, then one with the per-node figures (or, as a warning, why it failed). The log has "projecting node memory with llama-fit-params" and "node memory projected" (or "node memory projection failed").
+- After it: `state: used`, and each row has `basis: projected` with `projected_model_mib`, `projected_context_mib`, `projected_compute_mib`, `runtime_mib` and `runtime_source` (`setting` until the node's residual is measured, then `measured`). The worker launches of the load carry `expect_mib` from those figures.
+- If a node of the placement is in use, no pass runs and nothing is unloaded for it: the plan says `not_run`, and a refusal adds "a projection needs the nodes free". Free the nodes (unload) and ask again.
+- A failed run (`state: failed`, with the reason) is not repeated for the same node set, split, model file and llama build until the scheduler restarts; the load is planned on the estimate as before. Run the command from the `nodeMemoryProjection` event by hand on the scheduler's machine to see the tool's own error.
+- `curl -s $H/api/needs | jq .projection` lists the kept projections (per device: node, model, context and compute MiB; the llama build; `trusted`) and the measured residuals per node and llama build. Forgetting the shape forgets its projections; a new llama build or a model file of another size makes them unused.
+- Turn it off: the same PATCH with `"off"`. Plans are as before at once; the stored rows stay and are used again when it is turned back on.
+
 Rolling back to a release before shape keys (0.1.5 and earlier) keeps the measurements: the older release reads its own table, which is left in place and also receives every new measurement under the profile that made it. It sees, for each profile, the highest figure of that profile's shape over every device count, written when that profile last measured; a profile whose shape was measured only by another profile falls back to its estimate until it loads once. Rolling forward again reads what the older release wrote; the higher figure wins.
 
 ---

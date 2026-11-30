@@ -14,6 +14,13 @@
 # -DLLAMA_USE_PREBUILT_UI=OFF: the scheduler does not use llama.cpp's web UI, and the
 # download of the prebuilt UI fails the build when the commit does not match "latest".
 #
+# It also builds `llama-fit-params` from the same tree and installs it under
+# that name, for defaults.node_memory_projection (the scheduler runs it with
+# --fit off --fit-print on before a split model's first load). A llama.cpp
+# commit without that target still builds: the image then has no
+# llama-fit-params, GET /api/system says the tool is not available, and the
+# scheduler plans every load with its estimate, as with the setting off.
+#
 # The stock pre-fork variant is kept as `rpc-build.Dockerfile.stock` for rollback.
 #
 # BASE_IMAGE is required (no default): the image the binary is added to, one
@@ -43,10 +50,13 @@ RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath-link=/usr/local/cuda/lib64/stubs \
       -DCMAKE_LIBRARY_PATH=/usr/local/cuda/lib64/stubs \
     && cmake --build build --target llama-server -j ${JOBS}
+# llama-fit-params when this commit has it (see the header); the binaries the
+# final stage takes are gathered in /out under their installed names.
+RUN (cmake --build build --target llama-fit-params -j ${JOBS}       || echo "llama-fit-params is not a target of this llama.cpp commit; node_memory_projection will report the tool missing" >&2)     && mkdir -p /out && cp build/bin/llama-server /out/llama-server-rpc     && if [ -x build/bin/llama-fit-params ]; then cp build/bin/llama-fit-params /out/llama-fit-params; fi
 
 FROM ${BASE_IMAGE:-scratch}
 COPY --from=base-image-check /base-image-ok /tmp/.base-image-ok
-COPY --from=build /src/build/bin/llama-server /usr/local/bin/llama-server-rpc
+COPY --from=build /out/ /usr/local/bin/
 # Resolve .local names through the host avahi socket (mounted at /run/avahi-daemon).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libnss-mdns \
