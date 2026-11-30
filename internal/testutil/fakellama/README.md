@@ -51,3 +51,17 @@ on Windows, where Go cannot deliver that signal to a child.
 |---|---|
 | `FAKELLAMA_LIST_DEVICES_HANG_ADDR` | Comma-separated `--rpc` endpoints. `--list-devices` blocks forever only when one of its `--rpc` endpoints is listed (one busy worker among several). |
 | `fakellama --nvidia-smi [totalMiB [usedMiB]]` | Prints `total, used` (default `8151, 0`) and exits: a stand-in for the `nvidia-smi` command in `local_probe_cmd`. |
+
+## `--fit-print` (a stand-in for `llama-fit-params`)
+
+A command line with `--fit-print` (any value) is a projection run: the start
+log records mode `fit-print`, and the fake prints one
+`<name> <modelMiB> <contextMiB> <computeMiB>` line per device on stdout, then a
+`Host` line, and exits 0.
+
+| Variable | Effect |
+|---|---|
+| `FAKELLAMA_FIT_PRINT` | Empty or `auto`: one line per `--device` name (default: `RPC<i>` per `--rpc` endpoint, then `CUDA0`) with `1000 200 100`, then `Host 0 0 0`. Otherwise `NAME:model:ctx:compute,...;Host:model:ctx:compute`, printed in that order; without the `;Host:...` part no Host line is printed. |
+| `FAKELLAMA_FIT_EXIT` | Non-zero: print an error on stderr and exit with this code. |
+| `FAKELLAMA_FIT_HANG` | Non-empty: block forever, printing nothing. |
+| `FAKELLAMA_FIT_GARBAGE` | Printed as an extra stdout line before the device lines. |

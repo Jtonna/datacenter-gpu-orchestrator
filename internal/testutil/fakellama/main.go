@@ -44,12 +44,18 @@ func main() {
 	mode := "serve"
 	if cfg.listDevices {
 		mode = "list-devices"
+	} else if fitPrintRequested(cfg) {
+		mode = "fit-print"
 	}
 	appendStartLog(mode)
 	handleSignals()
 
 	if cfg.listDevices {
 		runListDevices(cfg)
+		return
+	}
+	if mode == "fit-print" {
+		runFitPrint(cfg)
 		return
 	}
 	serve(cfg)
