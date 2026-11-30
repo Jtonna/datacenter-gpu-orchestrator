@@ -335,6 +335,12 @@ func (c *schedCore) unsettledBase(id core.NodeID) bool {
 	if ns == nil || ns.releasedAt.IsZero() {
 		return false
 	}
+	if c.passReleased(id) && !c.passSettling(id) {
+		// projpass.go: the last release was a projection pass (no model
+		// ran there), and its launch is seen ended with two readings since
+		// (or nothing ran on the node): the figure is a trusted base.
+		return false
+	}
 	w := c.cfg.Defaults.FreeAverageWindow
 	if w <= 0 {
 		w = releaseGrace

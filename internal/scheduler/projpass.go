@@ -403,3 +403,20 @@ func (c *schedCore) afterPass(id core.NodeID) bool {
 	ns := c.nodes[id]
 	return ns != nil && !ns.passEnded.IsZero() && c.now.Sub(ns.passEnded) < passBusyWindow
 }
+
+// passReleased: the last release of node id was a projection pass's.
+func (c *schedCore) passReleased(id core.NodeID) bool {
+	ns := c.nodes[id]
+	return ns != nil && !ns.passEnded.IsZero() && ns.passEnded.Equal(ns.releasedAt)
+}
+
+// passSettling: node id was just released by a projection pass and its
+// figures are not yet known to be taken after the pass's launch ended (the
+// wait justReleased applies to a refusal: the stop seen and two readings
+// since, or the free_average_window). The node takes no new load
+// meanwhile (noNewLoad), so the load that follows the pass starts from a
+// settled free figure: its launches are not refused as busy, and its base
+// is one the runtime residual can be read against (projresidual.go).
+func (c *schedCore) passSettling(id core.NodeID) bool {
+	return c.passReleased(id) && c.nodes[id].expectStop && c.justReleased(id)
+}

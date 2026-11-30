@@ -94,6 +94,11 @@ func TestProjectionPass_RunsBeforeTheFirstLoadThenTheLoadUsesIt(t *testing.T) {
 	if len(h.c.proj.passes) != 0 || h.c.nodes["a"].projecting != 0 {
 		t.Fatal("the pass was not cleared")
 	}
+	// the load waits until the view shows the pass's launches ended
+	if len(h.wlaunches) != 0 {
+		t.Fatal("the load was sent before the pass's launches were seen ended")
+	}
+	h.passStopSeen()
 	l := h.lastLaunch()
 	if l.spec.IID == ef.job {
 		t.Fatal("the pass's launch was reused for the load")
@@ -243,6 +248,7 @@ func TestProjectionPass_UnconfirmedStopHoldsTheNode(t *testing.T) {
 	w := h.request("loop")
 	ef := h.lastProject()
 	h.step(evProjected{job: ef.job, res: fitparams.Result{Stdout: h.loopPrint(ef)}, unstopped: []core.NodeID{"b"}})
+	h.passStopSeen() // the view shows a stop on both, yet b's was not confirmed
 	if len(h.wlaunches) != 0 || h.c.isFree("b") || !h.c.isFree("a") {
 		t.Fatalf("launched %d, b free %v", len(h.wlaunches), h.c.isFree("b"))
 	}
@@ -271,6 +277,7 @@ func TestProjectionPass_BusyAfterThePassIsNotAFailedLoad(t *testing.T) {
 	w := h.request("loop")
 	ef := h.lastProject()
 	h.step(evProjected{job: ef.job, res: fitparams.Result{Stdout: h.loopPrint(ef)}})
+	h.passStopSeen()
 	l := h.lastLaunch()
 	h.step(evWorkersLaunched{iid: l.spec.IID, res: WorkerResult{Node: "b", Reason: agentproto.ReasonBusy, Message: "launch ln-1 is stopping"}})
 	if _, on := h.c.backoffActive("loop"); on {

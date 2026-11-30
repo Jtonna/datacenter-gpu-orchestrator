@@ -6,6 +6,7 @@ import (
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fitparams"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
 )
 
@@ -94,5 +95,52 @@ func TestProjectionResidual_Bounds(t *testing.T) {
 	h.c.addResidual(h.inst("e"), deviceReading{id: core.NodeID("b"), mib: needstore.MaxResidualMiB + 1})
 	if b := h.c.proj.residuals[residKey{"b", "aaaaaaa1"}]; b.MiB > needstore.MaxResidualMiB {
 		t.Fatalf("absurd reading used: %+v", b)
+	}
+}
+
+// The first projected load follows its pass at once, on the nodes the pass
+// just released. Once the pass's launches are seen ended (and two readings
+// since), the free figures the load starts from are a trusted base: a ready
+// load gives a residual one average window later (a real-cluster run
+// recorded none: the pass's release made every base "unsettled").
+func TestProjectionResidual_FirstLoadAfterItsPass(t *testing.T) {
+	h := devHarness(t)
+	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionForced
+	h.c.proj.bin, h.c.proj.build = "llama-fit-params", "aaaaaaa1"
+	h.cfg.Profiles["e"].TensorSplit = []int{1, 1}
+	h.viewChanged()
+	w := h.request("e")
+	ef := h.lastProject()
+	fig := [3]int{2000, 300, 200}
+	h.step(evProjected{job: ef.job, res: fitparams.Result{Stdout: fitPrint(h.passDevices(ef), [][3]int{fig, fig}, [3]int{96, 0, 0})}})
+	h.advance(time.Second)
+	if len(h.wlaunches) != 0 {
+		t.Fatal("the load was sent before the pass's launches were seen ended")
+	}
+	h.passStopSeen()
+	if len(h.wlaunches) != 1 {
+		t.Fatalf("%d load launches after the pass's stop was seen", len(h.wlaunches))
+	}
+	h.step(evWorkersLaunched{iid: h.lastLaunch().spec.IID, res: WorkerResult{LaunchIDs: map[core.NodeID]string{}}})
+	in := h.inst("e")
+	if in.proj == nil || in.baseUnsettled["a"] || in.baseUnsettled["b"] {
+		t.Fatalf("proj %v unsettled %v", in.proj, in.baseUnsettled)
+	}
+	in.peerSent = map[string]int64{addrA: 3600 << 20, addrB: 3600 << 20}
+	in.sentBytes = 2 * 3600 << 20
+	setLoad(h, "e", rpcDev(addrA, 3600, 400, 350), rpcDev(addrB, 3600, 400, 350))
+	h.healthy("e")
+	h.release(h.granted(w))
+	for id, used := range map[core.NodeID]int{"a": 4600, "b": 4300} {
+		h.view.modify(id, func(n *core.Node) { n.FreeMiB -= used; n.FreeAvgMiB, n.FreeAvgKnown = n.FreeMiB, true })
+	}
+	h.viewChanged()
+	h.advance(h.cfg.Defaults.FreeAverageWindow + time.Second)
+	a, b := h.c.proj.residuals[residKey{"a", "aaaaaaa1"}], h.c.proj.residuals[residKey{"b", "aaaaaaa1"}]
+	if a == nil || b == nil || a.MiB != 2100 || b.MiB != 1850 {
+		t.Fatalf("a %+v b %+v", a, b)
+	}
+	if mib, src := h.c.runtimeOn("a"); mib != 2100 || src != RuntimeMeasured {
+		t.Fatalf("runtime %d %s", mib, src)
 	}
 }

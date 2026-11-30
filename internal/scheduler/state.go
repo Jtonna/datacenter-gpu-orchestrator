@@ -729,7 +729,7 @@ func (c *schedCore) isFree(id core.NodeID) bool {
 // load already on it continues, but it is neither placed on nor evicted for.
 func (c *schedCore) noNewLoad(id core.NodeID) bool {
 	n, _ := c.node(id)
-	return n.Paused || c.agentHeld(id) || c.unplaced[id] != ""
+	return n.Paused || c.agentHeld(id) || c.unplaced[id] != "" || c.passSettling(id)
 }
 
 // localOnly restricts kind: command profiles to the local node.
