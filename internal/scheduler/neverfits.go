@@ -191,15 +191,31 @@ func (c *schedCore) gateNeverFits(p *core.Profile, tried []core.Placement) *Erro
 // against available alone.
 func (c *schedCore) shortRowText(r PlanMemoryNode, has string) string {
 	if !c.marginCounts() {
-		return fmt.Sprintf("node %s would take %d MiB (weights %d + context %d + fill reserve %d) but %s %d MiB available (headroom kept); short by %d MiB on %s even without the margin",
-			r.Node, r.WillTakeMiB, r.WeightsMiB, r.ContextMiB, r.FillReserveMiB, has, r.AvailableMiB, c.rowShort(r), r.Node)
+		return fmt.Sprintf("node %s would take %d MiB (%s) but %s %d MiB available (headroom kept); short by %d MiB on %s even without the margin",
+			r.Node, r.WillTakeMiB, takeWords(r), has, r.AvailableMiB, c.rowShort(r), r.Node)
 	}
 	margin := fmt.Sprintf("margin %d MiB", r.MarginMiB)
 	if r.MarginRule != "" {
 		margin += " (" + r.MarginRule + ")"
 	}
-	return fmt.Sprintf("node %s would take %d MiB (weights %d + context %d + fill reserve %d) + %s but %s %d MiB available; short by %d MiB",
-		r.Node, r.WillTakeMiB, r.WeightsMiB, r.ContextMiB, r.FillReserveMiB, margin, has, r.AvailableMiB, -r.RemainsMiB)
+	return fmt.Sprintf("node %s would take %d MiB (%s) + %s but %s %d MiB available; short by %d MiB",
+		r.Node, r.WillTakeMiB, takeWords(r), margin, has, r.AvailableMiB, -r.RemainsMiB)
+}
+
+// takeWords is what row r's load is made of, as a refusal says it: weights
+// + context + fill reserve; on a projected row the projected parts, as the
+// plan shows them (model + context + compute + runtime), so the context is
+// not shown with the compute buffer and the runtime lumped into it.
+func takeWords(r PlanMemoryNode) string {
+	if r.Basis != BasisProjected || r.ProjectedModelMiB <= 0 {
+		return fmt.Sprintf("weights %d + context %d + fill reserve %d", r.WeightsMiB, r.ContextMiB, r.FillReserveMiB)
+	}
+	t := fmt.Sprintf("projected model %d + context %d + compute %d + runtime %d (%s)",
+		r.ProjectedModelMiB, r.ProjectedContextMiB, r.ProjectedComputeMiB, r.RuntimeMiB, runtimeWords(r.RuntimeSource))
+	if sum := r.ProjectedModelMiB + r.ProjectedContextMiB + r.ProjectedComputeMiB + r.RuntimeMiB; sum != r.WeightsMiB+r.ContextMiB {
+		t += fmt.Sprintf(", raised to %d", r.WeightsMiB+r.ContextMiB)
+	}
+	return t + fmt.Sprintf(" + fill reserve %d", r.FillReserveMiB)
 }
 
 // shortEvenFreed is the owner's case (fifth review): forced profile p is

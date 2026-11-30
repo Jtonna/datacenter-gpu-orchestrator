@@ -76,3 +76,22 @@ func TestProjectionPlan_NeedsRows(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 }
+
+// A refusal on a projected row names the projected parts, as the plan does,
+// not "weights + context" with the compute buffer and the runtime lumped
+// into the context; other rows keep today's words.
+func TestProjectionRefusalWords(t *testing.T) {
+	r := PlanMemoryNode{Basis: BasisProjected, WeightsMiB: 10000, ContextMiB: 1364, FillReserveMiB: 256,
+		ProjectedModelMiB: 10000, ProjectedContextMiB: 560, ProjectedComputeMiB: 204, RuntimeMiB: 600, RuntimeSource: RuntimeFromSetting}
+	if got, want := takeWords(r), "projected model 10000 + context 560 + compute 204 + runtime 600 (device_overhead_mib) + fill reserve 256"; got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	r.ContextMiB = 1500 // raised to a measured need
+	if got := takeWords(r); !strings.Contains(got, ", raised to 11500 + fill reserve 256") {
+		t.Fatalf("raised: %q", got)
+	}
+	e := PlanMemoryNode{Basis: BasisEstimated, WeightsMiB: 10000, ContextMiB: 1364, FillReserveMiB: 256}
+	if got := takeWords(e); got != "weights 10000 + context 1364 + fill reserve 256" {
+		t.Fatalf("estimated: %q", got)
+	}
+}

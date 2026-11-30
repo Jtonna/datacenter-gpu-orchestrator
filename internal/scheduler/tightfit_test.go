@@ -232,3 +232,85 @@ func TestTightFit_NoEvictionToMeetTheMargin(t *testing.T) {
 		}
 	}
 }
+
+// evictCase: "small" (6000 MiB) is loaded on a; "mid" is forced onto a and
+// fits only once small is stopped. a's free figure is set so that, with
+// small counted as freed, mid keeps spare MiB beyond what it will take.
+func evictCase(t *testing.T, spare int) (*harness, PlanMemoryNode) {
+	t.Helper()
+	h := newHarness(t).nodes(psNode("a", 2, 30000))
+	liveTight(h)
+	h.llama("small", 6000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
+	h.viewChanged()
+	loadSmall(h, "fleet")
+	h.llama("mid", 0, func(p *core.Profile) { p.ForceNodes, p.LoadTimeout = []string{"a"}, time.Hour })
+	h.needs["mid"] = NeedInfo{Need: placer.Measured(15000), FileBytes: 12 << 30}
+	h.viewChanged()
+	h.advance(time.Minute) // small is past min_hold and idle
+	p, pl := h.c.cfg.Profiles["mid"], core.Placement{Nodes: []core.PlacedNode{{ID: "a"}}}
+	freed := map[string]bool{"mid": true, "small": true}
+	h.view.modify("a", func(n *core.Node) { n.TotalMiB = 100000 }) // the sum is not cut at the total
+	var rows []PlanMemoryNode
+	for range 3 {
+		rows, _ = h.c.memoryRowsFor(p, pl, freed, true)
+		d := rows[0].WillTakeMiB + spare - rows[0].AvailableMiB
+		h.view.modify("a", func(n *core.Node) { n.FreeMiB += d })
+		h.viewChanged()
+	}
+	rows, _ = h.c.memoryRowsFor(p, pl, freed, true)
+	if rows[0].SpareMiB != spare || !rows[0].victimFreed {
+		t.Fatalf("row %+v, want spare %d with small counted as freed", rows[0], spare)
+	}
+	return h, rows[0]
+}
+
+// A real cluster: the plan evicted for a tight fit (165 MiB spare on a node
+// counting the victim's memory as freed, margin 300 not met); once the
+// victim was stopped the node had 272 MiB less than counted and the load
+// was refused, the victim stopped for nothing. An eviction is not started
+// for a tight fit on such a node: the margin must be met there.
+func TestTightFit_NoEvictionForATightFitOnAFreedFigure(t *testing.T) {
+	h, row := evictCase(t, 165)
+	if row.MarginMiB <= 165 {
+		t.Fatalf("margin %d", row.MarginMiB)
+	}
+	r := h.c.dryPlan("mid")
+	if r.Action == PlanEvict || len(r.Victims) != 0 {
+		t.Fatalf("plan %s victims %v (%s), want no eviction", r.Action, r.Victims, r.Reason)
+	}
+	w := h.request("mid")
+	if h.c.insts["small"] == nil || h.c.insts["small"].state != stReady {
+		t.Fatal("small was stopped")
+	}
+	if a, answered := h.peek(w); answered && a.err != nil && !strings.Contains(a.err.Error(), "no eviction for a tight fit") {
+		t.Fatalf("refused: %v", a.err)
+	}
+	// the same eviction with the margin met goes ahead
+	h2, row2 := evictCase(t, 0)
+	_ = row2
+	h2.view.modify("a", func(n *core.Node) { n.FreeMiB += row.MarginMiB + 50 })
+	h2.viewChanged()
+	if r := h2.c.dryPlan("mid"); r.Action != PlanEvict {
+		t.Fatalf("margin met: plan %s (%s), want evict", r.Action, r.Reason)
+	}
+}
+
+// What a victim's node would have once it is stopped is never counted above
+// the node's free figure when the victim was created, when that base was
+// settled: a node is not expected to give back more than the victim took
+// there (its load log may report more than the node gave up).
+func TestTightFit_FreedFigureCappedByTheVictimsBase(t *testing.T) {
+	h, _ := evictCase(t, 1000)
+	in := h.c.insts["small"]
+	in.baseFree, in.baseUnsettled = map[core.NodeID]int{"a": 20000}, map[core.NodeID]bool{}
+	if got := h.c.evictedFree(in, "a", 20500); got != 20000 {
+		t.Fatalf("freed %d, want the base 20000", got)
+	}
+	if got := h.c.evictedFree(in, "a", 19000); got != 19000 {
+		t.Fatalf("freed %d, want 19000", got)
+	}
+	in.baseUnsettled["a"] = true // a base taken just after a release is not trusted: as before
+	if got := h.c.evictedFree(in, "a", 20500); got != 20500 {
+		t.Fatalf("freed %d with an unsettled base, want 20500", got)
+	}
+}

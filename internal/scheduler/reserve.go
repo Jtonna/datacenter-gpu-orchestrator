@@ -593,6 +593,15 @@ func (c *schedCore) gateOn() bool { return c.newRules() || c.cfg.Defaults.Placem
 // The plan's memory section and the reservation gate both use it, so the
 // plan's fits is the decision.
 func (c *schedCore) memoryRows(p *core.Profile, pl core.Placement, freed map[string]bool) (rows []PlanMemoryNode, ok bool) {
+	return c.memoryRowsFor(p, pl, freed, false)
+}
+
+// memoryRowsFor is memoryRows; evict: the profiles in freed other than p
+// are the victims of an eviction about to be decided (reserveGate,
+// planMemory), so what their nodes would have once freed is held to what
+// the node is known to give back (evictedFree) and the row is marked
+// (victimFreed).
+func (c *schedCore) memoryRowsFor(p *core.Profile, pl core.Placement, freed map[string]bool, evict bool) (rows []PlanMemoryNode, ok bool) {
 	shares, _ := c.reservedShares(p, pl)
 	if shares == nil {
 		return nil, false
@@ -623,6 +632,9 @@ func (c *schedCore) memoryRows(p *core.Profile, pl core.Placement, freed map[str
 		if in, held, ok := c.reservedOn(pn.ID); ok {
 			e.ReservedBy = append(e.ReservedBy, PlanReservedBy{Profile: in.prof.Name, MiB: held.Total, State: in.state.String()})
 			if free, _, ok := c.emptyFree(pn.ID, n); ok && freed[in.prof.Name] {
+				if evict && in.prof.Name != p.Name {
+					free, e.victimFreed = c.evictedFree(in, pn.ID, free), true
+				}
 				if n.SharedMemory {
 					e.AvailableMiB, _ = c.sharedBudgetFrom(pn.ID, n, free)
 				} else {
@@ -653,7 +665,7 @@ func (c *schedCore) reserveGate(p *core.Profile, pl core.Placement, victims []st
 	for _, v := range victims {
 		freed[v] = true
 	}
-	rows, ok := c.memoryRows(p, pl, freed)
+	rows, ok := c.memoryRowsFor(p, pl, freed, len(victims) > 0)
 	if !ok {
 		return ""
 	}
@@ -663,7 +675,34 @@ func (c *schedCore) reserveGate(p *core.Profile, pl core.Placement, victims []st
 		}
 		return fmt.Sprintf("memory reservation: node %s would be short by %d MiB (weights + context + fill reserve + margin above what it has)", node, by) + projectedWords(rows)
 	}
+	return evictMarginShort(rows, victims)
+}
+
+// evictMarginShort: an eviction is not started for a tight fit on a node
+// whose figure counts a victim's memory as freed. What a node gives back
+// when a model is stopped is not measured until it is stopped (a real
+// cluster gave back about 270 MiB less than its load log reported), so a
+// load that fits there without its margin may be refused once the victim
+// is gone: the margin must be met on such a node. "" when it is.
+func evictMarginShort(rows []PlanMemoryNode, victims []string) string {
+	for _, r := range rows {
+		if r.victimFreed && r.RemainsMiB < 0 {
+			return fmt.Sprintf("memory reservation: no eviction for a tight fit on a node a victim's memory is counted as freed on: node %s would keep %d MiB spare after stopping %s, below its margin %d MiB (what a node gives back is not known until the model is stopped)",
+				r.Node, r.SpareMiB, strings.Join(victims, ", "), r.MarginMiB) + projectedWords(rows)
+		}
+	}
 	return ""
+}
+
+// evictedFree is what node id would have once victim in is stopped
+// (emptyFree's figure, free), never above the node's free figure when in
+// was created, when that base was settled: a node is not expected to give
+// back more than in took there.
+func (c *schedCore) evictedFree(in *inst, id core.NodeID, free int) int {
+	if base, ok := in.baseFree[id]; ok && !in.baseUnsettled[id] {
+		return min(free, base)
+	}
+	return free
 }
 
 // planMemory is the memory section of a plan: on the placement made (or,
@@ -698,7 +737,7 @@ func (c *schedCore) planMemory(p *core.Profile, placed *core.Placement, victims 
 	for _, v := range victims {
 		freed[v.Profile] = true
 	}
-	rows, ok := c.memoryRows(p, pl, freed)
+	rows, ok := c.memoryRowsFor(p, pl, freed, len(victims) > 0)
 	if !ok {
 		return nil
 	}

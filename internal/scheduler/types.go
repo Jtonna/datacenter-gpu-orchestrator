@@ -684,6 +684,9 @@ type PlanMemoryNode struct {
 	SpareMiB       int
 	Tight          bool
 	MarginShortMiB int
+	// victimFreed: AvailableMiB counts what an eviction's victim holds
+	// here as freed (reserve.go evictMarginShort).
+	victimFreed bool
 
 	// What the row's figures are built from, so none is taken off twice
 	// (planfigures.go). FreeNowMiB is after the watchdog floor and
