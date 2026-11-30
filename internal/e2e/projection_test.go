@@ -1,0 +1,107 @@
+package e2e
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/agenttest"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/fakeagent"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/harness"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/progtree"
+)
+
+// TestNodeMemoryProjectionBeforeTheFirstLoad is the projection pass end to
+// end (design projected-node-memory 5.2): the real llm-scheduler with
+// node_memory_projection forced and fakellama as llama-fit-params. Before
+// the first load of a forced split profile the scheduler launches workers on
+// both agents WITHOUT expect_mib, runs the tool against them, stops them,
+// and then loads with new launches whose expect_mib are the projected
+// figures (not the split fraction's). GET /api/needs lists the projection.
+func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
+	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
+	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
+		Llama: "a01665d30de2885879a64eae999067ef3ef5fd4b", // fakellama --version reports a01665d30
+		Folders: map[string]map[string][]byte{
+			"agent":              {"potluck-agent-linux-amd64": []byte("agent")},
+			"linux-amd64-vulkan": {"llama-server": []byte("llama-server"), "rpc-server": []byte("rpc-server")},
+		}})
+	fake := harness.BuildFakeLlama(t)
+	c := startCluster(t, options{
+		defaults: "  membership: agents\n  node_memory_projection: forced\n  fit_params_bin: \"" + strings.ReplaceAll(fake, `\`, `/`) + "\"\n",
+		args:     []string{"--programs-dir", programs},
+		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
+			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort),
+			// the model file is a few bytes: model sizes within 128 MiB of it
+			"FAKELLAMA_FIT_PRINT": "RPC0:10:100:50,RPC1:10:2000:400;Host:0:0:0"},
+		profiles: `  split:
+    model: split.gguf
+    ctx: 4096
+    needs_mib: 4000
+    force_nodes: [ps5-a, ps5-b]
+    tensor_split: [1, 1]
+`,
+	})
+	rpc := agenttest.Install(t, t.TempDir(), "rpc-server")
+	var agents []*fakeagent.Agent
+	for i, name := range []string{"ps5-a", "ps5-b"} {
+		a := &fakeagent.Agent{ID: "02:00:00:00:00:0" + strconv.Itoa(i+1), Name: name, Addr: "127.0.0." + strconv.Itoa(i+2),
+			AgentPort: agentPort, WorkerPort: workerPort, Potluck: c.url, RPCServer: rpc, MemAvail: 14000,
+			GPUs:    []agentproto.GPU{{Vendor: "amd", Integrated: true}},
+			Devices: []agentproto.Device{{Name: "Vulkan0", Backend: "vulkan", TotalMiB: 14336, FreeMiB: 14000, SharesSystemMemory: true}}}
+		if err := a.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(a.Close)
+		agents = append(agents, a)
+	}
+	c.waitFor("both agents in the pool", 10*time.Second, func() bool {
+		n := 0
+		for _, nd := range c.jsonGet("/api/status")["view"].(map[string]any)["nodes"].([]any) {
+			if ag, ok := nd.(map[string]any)["agent"].(map[string]any); ok && ag["state"] == "active" && nd.(map[string]any)["free_mib"].(float64) > 0 {
+				n++
+			}
+		}
+		return n == 2
+	})
+	if fp, _ := c.jsonGet("/api/system")["programs"].(map[string]any)["fit_params"].(map[string]any); fp == nil || fp["available"] != true {
+		t.Fatalf("fit_params %v", c.jsonGet("/api/system")["programs"])
+	}
+
+	if status, body := c.chat("split", false); status != 200 {
+		t.Fatalf("chat: %d %s", status, body)
+	}
+	if n := c.countStarts("fit-print"); n != 1 {
+		t.Fatalf("%d llama-fit-params runs, want 1", n)
+	}
+	for _, s := range c.starts() {
+		if s.Mode == "fit-print" && !strings.Contains(strings.Join(s.Argv, " "), "--fit-print on") {
+			t.Fatalf("tool argv %q", s.Argv)
+		}
+	}
+	// a projected 10 + 100 + 50 + 600 (device_overhead_mib) = 760 on a and
+	// 10 + 2000 + 400 + 600 = 3010 on b, raised to the configured 4000 MiB
+	// with the skew kept: 807 and 3194 (by the split fraction: 2000 each,
+	// plus the skew margin)
+	want := map[string]int64{"ps5-a": 807, "ps5-b": 3194}
+	for _, a := range agents {
+		ls := a.Launches()
+		if len(ls) != 2 {
+			t.Fatalf("%s: %d launches, want the pass's and the load's", a.Name, len(ls))
+		}
+		pass, load := ls[0], ls[1]
+		if !strings.HasPrefix(pass.Label, "projection: ") || pass.Worker == nil || pass.Worker.ExpectMiB != 0 {
+			t.Fatalf("%s: pass launch %+v", a.Name, pass)
+		}
+		if pass.LaunchID == load.LaunchID || load.Worker == nil || load.Worker.ExpectMiB != want[a.Name] {
+			t.Fatalf("%s: load launch %+v (expect_mib want %d)", a.Name, load.Worker, want[a.Name])
+		}
+	}
+	needs := c.jsonGet("/api/needs")
+	pr, _ := needs["projection"].(map[string]any)
+	if rows, _ := pr["projections"].([]any); len(rows) != 1 {
+		t.Fatalf("projection %v", needs["projection"])
+	}
+}
