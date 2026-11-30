@@ -34,7 +34,8 @@ func rangesDay(d int) time.Time {
 	return time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC).AddDate(0, 0, -d)
 }
 
-var rangesControl = []string{"Last 24 hours", "Today (Monday)", "Yesterday (Sunday)", "Saturday", "Friday", "Thursday", "Wednesday", "Tuesday", "1 week", "1 month", "All time", "Custom"}
+// the seven choices of the period control (the owner removed build 97's row of weekdays, 1 Dec)
+var rangesControl = []string{"Last 24 hours", "Today (Monday)", "Yesterday (Sunday)", "1 week", "1 month", "All time", "Custom"}
 
 // hourLabels: the axis of a one-day range: 00, 06, 12, 18
 func hourLabels() []string {
@@ -68,9 +69,10 @@ func TestUINextOverviewRanges(t *testing.T) {
 		// no address, nothing stored: the last 24 hours, hour by hour, with the live requests
 		map[string]any{"name": "ranges: the default is the last 24 hours", "route": "#/overview", "status": st,
 			"pageSeq": map[string]any{".ov-head .seg button": rangesControl, "select.ov-per-menu option": rangesControl, ".hbars-x span": axis24},
-			"has":     []string{"button.on[data-seg='24h'][aria-pressed=true]", "span.ov-when"}, "none": []string{"div.stepper", "form.ov-custom"},
+			"has":     []string{"button.on[data-seg='24h'][aria-pressed=true]", "span.ov-when"}, "none": []string{"div.stepper", "form.ov-custom", "button[data-seg=d2]", "button[data-seg=d6]"},
+			"count":        map[string]any{".ov-head .seg button": 7, "select.ov-per-menu option": 7},
 			"expect":       []string{"Last 24 hours · since Sun 29 Nov 16:00", "per hour", "All 8", "24 h ago"},
-			"titles":       []string{"Sun 16:00–17:00", "Mon 15:00–16:00", "Mon 30 Nov 2026", "Sun 29 Nov 2026", "Tue 24 Nov 2026"},
+			"titles":       []string{"Sun 16:00–17:00", "Mon 15:00–16:00", "Mon 30 Nov 2026", "Sun 29 Nov 2026"},
 			"fetchedQuery": []string{sumQ(from24, to24), fmt.Sprintf(`/api/requests\?from=%d&limit=8`, rangesMs(from24))},
 			"notFetched":   []string{`/api/requests\?\S*&to=`}},
 		map[string]any{"name": "ranges: today", "route": "#/overview?period=today", "status": st,
@@ -86,10 +88,15 @@ func TestUINextOverviewRanges(t *testing.T) {
 			"expect":  []string{"Sun 29 Nov 2026 · yesterday", "per hour", "All 6", "Sun 29 Nov 00:00", "24:00"}, "absent": []string{"· today", "24 h ago", "All 8"},
 			"fetchedQuery": []string{sumQ(rangesDay(1), rangesDay(0)), fmt.Sprintf(`/api/requests\?from=%d&to=%d&limit=8`, rangesMs(rangesDay(1)), rangesMs(rangesDay(0))),
 				fmt.Sprintf(`availability\?from=%d&to=%d&step=hour`, rangesMs(rangesDay(1)), rangesMs(rangesDay(0)))}},
-		map[string]any{"name": "ranges: a named day", "route": "#/overview?period=d3", "status": st,
-			"has":    []string{"button.on[data-seg=d3][title^=Fri]"},
-			"expect": []string{"Fri 27 Nov 2026", "per hour", "All 6"}, "absent": []string{"· today", "· yesterday"},
+		// build 97's named days (d2 .. d6) open as a custom single day, as of the day the link is opened
+		map[string]any{"name": "ranges: an old d3 link", "route": "#/overview?period=d3", "status": st,
+			"has":    []string{"button.on[data-seg=custom]", "div.stepper", "form.ov-custom", "input[name=from][value='2026-11-27']", "input[name=to][value='2026-11-27']"},
+			"expect": []string{"Fri 27 Nov 2026", "per hour", "All 6"}, "absent": []string{"· today", "· yesterday", "cannot be drawn"},
 			"fetchedQuery": []string{sumQ(rangesDay(3), rangesDay(2))}},
+		map[string]any{"name": "ranges: an old d2 link", "route": "#/overview?period=d2", "status": st,
+			"has": []string{"button.on[data-seg=custom]"}, "expect": []string{"Sat 28 Nov 2026"}, "absent": []string{"· yesterday"}},
+		map[string]any{"name": "ranges: an old d6 link", "route": "#/overview?period=d6", "status": st,
+			"has": []string{"button.on[data-seg=custom]"}, "expect": []string{"Tue 24 Nov 2026"}},
 		map[string]any{"name": "ranges: 1 week", "route": "#/overview?period=7d", "status": st,
 			"pageSeq": map[string]any{".hbars-x span": []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Today"}},
 			"has":     []string{"button.on[data-seg='7d']"}, "none": []string{"div.stepper"},
@@ -136,23 +143,31 @@ func TestUINextOverviewRanges(t *testing.T) {
 		map[string]any{"name": "ranges: custom, apply refused", "route": "#/overview?period=custom&from=2026-11-10&to=2026-11-14", "status": st,
 			"click": []any{map[string]any{"type": "input[name=from]", "value": "2026-11-20"}, "button[data-act=apply]"},
 			"hash":  "#/overview?period=custom&from=2026-11-10&to=2026-11-14", "expect": []string{"The from-day is after the to-day.", "10–14 Nov 2026"}},
-		// clicks: a named day, Custom from the last 24 hours (days that end today), the menu
-		map[string]any{"name": "ranges: click a named day", "route": "#/overview", "status": st, "click": []string{"button[data-seg=d3]"},
-			"hash": "#/overview?period=d3", "expect": []string{"Fri 27 Nov 2026"}},
+		// clicks: Yesterday, Custom from the last 24 hours (days that end today), the menu
+		map[string]any{"name": "ranges: click Yesterday", "route": "#/overview", "status": st, "click": []string{"button[data-seg=yesterday]"},
+			"hash": "#/overview?period=yesterday", "expect": []string{"Sun 29 Nov 2026 · yesterday"}, "has": []string{"button.on[data-seg=yesterday]"}},
 		map[string]any{"name": "ranges: Custom from the last 24 hours", "route": "#/overview", "status": st, "click": []string{"button[data-seg=custom]"},
 			"hash": "#/overview?period=custom&from=2026-11-29&to=2026-11-30", "expect": []string{"29–30 Nov 2026 · to today", "All 8"}},
-		map[string]any{"name": "ranges: Custom from a past named day", "route": "#/overview?period=d4", "status": st, "click": []string{"button[data-seg=custom]"},
-			"hash": "#/overview?period=custom&from=2026-11-26&to=2026-11-26", "expect": []string{"Thu 26 Nov 2026"}, "absent": []string{"· today", "to today"}},
-		map[string]any{"name": "ranges: the menu", "route": "#/overview", "status": st, "width": 800,
+		map[string]any{"name": "ranges: Custom from Yesterday", "route": "#/overview?period=yesterday", "status": st, "click": []string{"button[data-seg=custom]"},
+			"hash": "#/overview?period=custom&from=2026-11-29&to=2026-11-29", "expect": []string{"Sun 29 Nov 2026"}, "absent": []string{"· today", "to today"}},
+		map[string]any{"name": "ranges: the menu", "route": "#/overview", "status": st, "width": 390,
 			"click": []any{map[string]any{"type": "select.ov-per-menu", "value": "30d"}},
 			"hash":  "#/overview?period=30d", "expect": []string{"Last 30 days · since"}},
-		// the stepper: a day back or forward; the last seven days by their name, older ones as a custom day
+		// the stepper: a day back or forward; Today and Yesterday by their name, an older day as a custom single day
+		map[string]any{"name": "ranges: stepper back from today", "route": "#/overview?period=today", "status": st, "click": []string{"button[title^=Previous]"},
+			"hash": "#/overview?period=yesterday", "expect": []string{"Sun 29 Nov 2026 · yesterday"}, "has": []string{"button.on[data-seg=yesterday]"}, "none": []string{"form.ov-custom"}},
 		map[string]any{"name": "ranges: stepper back from yesterday", "route": "#/overview?period=yesterday", "status": st, "click": []string{"button[title^=Previous]"},
-			"hash": "#/overview?period=d2", "expect": []string{"Sat 28 Nov 2026"}},
-		map[string]any{"name": "ranges: stepper back past the named days", "route": "#/overview?period=d6", "status": st, "click": []string{"button[title^=Previous]"},
-			"hash": "#/overview?period=custom&from=2026-11-23&to=2026-11-23", "expect": []string{"Mon 23 Nov 2026"}},
-		map[string]any{"name": "ranges: stepper forward into the named days", "route": "#/overview?period=custom&from=2026-11-23&to=2026-11-23", "status": st, "click": []string{"button[title^=Next]"},
-			"hash": "#/overview?period=d6", "expect": []string{"Tue 24 Nov 2026"}},
+			"hash": "#/overview?period=custom&from=2026-11-28&to=2026-11-28", "expect": []string{"Sat 28 Nov 2026"}, "absent": []string{"· yesterday", "· today"},
+			"has": []string{"button.on[data-seg=custom]", "div.stepper", "form.ov-custom"}, "none": []string{"button.on[data-seg=yesterday]"}},
+		map[string]any{"name": "ranges: stepper back from an older day", "route": "#/overview?period=custom&from=2026-11-28&to=2026-11-28", "status": st, "click": []string{"button[title^=Previous]"},
+			"hash": "#/overview?period=custom&from=2026-11-27&to=2026-11-27", "expect": []string{"Fri 27 Nov 2026"}, "has": []string{"button.on[data-seg=custom]"}},
+		map[string]any{"name": "ranges: stepper forward into yesterday", "route": "#/overview?period=custom&from=2026-11-28&to=2026-11-28", "status": st, "click": []string{"button[title^=Next]"},
+			"hash": "#/overview?period=yesterday", "expect": []string{"Sun 29 Nov 2026 · yesterday"}, "has": []string{"button.on[data-seg=yesterday]"}, "none": []string{"form.ov-custom"}},
+		map[string]any{"name": "ranges: stepper forward into today", "route": "#/overview?period=yesterday", "status": st, "click": []string{"button[title^=Next]"},
+			"hash": "#/overview?period=today", "expect": []string{"Mon 30 Nov 2026 · today"}, "has": []string{"button.on[data-seg=today]"}},
+		map[string]any{"name": "ranges: stepper's date picker, an older day", "route": "#/overview?period=today", "status": st,
+			"click": []any{map[string]any{"type": "input.stepper-pick", "value": "2026-11-25"}},
+			"hash":  "#/overview?period=custom&from=2026-11-25&to=2026-11-25", "expect": []string{"Wed 25 Nov 2026"}, "has": []string{"button.on[data-seg=custom]"}},
 		map[string]any{"name": "ranges: stepper's date picker", "route": "#/overview?period=today", "status": st,
 			"click": []any{map[string]any{"type": "input.stepper-pick", "value": "2026-11-29"}},
 			"hash":  "#/overview?period=yesterday", "expect": []string{"Sun 29 Nov 2026 · yesterday"}},
@@ -179,7 +194,7 @@ func TestUINextOverviewRanges(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "now": rangesNow.Format(time.RFC3339), "tz": "UTC", "fetch": empty, "cases": []any{
 		map[string]any{"name": "ranges: none yesterday", "route": "#/overview?period=yesterday", "status": st, "expect": []string{"No requests yesterday", "No requests yesterday."}},
 		map[string]any{"name": "ranges: none today", "route": "#/overview?period=today", "status": st, "expect": []string{"No requests today"}},
-		map[string]any{"name": "ranges: none on a named day", "route": "#/overview?period=d5", "status": st, "expect": []string{"No requests on this day"}},
+		map[string]any{"name": "ranges: none on an older day", "route": "#/overview?period=custom&from=2026-11-25&to=2026-11-25", "status": st, "expect": []string{"No requests on this day"}},
 		map[string]any{"name": "ranges: none in a week", "route": "#/overview?period=7d", "status": st, "expect": []string{"No requests in the last 7 days"}},
 		map[string]any{"name": "ranges: none in a month", "route": "#/overview?period=30d", "status": st, "expect": []string{"No requests in the last 30 days"}},
 		map[string]any{"name": "ranges: none in a custom range", "route": "#/overview?period=custom&from=2026-11-10&to=2026-11-14", "status": st, "expect": []string{"No requests in this range"}},
@@ -197,7 +212,8 @@ func TestUINextOverviewRanges(t *testing.T) {
 		map[string]any{"name": "ranges: the last 24 hours, against a stored default", "route": "#/overview", "status": st, "click": []string{"button[data-seg='24h']"},
 			"hash": "#/overview?period=24h", "expect": []string{"Last 24 hours · since"}},
 		map[string]any{"name": "ranges: Customize shows the stored default", "route": "#/overview", "status": st, "click": []string{".ov-head .acts button"},
-			"pageHas": []string{"select[aria-label^=Default] option[value='7d'][selected]"}, "pageNone": []string{"select[aria-label^=Default] option[value=custom]"}},
+			"pageHas": []string{"select[aria-label^=Default] option[value='7d'][selected]"}, "pageNone": []string{"select[aria-label^=Default] option[value=custom]", "select[aria-label^=Default] option[value=d2]"},
+			"pageCount": map[string]any{"select[aria-label^=Default] option": 6}},
 		map[string]any{"name": "ranges: Reset", "route": "#/overview", "status": st, "click": []string{".ov-head .acts button", ".dlg-foot button"},
 			"has": []string{"button.on[data-seg='24h']"}, "expect": []string{"Last 24 hours · since"}},
 	}})
@@ -214,7 +230,7 @@ func TestUINextOverviewRanges(t *testing.T) {
 		at := time.Date(2026, 11, 24, 6, 30, 0, 0, time.UTC)
 		uiExec(t, map[string]any{"shell": "next", "app": true, "now": at.Format(time.RFC3339), "tz": "America/Los_Angeles", "fetch": ovFetch(at, ovRequests(at), true), "cases": []any{
 			map[string]any{"name": "ranges: LA weekdays", "route": "#/overview", "status": ovStatus(at),
-				"pageSeq": map[string]any{".ov-head .seg button": []string{"Last 24 hours", "Today (Monday)", "Yesterday (Sunday)", "Saturday", "Friday", "Thursday", "Wednesday", "Tuesday", "1 week", "1 month", "All time", "Custom"}}},
+				"pageSeq": map[string]any{".ov-head .seg button": []string{"Last 24 hours", "Today (Monday)", "Yesterday (Sunday)", "1 week", "1 month", "All time", "Custom"}}},
 		}})
 	}
 }
@@ -237,9 +253,9 @@ import * as m from './period.js';
 const now = Date.parse(process.argv[2]);
 const out = {};
 for (const [k, q] of Object.entries(JSON.parse(process.argv[3]))) out['q:' + k] = m.rangeOfQuery(q, q.stored, now);
-for (const v of ['day', 'week', 'month', 'all', 'custom', 'd3', 'nonsense', undefined]) out['def:' + v] = m.defaultRange(v);
+for (const v of ['day', 'week', 'month', 'all', 'custom', 'yesterday', 'd3', 'nonsense', undefined]) out['def:' + v] = m.defaultRange(v);
 for (const [f, t] of [['', ''], ['2026-11-31', '2026-12-01'], ['2026-11-02', '2026-11-01'], ['2026-11-01', '2026-11-02'], ['2026-12-01', '2026-12-01'], ['2025-11-30', '2026-11-30'], ['2025-11-29', '2026-11-30']]) out['err:' + f + '..' + t] = m.customError(f, t, now);
-for (const d of ['2026-11-30', '2026-11-24', '2026-11-23', '2026-12-25']) out['day:' + d] = m.daySel(d, now);
+for (const d of ['2026-11-30', '2026-11-29', '2026-11-28', '2026-12-25']) out['day:' + d] = m.daySel(d, now);
 const p = m.periodOf({ id: '7d' }, now, 0);
 out['7d'] = { n: p.buckets.length, first: new Date(p.buckets[0]).toISOString(), labels: p.labels };
 const w = m.periodOf({ id: 'custom', from: '2026-10-26', to: '2026-11-01' }, now, 0);
@@ -257,7 +273,7 @@ console.log(JSON.stringify(out));
 		"week this": {"period": "week", "date": "2026-11-30"}, "week past": {"period": "week", "date": "2026-11-18"},
 		"month this": {"period": "month", "date": "2026-11-01"}, "month past": {"period": "month", "date": "2026-02-10"},
 		"custom": {"period": "custom", "from": "2026-11-01", "to": "2026-11-05"}, "custom bad": {"period": "custom", "from": "2026-11-05", "to": "2026-11-01"},
-		"d6": {"period": "d6"},
+		"d2": {"period": "d2"}, "d6": {"period": "d6"}, "d6 stored": {"stored": "d6"},
 	}
 	qj, _ := json.Marshal(queries)
 	// 22:00 in Los Angeles on Mon 30 Nov 2026 (06:00 UTC on Tuesday)
@@ -281,8 +297,9 @@ console.log(JSON.stringify(out));
 		"q:month this": `{"id":"30d"}`, "q:month past": `{"from":"2026-02-01","id":"custom","to":"2026-02-28"}`,
 		"q:custom":     `{"from":"2026-11-01","id":"custom","to":"2026-11-05"}`,
 		"q:custom bad": `{"error":"The from-day is after the to-day.","from":"2026-11-05","id":"24h","to":"2026-11-01","want":"custom"}`,
-		"q:d6":         `{"id":"d6"}`,
-		"def:day":      `"today"`, "def:week": `"7d"`, "def:month": `"30d"`, "def:all": `"all"`, "def:custom": `"24h"`, "def:d3": `"d3"`, "def:nonsense": `"24h"`, "def:undefined": `"24h"`,
+		// build 97's d2 .. d6: a custom single day as of opening (Mon 30 Nov in Los Angeles); a stored one is the default
+		"q:d2": `{"from":"2026-11-28","id":"custom","to":"2026-11-28"}`, "q:d6": `{"from":"2026-11-24","id":"custom","to":"2026-11-24"}`, "q:d6 stored": `{"id":"24h"}`,
+		"def:day": `"today"`, "def:week": `"7d"`, "def:month": `"30d"`, "def:all": `"all"`, "def:custom": `"24h"`, "def:yesterday": `"yesterday"`, "def:d3": `"24h"`, "def:nonsense": `"24h"`, "def:undefined": `"24h"`,
 		"err:..":                     `"Pick a from-day and a to-day."`,
 		"err:2026-11-31..2026-12-01": `"A day is written YYYY-MM-DD."`,
 		"err:2026-11-02..2026-11-01": `"The from-day is after the to-day."`,
@@ -291,8 +308,8 @@ console.log(JSON.stringify(out));
 		"err:2025-11-30..2026-11-30": `""`,
 		"err:2025-11-29..2026-11-30": `"A custom range is at most 366 days."`,
 		"day:2026-11-30":             `{"from":"","period":"today","to":""}`,
-		"day:2026-11-24":             `{"from":"","period":"d6","to":""}`,
-		"day:2026-11-23":             `{"from":"2026-11-23","period":"custom","to":"2026-11-23"}`,
+		"day:2026-11-29":             `{"from":"","period":"yesterday","to":""}`,
+		"day:2026-11-28":             `{"from":"2026-11-28","period":"custom","to":"2026-11-28"}`,
 		"day:2026-12-25":             `{"from":"","period":"today","to":""}`,
 		// 7 x 24 hours back from 23:00 local is 23:00 on Mon 23 Nov: a partial Monday, six whole days, today so far
 		"7d": `{"first":"2026-11-24T07:00:00.000Z","labels":["Mon","Tue","Wed","Thu","Fri","Sat","Sun","Today"],"n":8}`,

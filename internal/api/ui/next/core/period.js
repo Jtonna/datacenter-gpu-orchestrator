@@ -7,7 +7,7 @@
 // Ranges (the period control, in this order):
 //   24h        the last 24 hours: 24 local hours ending with the current one
 //   today      the calendar day so far          yesterday   the day before
-//   d2 .. d6   the five days before that, each named by its weekday
+//              (each with its weekday); an older day is a custom single day
 //   7d, 30d    the last 7 / 30 days, ending now (rolling, daily buckets)
 //   all        All time
 //   custom     ?from=YYYY-MM-DD&to=YYYY-MM-DD: local days, inclusive
@@ -17,8 +17,11 @@ const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const H = 3600000;
 
-// NAMED[k]: the range of the day k days before today
-export const NAMED = ['today', 'yesterday', 'd2', 'd3', 'd4', 'd5', 'd6'];
+// NAMED[k]: the range of the day k days before today. Build 97 also named
+// the five days before (d2 .. d6, by weekday); the owner removed that row on
+// review (1 Dec), and their links open as a custom single day (OLD_NAMED).
+export const NAMED = ['today', 'yesterday'];
+const OLD_NAMED = { d2: 2, d3: 3, d4: 4, d5: 5, d6: 6 };
 const ROLLING = { '24h': { hours: 24, name: 'Last 24 hours', words: 'in the last 24 hours' },
   '7d': { hours: 7 * 24, name: 'Last 7 days', words: 'in the last 7 days' },
   '30d': { hours: 30 * 24, name: 'Last 30 days', words: 'in the last 30 days' } };
@@ -31,7 +34,6 @@ export const MAX_CUSTOM_DAYS = 366;
 // The choices of the stored default (Customize): every range but Custom,
 // which needs its days (a stored "custom" opens on the last 24 hours).
 export const DEFAULT_CHOICES = [{ id: '24h', label: 'Last 24 hours' }, { id: 'today', label: 'Today' }, { id: 'yesterday', label: 'Yesterday' }]
-  .concat([2, 3, 4, 5, 6].map(k => ({ id: 'd' + k, label: k + ' days ago' })))
   .concat([{ id: '7d', label: '1 week' }, { id: '30d', label: '1 month' }, { id: 'all', label: 'All time' }]);
 
 const p2 = n => String(n).padStart(2, '0');
@@ -65,15 +67,15 @@ function spanName(a, b) {
 }
 
 // rangeOptions(now) -> the period control's options, in order: [{id, label,
-// title}]. The named days carry their weekday ("Today (Monday)", "Saturday")
-// and their date on hover.
+// title}]: seven, in this order. Today and Yesterday carry their weekday
+// ("Today (Monday)") and their date on hover.
 export function rangeOptions(now) {
   const today = startOfDay(now);
   const out = [{ id: '24h', label: 'Last 24 hours', title: 'The last 24 hours, hour by hour, up to now' }];
   NAMED.forEach((id, k) => {
     const d = addDays(today, -k);
     const wd = WEEKDAY[new Date(d).getDay()];
-    out.push({ id, label: k === 0 ? `Today (${wd})` : k === 1 ? `Yesterday (${wd})` : wd, title: dayName(d) });
+    out.push({ id, label: k === 0 ? `Today (${wd})` : `Yesterday (${wd})`, title: dayName(d) });
   });
   return out.concat([{ id: '7d', label: '1 week', title: 'The last 7 days, day by day, up to now' },
     { id: '30d', label: '1 month', title: 'The last 30 days, day by day, up to now' },
@@ -83,7 +85,8 @@ export function rangeOptions(now) {
 
 // defaultRange(stored) -> the range the page opens on: the stored default
 // (Customize), an old stored value mapped (day: today, week: 7d, month: 30d),
-// else the last 24 hours (also for a stored "custom", which has no days).
+// else the last 24 hours (also for a stored "custom", which has no days, and
+// a stored d2 .. d6 of build 97).
 export function defaultRange(stored) {
   const old = { day: 'today', week: '7d', month: '30d' };
   if (old[stored]) return old[stored];
@@ -103,8 +106,8 @@ export function customError(from, to, now) {
   return '';
 }
 
-// daySel(day, now) -> the address of one local day (ms or YYYY-MM-DD): its
-// named range when it is one of the last seven days, else a custom day.
+// daySel(day, now) -> the address of one local day (ms or YYYY-MM-DD): Today
+// or Yesterday when it is one of them, else a custom single day.
 export function daySel(day, now) {
   const t = typeof day === 'number' ? startOfDay(day) : parseYmd(day);
   const today = startOfDay(now);
@@ -114,7 +117,8 @@ export function daySel(day, now) {
 }
 
 // rangeOfQuery(query, stored, now) -> {id, from, to, error, want}: the range
-// an address names. The old links map to the nearest range: ?period=day (or
+// an address names. The old links map to the nearest range: d2 .. d6 (build
+// 97) is a custom single day 2 to 6 days before today; ?period=day (or
 // ?date= alone) is Today, with a past date a custom day; week and month are
 // 1 week and 1 month, with a past date a custom range of that calendar week
 // (Monday to Sunday) or month; one that holds today is the rolling range.
@@ -124,6 +128,8 @@ export function rangeOfQuery(query, stored, now) {
   const q = query || {};
   const today = startOfDay(now);
   let id = q.period || (q.date ? 'day' : '');
+  // build 97's d2 .. d6: the day that many days before the day the link is opened
+  if (OLD_NAMED[id]) { const d = ymd(addDays(today, -OLD_NAMED[id])); return { id: 'custom', from: d, to: d }; }
   if (id === 'day' || id === 'week' || id === 'month') {
     const date = parseYmd(q.date);
     const rolling = { day: 'today', week: '7d', month: '30d' }[id];
