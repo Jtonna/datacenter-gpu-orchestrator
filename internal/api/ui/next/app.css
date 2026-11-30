@@ -776,7 +776,9 @@ input.file::file-selector-button{font:inherit;font-weight:var(--w-btn);font-size
 .ov{display:flex;flex-direction:column;gap:var(--gap-panel);font-weight:var(--w-num)}
 .ov-head{display:flex;align-items:center;gap:12px;min-height:34px;flex:none;flex-wrap:wrap}
 .ov-head .acts{margin-left:auto;display:flex;gap:8px}
-/* the period control: the segmented switch, a menu below 1100 px (same choices); the range's heading
+/* the period control: the segmented switch (seven choices, about 665 px: measured in Chrome, it fits its row
+   down to a 700 px window), a menu at the phone breakpoint (700 px, as elsewhere) with the same choices; the
+   header wraps as before, the actions keep to the right of the last row; the range's heading
    beside it (the stepper's type), and Custom's two days */
 .ov-head .seg button{white-space:nowrap}
 .ov-per-menu{display:none;width:auto;max-width:100%}
@@ -786,7 +788,7 @@ input.file::file-selector-button{font:inherit;font-weight:var(--w-btn);font-size
 .ov-custom .input{width:auto}
 .ov-custom .err{font-size:12px;color:var(--coral-text);font-weight:var(--w-body)}
 .ov-custom .err:empty{display:none}
-@media(max-width:1100px){.ov-head .seg{display:none}.ov-per-menu{display:block}}
+@media(max-width:700px){.ov-head .seg{display:none}.ov-per-menu{display:block}}
 .ov-note{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:var(--w-body);color:var(--mut);margin-top:-4px}
 .ov-note.warn{color:var(--amber-text)}
 .ov-row{display:flex;gap:var(--gap-panel);flex:none;height:306px}

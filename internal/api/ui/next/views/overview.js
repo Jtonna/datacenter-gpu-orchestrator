@@ -15,10 +15,12 @@
 // script). On load the first running request is pinned, as drawn.
 //
 // The period control (core/period.js; docs/design/overview-ranges.md): Last
-// 24 hours (the default), Today and Yesterday with their weekday, the five
-// days before by weekday, 1 week, 1 month, All time, Custom (a from-day and a
-// to-day). A one-day range keeps the date stepper (a day back or forward);
-// Custom shows its two days and Apply. Below 1100 px the control is a menu.
+// 24 hours (the default), Today and Yesterday with their weekday, 1 week,
+// 1 month, All time, Custom (a from-day and a to-day). A one-day range keeps
+// the date stepper (a day back or forward; a day before yesterday is a custom
+// single day); Custom shows its two days and Apply. At 700 px and below the
+// control is a menu. (Build 97 also had the five days before yesterday by
+// weekday; the owner removed that row on review.)
 //
 // On a past range the zones panel shows the current state in its first five
 // columns and the range's last day in the strip (Q4); a range that holds now
