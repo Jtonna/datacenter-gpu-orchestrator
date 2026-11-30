@@ -14,9 +14,15 @@
 // request's zones while the pointer is on it and drops the pin (the design's
 // script). On load the first running request is pinned, as drawn.
 //
-// On a past day the zones panel shows the current state in its first five
-// columns and the chosen day in the strip (Q4); for a week or a month the
-// strip shows its last day. The page opens with the section menu closed
+// The period control (core/period.js; docs/design/overview-ranges.md): Last
+// 24 hours (the default), Today and Yesterday with their weekday, the five
+// days before by weekday, 1 week, 1 month, All time, Custom (a from-day and a
+// to-day). A one-day range keeps the date stepper (a day back or forward);
+// Custom shows its two days and Apply. Below 1100 px the control is a menu.
+//
+// On a past range the zones panel shows the current state in its first five
+// columns and the range's last day in the strip (Q4); a range that holds now
+// shows the last 24 hours. The page opens with the section menu closed
 // (Q9; core/shell.js).
 //
 // Reads: GET /api/requests (data layer core/requests.js: a 2 s poll while
@@ -36,7 +42,7 @@ import { onCatalog, needCatalog } from '../core/catalog.js';
 import { viewNodes } from '../core/status.js';
 import { agentOf, notPlaceable } from '../core/nodeactions.js';
 import { requestFeed, every, onLiveTimings, liveTimings, defaultUser } from '../core/requests.js';
-import { PERIODS, isPeriod, periodOf, bucketTitle, shortDay, ymd, addDays, foldLocal } from '../core/period.js';
+import { DEFAULT_CHOICES, defaultRange, rangeOfQuery, rangeOptions, periodOf, customDays, customError, daySel, bucketTitle, shortDay, ymd, addDays, foldLocal } from '../core/period.js';
 
 // ---------- Customize (Q1): kept in this browser until the owner has a mockup for it ----------
 
@@ -48,7 +54,8 @@ export function readLayout() {
   const order = Array.isArray(v && v.order) ? v.order.filter(k => PANELS[k]) : [];
   for (const k of Object.keys(PANELS)) if (!order.includes(k)) order.push(k);
   const hidden = Array.isArray(v && v.hidden) ? v.hidden.filter(k => PANELS[k]) : [];
-  return { order, hidden, period: v && isPeriod(v.period) ? v.period : 'day' };
+  // the default period: an old stored value (day, week, month) maps to its range; none is the last 24 hours
+  return { order, hidden, period: defaultRange(v && v.period) };
 }
 function saveLayout(l) { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(l)); } catch { /* private mode: for this visit only */ } }
 
@@ -63,7 +70,7 @@ function customize(onSave) {
   };
   const box = h('div.cz-list');
   draw(box);
-  const sel = h('select.select', { 'aria-label': 'Default period' }, PERIODS.map(p => h('option', { value: p.id, selected: p.id === l.period }, p.label)));
+  const sel = h('select.select', { 'aria-label': 'Default period' }, DEFAULT_CHOICES.map(p => h('option', { value: p.id, selected: p.id === l.period }, p.label)));
   sel.addEventListener('change', () => { l.period = sel.value; });
   return dialog({
     title: 'Customize the Overview',
@@ -246,7 +253,8 @@ registerView({
     const layout = () => readLayout();
     const per = () => {
       const oldest = (sum && (sum.oldest_ts || sum.history_begins_at)) || feed.data.historyBeginsAt || 0;
-      return periodOf(r.query.period || layout().period, r.query.date, Date.now(), oldest);
+      const now = Date.now();
+      return periodOf(rangeOfQuery(r.query, layout().period, now), now, oldest);
     };
     const setQuery = q => navigate('overview', [], Object.assign({}, r.query, q), true);
 
@@ -255,7 +263,7 @@ registerView({
     // the totals follow the requests that end (the feed's ended mark changes), at most every 2 s
     let lastEnded = null;
     const sumSoon = throttle(() => { const p = per(); if (p.current) readSummary(p); }, 2000);
-    const feed = requestFeed(feedParams(periodOf(r.query.period || readLayout().period, r.query.date, Date.now(), 0)), d => {
+    const feed = requestFeed(feedParams(periodOf(rangeOfQuery(r.query, readLayout().period, Date.now()), Date.now(), 0)), d => {
       if (lastEnded !== null && d.ended !== lastEnded) sumSoon();
       lastEnded = d.ended;
       view.refresh();
@@ -316,22 +324,50 @@ registerView({
     const over = id => { hov = id; if (pin && pin !== id) pin = null; scrollTo = true; view.refresh(); };
     const out = () => { hov = null; view.refresh(); };
 
+    // go(q): a new range in the address; the stored default is written as no period
+    const go = q => setQuery(Object.assign({ date: '', from: '', to: '' }, q, { period: q.period === layout().period ? '' : q.period }));
+    const pickRange = (p, id) => {
+      // Custom starts from the days of the range drawn (a range that holds now gives one that ends today);
+      // a named day, the rolling ranges and All time never carry a date (each holds its own days)
+      if (id === 'custom') go(Object.assign({ period: 'custom' }, customDays(p)));
+      else go({ period: id });
+    };
     function header(p) {
+      const now = Date.now();
+      const opts = rangeOptions(now);
+      const today = ymd(now);
       return h('div.ov-head', { key: 'head' },
-        // a switch from a period that holds now lands on the one of the new period that holds now: the date
-        // in the address is kept only while looking at the past (a Month that holds today, opened with an
-        // older date, must not hand Day that older day)
-        segmented(PERIODS, p.period, id => setQuery({ period: id === layout().period ? '' : id, date: p.current ? '' : r.query.date }), 'Period'),
-        p.period === 'all' ? null : dateStepper({
-          label: p.label, value: p.date, max: ymd(Date.now()),
-          prevLabel: 'Previous ' + p.period, nextLabel: 'Next ' + p.period,
-          prevDisabled: !p.prev || (oldestOf() && p.from <= oldestOf()),
-          nextDisabled: p.current || !p.next,
-          onPrev: () => setQuery({ date: p.prev }), onNext: () => setQuery({ date: p.next >= ymd(Date.now()) ? '' : p.next }),
-          onPick: d => setQuery({ date: d >= ymd(Date.now()) ? '' : d }),
-        }),
+        segmented(opts, p.control, id => pickRange(p, id), 'Period'),
+        // below 1100 px the same choices as a menu (app.css)
+        h('select', { class: 'select ov-per-menu', key: 'per-menu', 'aria-label': 'Period', onchange() { pickRange(p, this.value); } },
+          opts.map(o => h('option', { value: o.id, selected: o.id === p.control }, o.label))),
+        p.day != null ? dateStepper({
+          label: p.label, value: p.date, max: today,
+          prevLabel: 'Previous day', nextLabel: 'Next day',
+          prevDisabled: !!(oldestOf() && p.from <= oldestOf()),
+          nextDisabled: !p.next,
+          onPrev: () => go(daySel(p.prev, Date.now())), onNext: () => go(daySel(p.next, Date.now())),
+          onPick: d => go(daySel(d, Date.now())),
+        }) : p.period === 'all' ? null : h('span.ov-when', { key: 'when' }, p.label),
+        p.control === 'custom' ? customForm(p, today) : null,
         h('div.acts', button('Customize', () => customize(() => view.refresh())),
           button('View 24-hour report', () => navigate('report'), 'pri')));
+    }
+    // customForm(p, today): the custom range's two days (local, both included) and Apply; a range that
+    // cannot be drawn says why. Kept by morph while it is edited; a new address draws it anew.
+    function customForm(p, today) {
+      const fi = h('input.input', { type: 'date', name: 'from', value: p.cFrom || '', max: today, 'aria-label': 'From day (included)' });
+      const ti = h('input.input', { type: 'date', name: 'to', value: p.cTo || '', max: today, 'aria-label': 'To day (included)' });
+      const msg = h('span.err', { role: 'alert' }, p.error ? `That range cannot be drawn: ${p.error} Showing the last 24 hours.` : '');
+      const apply = e => {
+        if (e && e.preventDefault) e.preventDefault();
+        const why = customError(fi.value, ti.value, Date.now());
+        if (why) { msg.textContent = why; return; }
+        go({ period: 'custom', from: fi.value, to: ti.value });
+      };
+      return h('form.ov-custom', { key: 'custom|' + p.cFrom + '|' + p.cTo + '|' + p.error, 'data-keep': '', 'aria-label': 'Custom range', onsubmit: apply },
+        h('label', h('span', 'From'), fi), h('label', h('span', 'To'), ti),
+        h('button', { class: 'btn sm', type: 'submit', 'data-act': 'apply', onclick: apply }, 'Apply'), msg);
     }
     const oldestOf = () => (sum && (sum.oldest_ts || sum.history_begins_at)) || 0;
 
@@ -356,16 +392,16 @@ registerView({
         const b = byT.get(t) || null;
         const future = t > nowMs;
         return { in: b ? b.tokens_in : 0, out: b ? b.tokens_out : 0, label: p.labels[i],
-          title: future ? null : `${bucketTitle(t, p.step)} · ${num(b ? b.tokens_in : 0)} in · ${num(b ? b.tokens_out : 0)} out` + (b && b.requests ? ` · ${num(b.requests)} requests` : '') };
+          title: future ? null : `${p.titles[i]} · ${num(b ? b.tokens_in : 0)} in · ${num(b ? b.tokens_out : 0)} out` + (b && b.requests ? ` · ${num(b.requests)} requests` : '') };
       });
       const peak = (key, word) => {
         let best = null;
-        buckets.forEach((b, i) => { if (b[key] > 0 && (!best || b[key] > best.v)) best = { v: b[key], t: p.buckets[i] }; });
-        return best ? `Tokens ${word} ${p.unit}, ${p.label.replace(' · ', ', ')}, peaking at ${num(best.v)} at ${bucketTitle(best.t, p.step).split('–')[0]}` : `Tokens ${word} ${p.unit}: none`;
+        buckets.forEach((b, i) => { if (b[key] > 0 && (!best || b[key] > best.v)) best = { v: b[key], i }; });
+        return best ? `Tokens ${word} ${p.unit}, ${p.label.replace(' · ', ', ')}, peaking at ${num(best.v)} at ${p.titles[best.i].split('–')[0]}` : `Tokens ${word} ${p.unit}: none`;
       };
       const t = sum && sum.totals;
       const off = sum && sum.on === false;
-      const empty = !sum ? (sumErr ? 'The totals could not be read.' : 'Reading the totals…') : off ? 'The request log is off.' : !t.requests ? 'No requests in this period.' : null;
+      const empty = !sum ? (sumErr ? 'The totals could not be read.' : 'Reading the totals…') : off ? 'The request log is off.' : !t.requests ? 'No requests ' + p.words + '.' : null;
       return h('section', { key: 'tokens', class: 'panel ov-tok' + (solo ? ' solo' : ''), 'aria-label': 'Tokens' },
         h('div.wh', h('h2', 'Tokens'), tokensLegend(p.unit)),
         tokensChart({ tin: t ? t.tokens_in : null, tout: t ? t.tokens_out : null, buckets, ariaIn: peak('in', 'in'), ariaOut: peak('out', 'out'), empty }));
@@ -376,15 +412,14 @@ registerView({
       const t = sum && sum.totals;
       const lv = (sum && sum.live) || {};
       const total = t ? (t.requests || 0) + (p.current ? (lv.queued || 0) + (lv.running || 0) : 0) : null;
-      const allLink = h('a', { href: href('requests', [], p.current && p.period === 'day' ? {} : { from: p.from, to: p.to }), 'data-all': '' }, total == null ? 'All' : 'All ' + num(total));
+      const allLink = h('a', { href: href('requests', [], p.period === 'today' ? {} : { from: p.from, to: p.to }), 'data-all': '' }, total == null ? 'All' : 'All ' + num(total));
       // the pin starts on the first running request, as drawn
       if (pin === undefined) { const run = rows.find(x => x.status === 'running'); if (run) pin = String(run.id); }
       if (pin && !rows.some(x => String(x.id) === pin)) pin = null;
-      const word = { day: 'on this day', week: 'in this week', month: 'in this month', all: 'yet' }[p.period];
       const body = feed.data.loading && !rows.length ? skeleton(5)
         : runsTable({ rows, now: Date.now(), liveTimings: liveTimings(), pin: pin || null, onPick: pick, onOver: over, onOut: out,
           zonesTitle: x => { if ((x.nodes || []).length) return 'Show its zones: ' + runMachines(x.nodes); const ids = st ? zonesOf(st, x) : []; return ids.length ? 'Show its zones: ' + ids.map(id => nameOf(st, id)).join(', ') : 'No zone is known for it'; },
-          empty: [h('b', 'No requests ' + word), feed.data.on === false ? 'The request log is off on this scheduler.' : 'Requests sent to the scheduler appear here as they arrive.'] });
+          empty: [h('b', 'No requests ' + p.words), feed.data.on === false ? 'The request log is off on this scheduler.' : 'Requests sent to the scheduler appear here as they arrive.'] });
       return h('section', { key: 'requests', class: 'panel ov-req' + (solo ? ' solo' : ''), 'aria-label': 'Requests' },
         h('div.wh', h('h2', 'Requests'), runLegend(allLink)),
         h('div.runs-box', body));

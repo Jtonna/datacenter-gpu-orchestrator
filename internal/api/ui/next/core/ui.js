@@ -546,10 +546,11 @@ export function panel(title, action, ...body) {
 }
 
 // segmented([{id, label}], current, id => {}, label) -> a one-of-few switch
-// (the design's period switch). The current one is pressed.
+// (the design's period switch). The current one is pressed. An option may
+// carry a title (its hover); each button carries data-seg (its id).
 export function segmented(options, current, onPick, label) {
   return h('div.seg', { role: 'group', 'aria-label': label || 'Choose' }, options.map(o =>
-    h('button', { type: 'button', class: o.id === current ? 'on' : '', 'aria-pressed': o.id === current ? 'true' : 'false', onclick: () => onPick(o.id) }, o.label)));
+    h('button', { type: 'button', class: o.id === current ? 'on' : '', 'aria-pressed': o.id === current ? 'true' : 'false', title: o.title || null, 'data-seg': o.id, onclick: () => onPick(o.id) }, o.label)));
 }
 
 // filterSelect(label, [{id, label}], current, id => {}) -> the design's filter
