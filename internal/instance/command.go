@@ -72,44 +72,54 @@ func BuildArgs(p core.Profile, pl core.Placement, port int, o BuildOptions) ([]s
 	if p.Kind == core.KindCommand {
 		return ExpandCommand(p.Cmd, port)
 	}
+	args, _, err := llamaArgs(p, pl, o)
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{o.ServerBin, "--host", "127.0.0.1", "--port", strconv.Itoa(port)}, args...), nil
+}
+
+// llamaArgs is the part of a kind: llama command line that follows --host
+// and --port: the model, the context, the host memory flags, the placement
+// flags and the profile's own part (design 7.4). devices is the --device
+// list in placement order. BuildArgs and ProjectArgs both use it, so a
+// projection runs with the arguments of the real load.
+func llamaArgs(p core.Profile, pl core.Placement, o BuildOptions) (args, devices []string, err error) {
 	if len(pl.Nodes) == 0 {
-		return nil, errors.New("instance: placement has no nodes")
+		return nil, nil, errors.New("instance: placement has no nodes")
 	}
 	model, err := modelpath.Join(o.ModelsDir, p.Model)
 	if err != nil {
-		return nil, fmt.Errorf("instance: %w", err)
+		return nil, nil, fmt.Errorf("instance: %w", err)
 	}
 	split, err := splitWeights(p, pl)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	parallel := p.Parallel
 	if parallel < 1 {
 		parallel = 1
 	}
 
-	var rpc, devices []string
+	var rpc []string
 	remotes := 0
 	for _, n := range pl.Nodes {
 		if n.Local {
 			if o.LocalDevice == "" {
-				return nil, errors.New("instance: placement includes the local node but no local device is configured")
+				return nil, nil, errors.New("instance: placement includes the local node but no local device is configured")
 			}
 			devices = append(devices, o.LocalDevice)
 			continue
 		}
 		if n.Addr == "" {
-			return nil, fmt.Errorf("instance: remote node %q has no rpc address", n.ID)
+			return nil, nil, fmt.Errorf("instance: remote node %q has no rpc address", n.ID)
 		}
 		rpc = append(rpc, n.Addr)
 		devices = append(devices, "RPC"+strconv.Itoa(remotes))
 		remotes++
 	}
 
-	args := []string{
-		o.ServerBin,
-		"--host", "127.0.0.1",
-		"--port", strconv.Itoa(port),
+	args = []string{
 		"--model", model,
 		"--n-gpu-layers", "999",
 		"--fit", "off",
@@ -128,7 +138,7 @@ func BuildArgs(p core.Profile, pl core.Placement, port int, o BuildOptions) ([]s
 		}
 		args = append(args, "--tensor-split", strings.Join(parts, ","))
 	}
-	return append(args, profileTail(p)...), nil
+	return append(args, profileTail(p)...), devices, nil
 }
 
 // profileHead is the part of a llama command line that follows --parallel
