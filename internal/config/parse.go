@@ -33,6 +33,7 @@ func DefaultDefaults() Defaults {
 		ReservedDriftWarnMiB: 500, FreeAverageWindow: 30 * time.Second,
 		HostOverheadMiB: 1024, PlacementToleranceMiB: 128,
 		NodeHostCacheRAMMiB: 0, CtxCheckpoints: 32, CountHostMemory: false,
+		NodeMemoryProjection: ProjectionOff, FitParamsBin: "llama-fit-params",
 	}
 }
 
@@ -425,6 +426,8 @@ type rawDefaults struct {
 	NodeHostCacheRAMMiB       int      `yaml:"node_host_cache_ram_mib" json:"node_host_cache_ram_mib,omitempty"`
 	CtxCheckpoints            int      `yaml:"ctx_checkpoints" json:"ctx_checkpoints,omitempty"`
 	CountHostMemory           bool     `yaml:"count_host_memory" json:"count_host_memory,omitempty"`
+	NodeMemoryProjection      string   `yaml:"node_memory_projection" json:"node_memory_projection,omitempty"`
+	FitParamsBin              string   `yaml:"fit_params_bin" json:"fit_params_bin,omitempty"`
 }
 
 func rawDefaultsFrom(d Defaults) rawDefaults {
@@ -438,7 +441,7 @@ func rawDefaultsFrom(d Defaults) rawDefaults {
 		d.FillReserveKiBPerToken, d.PlacementUsesReserved, d.ReservedDriftWarnMiB, d.MarginMeasuredMiB,
 		d.MarginEstimatedPercent, d.MarginEstimatedMinMiB, d.MarginRefuses, duration(d.FreeAverageWindow),
 		d.HostOverheadMiB, d.HostOverheadSettingOnly, d.HostNoMmap, d.DeviceOverheadSettingOnly, d.PlacementToleranceMiB,
-		d.NodeHostCacheRAMMiB, d.CtxCheckpoints, d.CountHostMemory}
+		d.NodeHostCacheRAMMiB, d.CtxCheckpoints, d.CountHostMemory, d.NodeMemoryProjection, d.FitParamsBin}
 }
 
 func (r rawDefaults) value() Defaults {
@@ -453,7 +456,7 @@ func (r rawDefaults) value() Defaults {
 		r.FillReserveKiBPerToken, r.PlacementUsesReserved, r.ReservedDriftWarnMiB, r.MarginMeasuredMiB,
 		r.MarginEstimatedPercent, r.MarginEstimatedMinMiB, r.MarginRefuses, time.Duration(r.FreeAverageWindow),
 		r.HostOverheadMiB, r.HostOverheadSettingOnly, r.HostNoMmap, r.DeviceOverheadSettingOnly, r.PlacementToleranceMiB,
-		r.NodeHostCacheRAMMiB, r.CtxCheckpoints, r.CountHostMemory}
+		r.NodeHostCacheRAMMiB, r.CtxCheckpoints, r.CountHostMemory, r.NodeMemoryProjection, r.FitParamsBin}
 }
 
 type rawRecovery struct {

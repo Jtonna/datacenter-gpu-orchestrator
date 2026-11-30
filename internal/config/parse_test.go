@@ -34,6 +34,7 @@ func TestParseDefaultsApplied(t *testing.T) {
 		ReservedDriftWarnMiB: 500, FreeAverageWindow: 30 * time.Second,
 		HostOverheadMiB: 1024, PlacementToleranceMiB: 128,
 		CtxCheckpoints: 32, CountHostMemory: false, // NodeHostCacheRAMMiB 0; off: counted only for a profile carrying its own flags (opt-in)
+		NodeMemoryProjection: ProjectionOff, FitParamsBin: "llama-fit-params",
 	}
 	if d != want {
 		t.Fatalf("defaults = %+v\nwant      %+v", d, want)

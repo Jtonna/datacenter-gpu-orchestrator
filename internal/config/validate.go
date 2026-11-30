@@ -391,8 +391,16 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	default:
 		add("defaults: forced_fit_check: must be %s, %s or %s, got %q", ForcedFitOff, ForcedFitWarn, ForcedFitReject, d.ForcedFitCheck)
 	}
+	switch d.NodeMemoryProjection {
+	case ProjectionOff, ProjectionForced, ProjectionMultiNode:
+	default:
+		add("defaults: node_memory_projection: must be %s, %s or %s, got %q", ProjectionOff, ProjectionForced, ProjectionMultiNode, d.NodeMemoryProjection)
+	}
 	if d.ServerBin == "" {
 		add("defaults: server_bin: must not be empty")
+	}
+	if d.FitParamsBin == "" {
+		add("defaults: fit_params_bin: must not be empty")
 	}
 	if d.LocalDevice == "" {
 		add("defaults: local_device: must not be empty")

@@ -334,6 +334,20 @@ type Defaults struct {
 	NodeHostCacheRAMMiB int
 	CtxCheckpoints      int
 	CountHostMemory     bool
+
+	// NodeMemoryProjection asks llama.cpp's llama-fit-params for the memory
+	// each device of a multi-node placement takes (model, context and compute
+	// buffers), before the first load of a placement that has no per-node
+	// figures of its own, and plans that load with those figures in place of
+	// "need x split fraction" (docs/design/projected-node-memory.md).
+	// ProjectionOff (the default) changes nothing; ProjectionForced projects
+	// forced placements of two or more nodes; ProjectionMultiNode also
+	// automatic placements with a steady split. Only a host on the
+	// scheduler's machine in agents membership is projected.
+	NodeMemoryProjection string
+	// FitParamsBin is the llama-fit-params program; read once at start, when
+	// its build is checked against the served llama build.
+	FitParamsBin string
 }
 
 // Values of defaults.membership. MembershipAgents is the built-in default
@@ -357,6 +371,13 @@ func (c *Config) LocalNodeName() string {
 	}
 	return c.Fleet.LocalNode
 }
+
+// Values of defaults.node_memory_projection.
+const (
+	ProjectionOff       = "off"
+	ProjectionForced    = "forced"
+	ProjectionMultiNode = "multi_node"
+)
 
 // Values of defaults.forced_fit_check.
 const (
