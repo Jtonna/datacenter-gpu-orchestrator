@@ -13,21 +13,24 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/progtree"
 )
 
-// The release is 0.1.11 (a programs release with a newer llama build,
-// potluck-llama-v0.2.0: ad6c1ede, that adds inkling2_loop support; no agent
-// or wire changes). It was 0.1.10 (the Nvidia free figure from the exporter,
-// the setup script opening 50061, same-release re-fetch, the DEBUG line naming
-// allowed call sources). An agent of an older release, 0.1.0 to 0.1.10, gets
-// the update path of contract 5.4: refused with agent_too_old and
-// required_release 0.1.11, never a load. The agents in the field run 0.1.10,
-// so that row is the roll-out of this release; compareRelease orders by
-// number, so 0.1.10 < 0.1.11. A newer agent (0.1.12, 0.2.0) waits for Potluck
-// (potluck_too_old). A 0.1.11 agent that sends a 0.1.0-shaped body (none of
-// the CR-9, CR-10 or later fields, no capabilities) is accepted: every new
-// field is optional, the start-up report (startup, startup_ack) among them.
-func TestRelease0111AndOlderAgents(t *testing.T) {
-	if agentproto.Release != "0.1.11" {
-		t.Fatalf("agentproto.Release = %q, want 0.1.11", agentproto.Release)
+// The release is 0.1.12 (a programs release with a newer llama build,
+// potluck-llama-v0.3.0: 81fc5e87f, llama RPC protocol 11.0.0; correct output
+// for inkling2_loop models on Vulkan workers; no agent or wire changes). It was
+// 0.1.11 (a newer llama build, potluck-llama-v0.2.0: ad6c1ede, that adds
+// inkling2_loop support; no agent or wire changes). It was 0.1.10 (the Nvidia
+// free figure from the exporter, the setup script opening 50061, same-release
+// re-fetch, the DEBUG line naming allowed call sources). An agent of an older
+// release, 0.1.0 to 0.1.11, gets the update path of contract 5.4: refused with
+// agent_too_old and required_release 0.1.12, never a load. The agents in the
+// field run 0.1.11, so that row is the roll-out of this release; compareRelease
+// orders by number, so 0.1.11 < 0.1.12. A newer agent (0.1.13, 0.2.0) waits
+// for Potluck (potluck_too_old). A 0.1.12 agent that sends a 0.1.0-shaped body
+// (none of the CR-9, CR-10 or later fields, no capabilities) is accepted:
+// every new field is optional, the start-up report (startup, startup_ack)
+// among them.
+func TestRelease0112AndOlderAgents(t *testing.T) {
+	if agentproto.Release != "0.1.12" {
+		t.Fatalf("agentproto.Release = %q, want 0.1.12", agentproto.Release)
 	}
 	root := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release, Llama: llamaBuild,
 		Folders: map[string]map[string][]byte{
@@ -49,15 +52,15 @@ func TestRelease0111AndOlderAgents(t *testing.T) {
 	p.inlineCallBack = true
 	p.callBack = func(context.Context, string) error { return nil } // nothing on the network
 
-	for i, r := range []string{"0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10"} {
+	for i, r := range []string{"0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10", "0.1.11"} {
 		old := regReq(fmt.Sprintf("02:00:00:00:00:7%x", i))
 		old.AgentRelease = r
 		ans := p.Register(old)
-		if ans.Accepted || ans.Reason != agentproto.ReasonAgentTooOld || ans.RequiredRelease != "0.1.11" {
+		if ans.Accepted || ans.Reason != agentproto.ReasonAgentTooOld || ans.RequiredRelease != "0.1.12" {
 			t.Fatalf("%s agent: %+v", r, ans)
 		}
 	}
-	for i, r := range []string{"0.1.12", "0.2.0"} {
+	for i, r := range []string{"0.1.13", "0.2.0"} {
 		newer := regReq(fmt.Sprintf("02:00:00:00:00:6%x", i))
 		newer.AgentRelease = r
 		if ans := p.Register(newer); ans.Accepted || ans.Reason != agentproto.ReasonPotluckTooOld {
@@ -67,7 +70,7 @@ func TestRelease0111AndOlderAgents(t *testing.T) {
 	cur := regReq("02:00:00:00:00:7f") // no watchdog_floor_mib: the 0.1.0 shape
 	cur.AgentRelease = agentproto.Release
 	if ans := p.Register(cur); !ans.Accepted || ans.Release != agentproto.Release || ans.StartupAck != 0 {
-		t.Fatalf("0.1.11 agent with a 0.1.0-shaped body: %+v", ans)
+		t.Fatalf("0.1.12 agent with a 0.1.0-shaped body: %+v", ans)
 	}
 	// An agent that sends no start-up report gets no record and no
 	// startup_ack, and its heartbeats are taken as before.

@@ -55,8 +55,11 @@ package agentproto
 // (RegisterAnswer.AgentSHA256), and --log-level debug naming the source of
 // allowed API calls. 0.1.11 is a programs release with a newer llama build
 // (potluck-llama-v0.2.0: ad6c1ede) that adds inkling2_loop support; no agent
-// or wire changes, and release numbers compare by number: 0.1.10 < 0.1.11.
-const Release = "0.1.11"
+// or wire changes. 0.1.12 is a programs release with a newer llama build
+// (potluck-llama-v0.3.0: 81fc5e87f, llama RPC protocol 11.0.0): correct output
+// for inkling2_loop models on Vulkan workers; no agent or wire changes, and
+// release numbers compare by number: 0.1.11 < 0.1.12.
+const Release = "0.1.12"
 
 // Ports, all fixed (agent contract section 3).
 const (
