@@ -247,6 +247,9 @@ func Open(db DB) (*Store, error) {
 		if err := migrate(tx, "needs_device_migrations", deviceMigrations); err != nil { // device.go
 			return err
 		}
+		if err := migrate(tx, "needs_projection_migrations", projectionMigrations); err != nil { // projection.go
+			return err
+		}
 		if err := undoDevelopmentV2(tx); err != nil {
 			return err
 		}
@@ -435,8 +438,8 @@ func (s *Store) Put(r Record) error {
 }
 
 // Delete removes every row of the shape, in both tables (so it cannot come
-// back at the next start), and its measured host and per-device overheads; no row is not
-// an error.
+// back at the next start), its measured host and per-device overheads and its
+// projections; no row is not an error.
 func (s *Store) Delete(shape string) error {
 	var left []string
 	err := s.scan(`SELECT '', profile, updated_at, record FROM learned_needs`, func(_, profile string, _ int64, doc string) {
@@ -452,7 +455,7 @@ func (s *Store) Delete(shape string) error {
 		if _, err := tx.Exec(`DELETE FROM needs_by_placement WHERE shape = ?`, shape); err != nil {
 			return err
 		}
-		for _, t := range []string{"needs_host_overhead", "needs_host_by_count", "needs_device_overhead"} { // host.go, device.go
+		for _, t := range []string{"needs_host_overhead", "needs_host_by_count", "needs_device_overhead", "needs_projection"} { // host.go, device.go, projection.go
 			if _, err := tx.Exec(`DELETE FROM `+t+` WHERE shape = ?`, shape); err != nil {
 				return err
 			}
