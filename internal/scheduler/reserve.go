@@ -323,6 +323,7 @@ func (c *schedCore) recordBaseFree(in *inst) {
 		}
 	}
 	in.planned, _ = c.reservedShares(in.prof, in.placement) // peakcycle.go: reported only
+	c.projAtCreate(in)                                      // projresidual.go
 }
 
 // unsettledBase: an instance that ran left node id less than one

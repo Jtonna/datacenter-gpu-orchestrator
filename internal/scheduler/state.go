@@ -223,6 +223,10 @@ type inst struct {
 	// devMeasured: the per-device overheads of this cycle were read
 	// (deviceoverhead.go).
 	devMeasured bool
+	// proj is the projected per-node figures the load was planned with
+	// (projresidual.go); nil when it was not. Such a load gives a runtime
+	// residual reading, not a per-device overhead reading.
+	proj []projShare
 
 	benchRun   string // the bench run whose request started this instance (history records only)
 	served     int    // requests admitted (logged when the instance stops)

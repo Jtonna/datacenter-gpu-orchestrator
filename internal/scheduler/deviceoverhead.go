@@ -207,7 +207,7 @@ func (c *schedCore) deviceSettleAt(in *inst) time.Time {
 	if in.prof.Kind != core.KindLlama || in.child == nil || in.readyAt.IsZero() || in.devMeasured || len(deviceWorkers(in)) == 0 {
 		return time.Time{}
 	}
-	if !c.deviceEstimate(in.prof) {
+	if in.proj == nil && !c.deviceEstimate(in.prof) {
 		return time.Time{}
 	}
 	return in.readyAt.Add(max(c.cfg.Defaults.FreeAverageWindow, 0))
@@ -294,6 +294,17 @@ func (c *schedCore) measureDeviceOverheads() {
 		}
 		at := c.deviceSettleAt(in)
 		if at.IsZero() || c.now.Before(at) {
+			continue
+		}
+		if in.proj != nil { // projresidual.go: the runtime residual, never D
+			rs, wait := c.residualReadings(in)
+			if wait {
+				continue
+			}
+			in.devMeasured = true
+			for _, r := range rs {
+				c.addResidual(in, r)
+			}
 			continue
 		}
 		rs, wait := c.deviceReadings(in)
