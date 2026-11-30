@@ -478,6 +478,11 @@ func (c *schedCore) sharedShortfalls(p *core.Profile, info NeedInfo, pl core.Pla
 		devs[i] = c.deviceCostOn(p, info, pn.ID, len(pl.Nodes))
 	}
 	learned := c.learnedShares(p, pl, fracs, need)
+	var proj []projShare
+	var projRow *projRow
+	if learned == nil {
+		proj, projRow = c.projectedShares(p, pl, info, need, info.Need.Measured) // projshares.go
+	}
 	for i, pn := range pl.Nodes {
 		n, ok := c.node(pn.ID)
 		if !ok || !n.SharedMemory {
@@ -498,6 +503,10 @@ func (c *schedCore) sharedShortfalls(p *core.Profile, info NeedInfo, pl core.Pla
 			if m, _ := l.shareFor(pl, fracs, pn.ID); share > m {
 				fit += fmt.Sprintf(", %d MiB raised to the need on %d devices", m, len(pl.Nodes))
 			}
+		}
+		if fit == "" && proj != nil {
+			// the skew is what the projection knows: no split skew margin
+			share, fit = proj[i].share, c.projectedText(projRow, proj[i])+"; no split margin"
 		}
 		if fit == "" {
 			share = int(math.Ceil(float64(need)*fracs[i]*(1+skew)-1e-6)) + devs[i]

@@ -264,9 +264,17 @@ func (c *schedCore) expectShares(p *core.Profile, pl core.Placement) []int {
 	}
 	out := make([]int, len(pl.Nodes))
 	learned := c.learnedShares(p, pl, fracs, need)
+	var proj []projShare
+	if learned == nil {
+		proj, _ = c.projectedShares(p, pl, info, need, info.Need.Measured) // projshares.go
+	}
 	for i, pn := range pl.Nodes {
 		if learned != nil {
 			out[i] = learned[i] + c.hostOverhead(p, pl, pn.ID)
+			continue
+		}
+		if proj != nil {
+			out[i] = proj[i].share + c.hostOverhead(p, pl, pn.ID) // no split skew margin
 			continue
 		}
 		share := float64(need) * fracs[i]

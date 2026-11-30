@@ -187,6 +187,10 @@ type reservedShare struct {
 	Basis      string
 	Margin     int
 	MarginRule string
+	// Proj is the node's projected figures when the share comes from a
+	// projection (projshares.go), with the row; nil otherwise.
+	Proj    *projShare
+	ProjRow *projRow
 }
 
 // reservedShares is the reserved figure of p on every node of pl, in
@@ -225,8 +229,14 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 	// when they add up to less than the need (they follow a later, smaller
 	// load than the need's): never below the need, the measured skew kept.
 	var learnedMiB []int
+	var proj []projShare
+	var projRow *projRow
 	if len(pl.Nodes) > 1 {
 		learnedMiB = c.learnedShares(p, pl, fracs, need)
+		if learnedMiB == nil {
+			// projshares.go: below what a load measured, above the estimate
+			proj, projRow = c.projectedShares(p, pl, info, need, info.Need.Measured || raised)
+		}
 	}
 	out := make([]reservedShare, len(pl.Nodes))
 	for i, pn := range pl.Nodes {
@@ -242,9 +252,12 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 		case len(pl.Nodes) == 1:
 			share = need + devs[i]
 		default:
-			if learnedMiB != nil {
+			switch {
+			case learnedMiB != nil:
 				share, learned, r.Basis = learnedMiB[i], true, BasisMeasured
-			} else {
+			case proj != nil:
+				share, r.Basis, r.Proj, r.ProjRow = proj[i].share, BasisProjected, &proj[i], projRow
+			default:
 				share = int(math.Ceil(float64(need)*fracs[i]-1e-6)) + devs[i]
 			}
 		}
@@ -255,9 +268,12 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 		r.Fill = fill
 		if havePeak && peaks[i] > share+fill {
 			// the peak is above need share + fill reserve: it counts whole
-			share, r.Fill, r.Basis = peaks[i], 0, BasisPeak
+			share, r.Fill, r.Basis, r.Proj, r.ProjRow = peaks[i], 0, BasisPeak, nil, nil
 		}
 		r.Weights = min(int(math.Ceil(float64(fileMiB)*fracs[i]-1e-6)), share)
+		if r.Proj != nil {
+			r.Weights = min(r.Proj.model, share) // the model buffer llama.cpp projects there
+		}
 		r.Context = share - r.Weights
 		r.Total = share + r.Fill
 		n, ok := c.node(pn.ID)
@@ -265,15 +281,20 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 		switch {
 		case !shared:
 			r.MarginRule = "dedicated memory: no per-node margin"
-		case (r.Basis == BasisMeasured || r.Basis == BasisPeak) && d.MarginMeasuredMiB > 0:
+		case (r.Basis == BasisMeasured || r.Basis == BasisPeak || r.Proj != nil) && d.MarginMeasuredMiB > 0:
 			r.Margin, r.MarginRule = d.MarginMeasuredMiB, "margin_measured_mib"
-		case r.Basis == BasisEstimated && d.MarginEstimatedPercent > 0:
+		case (r.Basis == BasisEstimated || r.Proj != nil) && d.MarginEstimatedPercent > 0:
+			// a projection with only the estimated margin configured is
+			// held to it, as an estimate (design 4.2)
 			r.Margin = max(int((int64(share)*int64(d.MarginEstimatedPercent)+99)/100), d.MarginEstimatedMinMiB)
 			r.MarginRule = fmt.Sprintf("margin_estimated_percent %d%%, at least %d MiB", d.MarginEstimatedPercent, d.MarginEstimatedMinMiB)
 		case len(pl.Nodes) == 1:
 			r.MarginRule = "single node: no split margin"
 		case learned || havePeak:
 			r.MarginRule = "measured for this node set and split: no margin"
+		case r.Proj != nil:
+			// the skew is what the projection knows (design 4.2)
+			r.MarginRule = "projected for this node set and split: no split margin"
 		default:
 			// The split skew margin as the fit rules apply it: one rounding
 			// over need x fraction x (1 + skew).
