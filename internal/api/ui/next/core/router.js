@@ -27,7 +27,7 @@
 // - Addresses the server writes (GET /api/health's links): #/monitor/<page>
 //   is <page> (the Monitor section's pages have no prefix here), and the
 //   Zones page's ?filter= is its ?show=.
-// - The period (?period=, ?date=), a page number (?page=) and the other
+// - The period (?period=, ?from=, ?to=; ?date= of older links), a page number (?page=) and the other
 //   filters are plain query parts, kept as the views write them.
 
 import { h } from './dom.js';
