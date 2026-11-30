@@ -13,14 +13,12 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/progtree"
 )
 
-// TestNodeMemoryProjectionBeforeTheFirstLoad is the projection pass end to
-// end (design projected-node-memory 5.2): the real llm-scheduler with
-// node_memory_projection forced and fakellama as llama-fit-params. Before
-// the first load of a forced split profile the scheduler launches workers on
-// both agents WITHOUT expect_mib, runs the tool against them, stops them,
-// and then loads with new launches whose expect_mib are the projected
-// figures (not the split fraction's). GET /api/needs lists the projection.
-func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
+// projectionCluster is the real llm-scheduler in membership agents with
+// node_memory_projection forced and fakellama as llama-fit-params (env
+// scripts it), two fake agents ps5-a and ps5-b, and profile split forced on
+// both with tensor_split 1:1 and needs_mib 4000.
+func projectionCluster(t *testing.T, env map[string]string) (*cluster, []*fakeagent.Agent) {
+	t.Helper()
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
 		Llama: "a01665d30de2885879a64eae999067ef3ef5fd4b", // fakellama --version reports a01665d30
@@ -29,13 +27,14 @@ func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
 			"linux-amd64-vulkan": {"llama-server": []byte("llama-server"), "rpc-server": []byte("rpc-server")},
 		}})
 	fake := harness.BuildFakeLlama(t)
+	e := map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort), "LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort)}
+	for k, v := range env {
+		e[k] = v
+	}
 	c := startCluster(t, options{
 		defaults: "  membership: agents\n  node_memory_projection: forced\n  fit_params_bin: \"" + strings.ReplaceAll(fake, `\`, `/`) + "\"\n",
 		args:     []string{"--programs-dir", programs},
-		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
-			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort),
-			// the model file is a few bytes: model sizes within 128 MiB of it
-			"FAKELLAMA_FIT_PRINT": "RPC0:10:100:50,RPC1:10:2000:400;Host:0:0:0"},
+		env:      e,
 		profiles: `  split:
     model: split.gguf
     ctx: 4096
@@ -69,7 +68,19 @@ func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
 	if fp, _ := c.jsonGet("/api/system")["programs"].(map[string]any)["fit_params"].(map[string]any); fp == nil || fp["available"] != true {
 		t.Fatalf("fit_params %v", c.jsonGet("/api/system")["programs"])
 	}
+	return c, agents
+}
 
+// TestNodeMemoryProjectionBeforeTheFirstLoad is the projection pass end to
+// end (design projected-node-memory 5.2). Before the first load of a forced
+// split profile the scheduler launches workers on both agents WITHOUT
+// expect_mib, runs the tool against them, stops them, and then loads with
+// new launches whose expect_mib are the projected figures (not the split
+// fraction's). GET /api/needs lists the projection. A second load runs no
+// pass.
+func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
+	// the model file is a few bytes: model sizes within 128 MiB of it
+	c, agents := projectionCluster(t, map[string]string{"FAKELLAMA_FIT_PRINT": "RPC0:10:100:50,RPC1:10:2000:400;Host:0:0:0"})
 	if status, body := c.chat("split", false); status != 200 {
 		t.Fatalf("chat: %d %s", status, body)
 	}
@@ -99,9 +110,49 @@ func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
 			t.Fatalf("%s: load launch %+v (expect_mib want %d)", a.Name, load.Worker, want[a.Name])
 		}
 	}
-	needs := c.jsonGet("/api/needs")
-	pr, _ := needs["projection"].(map[string]any)
+	pr, _ := c.jsonGet("/api/needs")["projection"].(map[string]any)
 	if rows, _ := pr["projections"].([]any); len(rows) != 1 {
-		t.Fatalf("projection %v", needs["projection"])
+		t.Fatalf("projection %v", pr)
+	}
+
+	// unload and load again: no second pass
+	if status, body := c.post("/api/unload", `{"model":"split"}`); status != 200 {
+		t.Fatalf("unload: %d %s", status, body)
+	}
+	c.waitFor("both worker launches stopped", 15*time.Second, func() bool {
+		for _, a := range agents {
+			if st := a.LaunchState(); st.State != agentproto.StateExited {
+				return false
+			}
+		}
+		return true
+	})
+	if status, body := c.chat("split", false); status != 200 {
+		t.Fatalf("second chat: %d %s", status, body)
+	}
+	if n := c.countStarts("fit-print"); n != 1 {
+		t.Fatalf("%d llama-fit-params runs after a second load, want 1", n)
+	}
+}
+
+// A tool that fails leaves today's plan: the load goes ahead on the
+// estimate (it fits here), nothing is kept, and the run is not repeated.
+func TestNodeMemoryProjectionToolFailsKeepsTheEstimate(t *testing.T) {
+	c, agents := projectionCluster(t, map[string]string{"FAKELLAMA_FIT_EXIT": "1"})
+	if status, body := c.chat("split", false); status != 200 {
+		t.Fatalf("chat: %d %s", status, body)
+	}
+	if n := c.countStarts("fit-print"); n != 1 {
+		t.Fatalf("%d llama-fit-params runs, want 1", n)
+	}
+	for _, a := range agents {
+		ls := a.Launches()
+		if len(ls) != 2 || ls[1].Worker == nil || ls[1].Worker.ExpectMiB < 2000 {
+			t.Fatalf("%s: launches %+v, want the pass's then the load's with the estimate's expect_mib", a.Name, ls)
+		}
+	}
+	pr, _ := c.jsonGet("/api/needs")["projection"].(map[string]any)
+	if rows, _ := pr["projections"].([]any); len(rows) != 0 {
+		t.Fatalf("a failed run was kept: %v", pr)
 	}
 }
