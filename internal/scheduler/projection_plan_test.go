@@ -15,7 +15,9 @@ func TestProjectionPlan_StatesAndRows(t *testing.T) {
 	h := loopTight(t)
 	rep := h.c.dryPlan("loop")
 	if rep.Memory.Projection == nil || rep.Memory.Projection.State != ProjectionNotRun ||
-		!strings.Contains(rep.Memory.Projection.Reason, "while every node of it is free") {
+		!strings.Contains(rep.Memory.Projection.Reason, "This plan does not run it: the first request for the profile runs it") ||
+		!strings.Contains(rep.Memory.Projection.Reason, "once every node of the set is free") ||
+		!strings.Contains(rep.Memory.Projection.Reason, "cannot be known until it has run") {
 		t.Fatalf("before: %+v", rep.Memory.Projection)
 	}
 	h.c.putProjection(h.keyedRow("loop", loopFits))

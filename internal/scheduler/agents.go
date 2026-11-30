@@ -318,6 +318,17 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 		return
 	}
 	name := c.nodeName(res.Node)
+	if res.Reason == agentproto.ReasonBusy && c.afterPass(res.Node) {
+		// projpass.go: the agent still stops the projection pass's launch
+		// there. Not the model's fault and not a failed load: the node takes
+		// no new load for a moment and the request is planned again, with no
+		// backoff (as a paused refusal).
+		c.log.Info("worker launch refused busy just after a projection pass on the node; planning again", "profile", in.prof.Name,
+			"node", res.Node, "message", res.Message, "hold", pausedRefusalHold)
+		c.ns(res.Node).agentHold = c.now.Add(pausedRefusalHold)
+		c.returnInst(in, "worker launch refused: the projection pass's launch is still stopping", nil)
+		return
+	}
 	data := map[string]any{"reason": res.Reason, "message": res.Message}
 	if res.Exit != nil {
 		data["exit"] = res.Exit
@@ -561,10 +572,10 @@ func (s *Scheduler) execAgents(ef effect) bool {
 		})
 	case effProject:
 		s.goBg("scheduler.project", func(ctx context.Context) {
-			res, err := s.runProjection(ctx, w, ef)
-			s.post(context.Background(), evProjected{job: ef.job, res: res, err: err})
-		}, func(p any) {
-			s.post(context.Background(), evProjected{job: ef.job, err: internalErr(p)})
+			res, unstopped, err := s.runProjection(ctx, w, ef)
+			s.post(context.Background(), evProjected{job: ef.job, res: res, err: err, unstopped: unstopped})
+		}, func(p any) { // whether its launches ended is not known
+			s.post(context.Background(), evProjected{job: ef.job, err: internalErr(p), stopUnknown: true})
 		})
 	case effStopWorkers:
 		w.Stop(ef.iid, ef.force)

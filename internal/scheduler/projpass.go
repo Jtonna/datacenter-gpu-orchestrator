@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,8 +43,33 @@ type (
 		job uint64
 		res fitparams.Result
 		err error // the worker launches or the tool failed
+		// unstopped are the nodes whose pass launch was not confirmed
+		// ended (the agent may still be stopping it and would refuse the
+		// load's launch as busy); stopUnknown: none is known to have ended.
+		unstopped   []core.NodeID
+		stopUnknown bool
 	}
 )
+
+// WorkerStopWaiter is a WorkerLauncher that can stop a load's launches and
+// wait for the agents to report them ended (pool.Pool.StopWait). The
+// projection pass uses it: the load that follows is sent to the same nodes
+// at once, and an agent runs one launch at a time.
+type WorkerStopWaiter interface {
+	// StopWait stops every launch of iid (plain stop) and returns the nodes
+	// whose launch was not confirmed ended.
+	StopWait(iid uint64) []core.NodeID
+}
+
+// passStopHold is how long a node whose pass launch was not confirmed
+// stopped takes no new load: the lease of a launch (20 s, agent contract
+// 6.2) is no longer renewed, so the agent ends it by then at the latest.
+const passStopHold = 25 * time.Second
+
+// passBusyWindow: within this long after a pass ended on a node, a busy
+// refusal of a launch there is the pass's launch still stopping, not a
+// failed load (agents.go workersLaunched).
+const passBusyWindow = time.Minute
 
 func (effProject) isEffect() {}
 func (evProjected) isEvent() {}
@@ -231,6 +257,14 @@ func (c *schedCore) projected(e evProjected) {
 		n, _ := c.node(id)
 		ns.projecting = 0
 		ns.releasedAt, ns.expectStop, ns.heldChanged = c.now, !n.Local, c.now
+		ns.passEnded = c.now
+		if !n.Local && (e.stopUnknown || slices.Contains(e.unstopped, id)) {
+			// its launch may still be stopping: no load is sent there until
+			// the lease has run out (the agent ends the launch by then)
+			ns.agentHold = c.now.Add(passStopHold)
+			c.log.Warn("projection pass launch not confirmed stopped; the node takes no new load until its lease has run out",
+				"profile", ps.profile, "node", c.nodeName(id), "hold", passStopHold)
+		}
 	}
 	c.changed = true
 	names := c.nodeNames(ps.nodes)
@@ -328,19 +362,44 @@ func (c *schedCore) projectionHeldNote(p *core.Profile, pl core.Placement) strin
 
 // runProjection is the pass's background job: the worker launches (always
 // stopped afterwards), then the tool.
-func (s *Scheduler) runProjection(ctx context.Context, w WorkerLauncher, ef effProject) (fitparams.Result, error) {
+func (s *Scheduler) runProjection(ctx context.Context, w WorkerLauncher, ef effProject) (res fitparams.Result, unstopped []core.NodeID, err error) {
 	if len(ef.spec.Workers) > 0 {
-		defer w.Stop(ef.job, nil)
+		// The launches are stopped before the outcome is posted, and the
+		// agents' report that they ended is waited for: the load follows on
+		// the same nodes at once (projection-pass-then-load fix).
+		defer func() { unstopped = stopPass(w, ef) }()
 		lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+5*time.Second)
-		res := w.Launch(lctx, ef.spec, func(WorkerReport) {})
+		lr := w.Launch(lctx, ef.spec, func(WorkerReport) {})
 		cancel()
-		if res.Reason != "" {
-			return fitparams.Result{}, fmt.Errorf("worker launch on %s: %s: %s", res.Node, res.Reason, res.Message)
+		if lr.Reason != "" {
+			return fitparams.Result{}, nil, fmt.Errorf("worker launch on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
 		}
 	}
 	pr := s.opts.Projector
 	if pr == nil {
 		pr = ExecProjector{}
 	}
-	return pr.Project(ctx, ef.argv, ef.env)
+	res, err = pr.Project(ctx, ef.argv, ef.env)
+	return res, nil, err
+}
+
+// stopPass stops the pass's launches and returns the nodes whose launch is
+// not confirmed ended: with a launcher that cannot wait, every node.
+func stopPass(w WorkerLauncher, ef effProject) []core.NodeID {
+	if sw, ok := w.(WorkerStopWaiter); ok {
+		return sw.StopWait(ef.job)
+	}
+	w.Stop(ef.job, nil)
+	out := make([]core.NodeID, 0, len(ef.spec.Workers))
+	for _, wt := range ef.spec.Workers {
+		out = append(out, wt.Node)
+	}
+	return out
+}
+
+// afterPass: a projection pass ended on node id less than passBusyWindow
+// ago.
+func (c *schedCore) afterPass(id core.NodeID) bool {
+	ns := c.nodes[id]
+	return ns != nil && !ns.passEnded.IsZero() && c.now.Sub(ns.passEnded) < passBusyWindow
 }

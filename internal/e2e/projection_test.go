@@ -17,7 +17,7 @@ import (
 // node_memory_projection forced and fakellama as llama-fit-params (env
 // scripts it), two fake agents ps5-a and ps5-b, and profile split forced on
 // both with tensor_split 1:1 and needs_mib 4000.
-func projectionCluster(t *testing.T, env map[string]string) (*cluster, []*fakeagent.Agent) {
+func projectionCluster(t *testing.T, env map[string]string, mods ...func(*fakeagent.Agent)) (*cluster, []*fakeagent.Agent) {
 	t.Helper()
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
@@ -50,6 +50,9 @@ func projectionCluster(t *testing.T, env map[string]string) (*cluster, []*fakeag
 			AgentPort: agentPort, WorkerPort: workerPort, Potluck: c.url, RPCServer: rpc, MemAvail: 14000,
 			GPUs:    []agentproto.GPU{{Vendor: "amd", Integrated: true}},
 			Devices: []agentproto.Device{{Name: "Vulkan0", Backend: "vulkan", TotalMiB: 14336, FreeMiB: 14000, SharesSystemMemory: true}}}
+		for _, m := range mods {
+			m(a)
+		}
 		if err := a.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -154,5 +157,37 @@ func TestNodeMemoryProjectionToolFailsKeepsTheEstimate(t *testing.T) {
 	pr, _ := c.jsonGet("/api/needs")["projection"].(map[string]any)
 	if rows, _ := pr["projections"].([]any); len(rows) != 0 {
 		t.Fatalf("a failed run was kept: %v", pr)
+	}
+}
+
+// TestNodeMemoryProjectionLoadWaitsForThePassToStop: a worker takes a
+// moment to exit, as a real one does, and its agent refuses a new launch as
+// busy ("launch ... is stopping") meanwhile. The load after the pass must
+// wait for the agents to report the pass's launches ended: the first request
+// loads, with no failed worker launch, no failed load and no backoff.
+func TestNodeMemoryProjectionLoadWaitsForThePassToStop(t *testing.T) {
+	c, agents := projectionCluster(t, map[string]string{"FAKELLAMA_FIT_PRINT": "RPC0:10:100:50,RPC1:10:2000:400;Host:0:0:0"},
+		func(a *fakeagent.Agent) { a.StopAfter = 1500 * time.Millisecond })
+	if status, body := c.chat("split", false); status != 200 {
+		t.Fatalf("chat: %d %s", status, body)
+	}
+	if n := c.countStarts("fit-print"); n != 1 {
+		t.Fatalf("%d llama-fit-params runs, want 1", n)
+	}
+	for _, a := range agents {
+		if ls := a.Launches(); len(ls) != 2 || ls[1].Worker == nil || ls[1].Worker.ExpectMiB == 0 {
+			t.Fatalf("%s: launches %+v, want the pass's then the load's", a.Name, ls)
+		}
+	}
+	if ev := c.jsonGet("/api/history?type=workerLaunchFailed")["events"].([]any); len(ev) != 0 {
+		t.Fatalf("worker launch failures: %v", ev)
+	}
+	for _, e := range c.jsonGet("/api/history?type=loadFinished&profile=split")["events"].([]any) {
+		if d, _ := e.(map[string]any)["data"].(map[string]any); d["outcome"] != nil && d["outcome"] != "ready" {
+			t.Fatalf("a load did not finish ready: %v", e)
+		}
+	}
+	if b, _ := c.jsonGet("/api/status")["backoffs"].([]any); len(b) != 0 {
+		t.Fatalf("backoffs %v", b)
 	}
 }

@@ -51,7 +51,11 @@ func (c *schedCore) planProjection(p *core.Profile, pl core.Placement, rows []Pl
 		return &PlanProjection{State: ProjectionNone, Reason: "the model file's size is not known; the per-node figures are estimated from the split fraction"}
 	}
 	if why == "" || strings.HasPrefix(why, "no projection") {
-		why = "no projection for this node set and split yet: it runs before the first load here while every node of it is free (it never stops a load for that)"
+		// A plan never runs the pass (it only reads); say that the first
+		// request does, and that this plan is not the one that request gets.
+		return &PlanProjection{State: ProjectionNotRun, Reason: "no projection for this node set and split yet. This plan does not run it: " +
+			"the first request for the profile runs it before loading, once every node of the set is free (it never stops a load for that). " +
+			"The per-node figures here are estimated from the split fraction; the plan after the projection, which may differ, cannot be known until it has run"}
 	}
 	return &PlanProjection{State: ProjectionNotRun, Reason: why + "; until then the per-node figures are estimated from the split fraction"}
 }

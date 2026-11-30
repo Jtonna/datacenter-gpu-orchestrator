@@ -633,6 +633,39 @@ func (p *Pool) Stop(iid uint64, force []core.NodeID) {
 	}, nil)
 }
 
+// StopWait is Stop (plain, never forced) that waits for every launch of load
+// iid to end, as each stop does (stopExitWait for the agent to report it
+// exited). It returns the nodes whose launch was not confirmed ended: the
+// agent may still be stopping it there and would refuse a new launch as
+// busy until it has (scheduler.WorkerStopWaiter, used by the projection
+// pass, whose load follows on the same nodes at once).
+func (p *Pool) StopWait(iid uint64) []core.NodeID {
+	jobs := p.stopJobs(iid, nil)
+	p.stops.Add(1)
+	defer p.stops.Done()
+	var (
+		mu  sync.Mutex
+		out []core.NodeID
+		wg  sync.WaitGroup
+	)
+	fan := supervise.NewFanout("pool.stop_wait")
+	for _, j := range jobs {
+		fan.Go(&wg, func() {
+			if !p.stopLaunch(j.l, false, j.lost) {
+				mu.Lock()
+				out = append(out, j.l.node)
+				mu.Unlock()
+			}
+		}, func(any) { // its stop panicked: not known to have ended
+			mu.Lock()
+			out = append(out, j.l.node)
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	return out
+}
+
 // stopJob is one launch Stop ends.
 type stopJob struct {
 	l     *launch
@@ -665,7 +698,7 @@ var stopExitWait = 15 * time.Second
 
 // stopLaunch stops one launch: DELETE, or forced DELETE then /reset after 5 s
 // (7.2). A lost node is not waited for (11).
-func (p *Pool) stopLaunch(l *launch, force, lost bool) {
+func (p *Pool) stopLaunch(l *launch, force, lost bool) (confirmed bool) {
 	var cancel context.CancelFunc
 	func() {
 		l.mu.Lock()
@@ -676,7 +709,7 @@ func (p *Pool) stopLaunch(l *launch, force, lost bool) {
 		cancel() // no more lease renewals
 		<-l.done
 	}
-	confirmed := false // the agent confirmed the launch no longer runs (TS1)
+	confirmed = false // the agent confirmed the launch no longer runs (TS1)
 	defer func() {
 		p.mu.Lock()
 		defer supervise.Unlocked("pool", p.unlock)
@@ -712,6 +745,7 @@ func (p *Pool) stopLaunch(l *launch, force, lost bool) {
 		confirmed = p.waitExited(ctx, l.base, l.id, stopExitWait)
 	}
 	p.copyLog(ctx, l)
+	return confirmed
 }
 
 // forceTail waits up to 5 s for the launch to report exited, then resets the

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fitparams"
@@ -231,5 +232,66 @@ func TestProjectionPass_MultiNodeAutomatic(t *testing.T) {
 	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionMultiNode
 	if _, ok := h.c.projectionPlacement(h.cfg.Profiles["auto"]); !ok {
 		t.Fatal("multi_node does not project an automatic placement with a fixed split")
+	}
+}
+
+// A pass launch the agent did not confirm ended keeps its node out of
+// placements until the launch's lease has run out: the load is not sent to
+// an agent that would refuse it as busy.
+func TestProjectionPass_UnconfirmedStopHoldsTheNode(t *testing.T) {
+	h := loopTight(t)
+	w := h.request("loop")
+	ef := h.lastProject()
+	h.step(evProjected{job: ef.job, res: fitparams.Result{Stdout: h.loopPrint(ef)}, unstopped: []core.NodeID{"b"}})
+	if len(h.wlaunches) != 0 || h.c.isFree("b") || !h.c.isFree("a") {
+		t.Fatalf("launched %d, b free %v", len(h.wlaunches), h.c.isFree("b"))
+	}
+	if _, answered := h.peek(w); answered {
+		t.Fatal("the request was answered")
+	}
+	h.advance(passStopHold + time.Second)
+	if len(h.wlaunches) != 1 {
+		t.Fatalf("%d launches after the hold", len(h.wlaunches))
+	}
+	// a pass whose outcome came from a panic: no launch is known ended
+	h2 := loopTight(t)
+	h2.request("loop")
+	ef2 := h2.lastProject()
+	h2.step(evProjected{job: ef2.job, err: errors.New("internal"), stopUnknown: true})
+	if h2.c.isFree("a") || h2.c.isFree("b") {
+		t.Fatal("a node of a pass with an unknown stop is free")
+	}
+}
+
+// If the load's launch is still refused busy just after a pass (its launch
+// still stopping), that is not a failed load: no backoff, the request
+// stays queued and the load is sent again after a short hold.
+func TestProjectionPass_BusyAfterThePassIsNotAFailedLoad(t *testing.T) {
+	h := loopTight(t)
+	w := h.request("loop")
+	ef := h.lastProject()
+	h.step(evProjected{job: ef.job, res: fitparams.Result{Stdout: h.loopPrint(ef)}})
+	l := h.lastLaunch()
+	h.step(evWorkersLaunched{iid: l.spec.IID, res: WorkerResult{Node: "b", Reason: agentproto.ReasonBusy, Message: "launch ln-1 is stopping"}})
+	if _, on := h.c.backoffActive("loop"); on {
+		t.Fatal("backed off")
+	}
+	if _, answered := h.peek(w); answered {
+		t.Fatal("the request was answered")
+	}
+	if n := len(h.histTypes(history.TWorkerLaunchFailed)); n != 0 {
+		t.Fatalf("%d worker launch failures recorded", n)
+	}
+	h.advance(pausedRefusalHold + time.Second)
+	if len(h.wlaunches) != 2 {
+		t.Fatalf("%d launches, want the load sent again", len(h.wlaunches))
+	}
+	// long after a pass, busy is a failed load as before
+	h2 := loopTight(t)
+	h2.c.putProjection(h2.keyedRow("loop", loopFits))
+	w2 := h2.request("loop")
+	h2.step(evWorkersLaunched{iid: h2.lastLaunch().spec.IID, res: WorkerResult{Node: "b", Reason: agentproto.ReasonBusy, Message: "busy"}})
+	if _, answered := h2.peek(w2); !answered {
+		t.Fatal("busy without a pass was not a failed load")
 	}
 }

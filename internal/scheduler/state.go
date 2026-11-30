@@ -375,6 +375,9 @@ type nodeState struct {
 	// projecting is the job of the projection pass that runs on the node
 	// (projpass.go); 0 when none. Such a node is not free.
 	projecting uint64
+	// passEnded is when the last projection pass on the node ended
+	// (projpass.go): a busy refusal soon after is its launch still stopping.
+	passEnded time.Time
 
 	// lastFile is the model file of the last load that became ready on the
 	// node; "" when none since the scheduler started. Used only to word the

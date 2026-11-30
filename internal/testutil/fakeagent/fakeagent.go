@@ -67,6 +67,10 @@ type Agent struct {
 	IgnoreForce bool
 	// IgnoreStop: a plain stop leaves the launch stopping (a worker slow to exit).
 	IgnoreStop bool
+	// StopAfter: a plain stop leaves the launch stopping for this long, then
+	// it exits (a worker that takes a moment to exit, as a real one does).
+	// Meanwhile a new launch is refused busy, as the real agent does.
+	StopAfter time.Duration
 	// WatchdogFloorMiB, when set, is sent as watchdog_floor_mib in the
 	// registration and the heartbeat (CR-9); 0 sends none, as release 0.1.0.
 	// The would_not_fit check uses it, or 1000.
@@ -426,7 +430,11 @@ func (a *Agent) handler() http.Handler {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.cur != nil && a.cur.state != agentproto.StateExited {
-			writeJSON(w, 409, agentproto.LaunchRefusal{Reason: agentproto.ReasonBusy, Message: "busy", LaunchID: a.cur.req.LaunchID})
+			msg := "busy"
+			if a.cur.state == agentproto.StateStopping {
+				msg = "launch " + a.cur.req.LaunchID + " is stopping"
+			}
+			writeJSON(w, 409, agentproto.LaunchRefusal{Reason: agentproto.ReasonBusy, Message: msg, LaunchID: a.cur.req.LaunchID})
 			return
 		}
 		if a.paused {
@@ -512,6 +520,16 @@ func (a *Agent) handler() http.Handler {
 				a.cur.state = agentproto.StateStopping
 			} else if force {
 				a.endLocked(agentproto.ExitForced)
+			} else if a.StopAfter > 0 {
+				a.cur.state = agentproto.StateStopping
+				run := a.cur
+				time.AfterFunc(a.StopAfter, func() {
+					a.mu.Lock()
+					defer a.mu.Unlock()
+					if a.cur == run && run.state == agentproto.StateStopping {
+						a.endLocked(agentproto.ExitStopped)
+					}
+				})
 			} else {
 				a.endLocked(agentproto.ExitStopped)
 			}
