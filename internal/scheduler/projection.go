@@ -358,3 +358,21 @@ func (c *schedCore) hasProjections(shape string) bool {
 	}
 	return false
 }
+
+// Values of PlanProjection.State.
+const (
+	ProjectionUsed      = "used"      // the plan's per-node figures are projected
+	ProjectionNone      = "none"      // out of scope or not wanted: the reason says why
+	ProjectionNotRun    = "not_run"   // wanted, not run yet (its nodes are in use)
+	ProjectionRunning   = "running"   // a pass runs now
+	ProjectionFailed    = "failed"    // the last run for this key failed
+	ProjectionUntrusted = "untrusted" // a row is kept but its build is not the one in use
+)
+
+// setProjState keeps the outcome of a profile's last pass, for the plan.
+func (c *schedCore) setProjState(profile, state, reason string) {
+	if c.proj.stateOf == nil {
+		c.proj.stateOf = map[string]projectionAt{}
+	}
+	c.proj.stateOf[profile] = projectionAt{state: state, reason: reason, at: c.now}
+}

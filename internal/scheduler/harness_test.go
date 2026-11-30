@@ -61,6 +61,7 @@ type harness struct {
 	wstops    []effStopWorkers
 	wforce    []core.NodeID
 	wloaded   []uint64 // effWorkersLoaded
+	projects  []effProject
 
 	// Host launches on a node (hostnode_test.go).
 	hosts    []HostLaunchSpec
@@ -248,6 +249,8 @@ func (h *harness) drain() {
 			h.wforce = append(h.wforce, ef.node)
 		case effWorkersLoaded:
 			h.wloaded = append(h.wloaded, ef.iid)
+		case effProject:
+			h.projects = append(h.projects, ef)
 		default:
 			h.t.Fatalf("unknown effect %T", ef)
 		}

@@ -715,7 +715,7 @@ func (c *schedCore) isFree(id core.NodeID) bool {
 		return false
 	}
 	ns := c.nodes[id]
-	return ns == nil || (ns.holder == "" && ns.claim == "" && ns.settle == setNone)
+	return ns == nil || (ns.holder == "" && ns.claim == "" && ns.settle == setNone && ns.projecting == 0)
 }
 
 // noNewLoad: a paused, held or unplaced node takes no new load (agents.go). A

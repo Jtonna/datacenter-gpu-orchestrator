@@ -80,6 +80,9 @@ func (c *schedCore) arrive(w *waiter) {
 	} else if err := c.failFastForced(p, 1); err != nil {
 		c.fail(w, err)
 		return
+	} else if c.passOf(p.Name) != nil {
+		// its projection pass runs on its nodes: it waits for the outcome
+		// (projpass.go)
 	} else if err := c.forcedNeverFits(p); err != nil {
 		// Can never fit its forced nodes, not even with them empty: refused
 		// now, not after min_hold, a request in flight or a claim (forcedfit.go).

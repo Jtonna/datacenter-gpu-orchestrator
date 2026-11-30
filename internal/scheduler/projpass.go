@@ -1,0 +1,346 @@
+package scheduler
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fitparams"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
+)
+
+// The projection pass (design 5.2). Before the first load of a placement
+// that has no trusted per-node figures, while every node of it is free, the
+// entry waits and the pass runs as a background job: a worker launch on
+// each remote node WITHOUT expect_mib (the agent then makes no fit check;
+// nothing is loaded on the workers), llama-fit-params against them, then
+// the launches are stopped. The outcome comes back as an event; the next
+// step plans the load again, with the projection if there is one, and the
+// real load sends the projected expect_mib to its own, new launches. The
+// pass's launches are never reused for the load (decision 4).
+//
+// A pass never evicts: a placement whose nodes are held keeps today's
+// estimate and refusal, which then says so (decision 2). A failed run is
+// remembered per key and not repeated until the key changes.
+
+type (
+	effProject struct {
+		job  uint64
+		spec WorkerLaunchSpec // the pass's worker launches; none for a placement of local devices only
+		argv []string
+		env  []string
+	}
+	evProjected struct {
+		job uint64
+		res fitparams.Result
+		err error // the worker launches or the tool failed
+	}
+)
+
+func (effProject) isEffect() {}
+func (evProjected) isEvent() {}
+
+// Projector runs llama-fit-params (Options.Projector).
+type Projector interface {
+	// Project runs argv with the scheduler's environment plus env and
+	// returns its output; fitparams.Run's errors.
+	Project(ctx context.Context, argv, env []string) (fitparams.Result, error)
+}
+
+// ExecProjector is the real Projector: the program runs with the
+// scheduler's environment, every LLAMA_ARG_* variable removed (they would
+// override the command line), env applied, under fitparams.Timeout.
+type ExecProjector struct{}
+
+// Project implements Projector.
+func (ExecProjector) Project(ctx context.Context, argv, env []string) (fitparams.Result, error) {
+	return fitparams.Run(ctx, argv, projectionEnv(os.Environ(), env), fitparams.Timeout)
+}
+
+// projectionEnv is base without LLAMA_ARG_* and with set applied (names
+// compared without case, as on Windows).
+func projectionEnv(base, set []string) []string {
+	out := make([]string, 0, len(base)+len(set))
+	for _, kv := range base {
+		k, _, _ := strings.Cut(kv, "=")
+		if len(k) >= len("LLAMA_ARG_") && strings.EqualFold(k[:len("LLAMA_ARG_")], "LLAMA_ARG_") {
+			continue
+		}
+		drop := false
+		for _, s := range set {
+			sk, _, _ := strings.Cut(s, "=")
+			drop = drop || strings.EqualFold(k, sk)
+		}
+		if !drop {
+			out = append(out, kv)
+		}
+	}
+	return append(out, set...)
+}
+
+// projectionPlacement is where p's pass would run: its forced nodes, or
+// (node_memory_projection multi_node) the placer's choice over the free
+// nodes. ok is false when there is none.
+func (c *schedCore) projectionPlacement(p *core.Profile) (core.Placement, bool) {
+	if len(p.ForceNodes) > 0 {
+		pl := c.hypotheticalPlacement(p)
+		return pl, len(pl.Nodes) == len(p.ForceNodes) && len(pl.Nodes) > 1
+	}
+	if c.cfg.Defaults.NodeMemoryProjection != config.ProjectionMultiNode {
+		return core.Placement{}, false
+	}
+	req, _, err := c.request(p)
+	if err != nil {
+		return core.Placement{}, false
+	}
+	pl, err := placer.Place(req, c.freeCandidates(p))
+	return pl, err == nil && len(pl.Nodes) > 1
+}
+
+// projectionWanted is the pass input for p on pl, or why no pass runs
+// there: out of scope, the tool not usable, the release not served, the
+// model file's size unknown, per-node figures measured by a load already
+// trusted, a trusted projection already kept, or a run that failed for
+// this key.
+func (c *schedCore) projectionWanted(p *core.Profile, pl core.Placement) (projInput, string) {
+	if why := c.projectionScope(p, pl); why != "" {
+		return projInput{}, why
+	}
+	if why := c.toolReady(); why != "" {
+		return projInput{}, why
+	}
+	if c.loadGate != nil {
+		if err := c.loadGate(); err != nil {
+			return projInput{}, err.Error()
+		}
+	}
+	info, err := c.needAt(p, len(pl.Nodes))
+	if err != nil || info.Need.MiB <= 0 {
+		return projInput{}, "the need is not known"
+	}
+	if c.learnedShares(p, pl, instance.SplitFractions(*p, pl), info.Need.WithMargin()) != nil {
+		return projInput{}, "per-node figures measured by a load on this node set and split are used"
+	}
+	row, in, why := c.projectionFor(p, pl, info.FileBytes)
+	switch {
+	case row != nil:
+		return projInput{}, "projected already"
+	case in.key == "":
+		return projInput{}, why
+	}
+	if f, ok := c.proj.failed[in.key]; ok {
+		return projInput{}, "the projection failed on " + dateOf(f.at) + ": " + f.reason
+	}
+	return in, ""
+}
+
+// passOf is p's running pass, nil when none.
+func (c *schedCore) passOf(name string) *projPass {
+	for _, ps := range c.proj.passes {
+		if ps.profile == name {
+			return ps
+		}
+	}
+	return nil
+}
+
+// projectionWaits is the queue step's projection: true while a pass for
+// e's profile runs, or when one was just started (the entry waits for its
+// outcome); false when no pass is wanted or its nodes are not all free
+// (today's path then decides, on the estimate).
+func (c *schedCore) projectionWaits(e *entry) bool {
+	p := e.prof
+	if !c.projectionOn() || !c.agents {
+		return false
+	}
+	if c.passOf(p.Name) != nil {
+		return true
+	}
+	pl, ok := c.projectionPlacement(p)
+	if !ok {
+		return false
+	}
+	in, why := c.projectionWanted(p, pl)
+	if why != "" {
+		return false
+	}
+	for _, pn := range pl.Nodes {
+		if !c.isFree(pn.ID) {
+			return false
+		}
+	}
+	c.startPass(p, pl, in)
+	return true
+}
+
+// startPass marks pl's nodes and emits the pass.
+func (c *schedCore) startPass(p *core.Profile, pl core.Placement, in projInput) {
+	job := c.next()
+	ps := &projPass{job: job, profile: p.Name, in: in, started: c.now}
+	spec := WorkerLaunchSpec{IID: job, Profile: p.Name, Label: "projection: " + path.Base(p.Model)}
+	for _, pn := range pl.Nodes {
+		ps.nodes = append(ps.nodes, pn.ID)
+		c.ns(pn.ID).projecting = job
+		if pn.Local {
+			continue
+		}
+		n, _ := c.node(pn.ID)
+		floor := int64(c.cfg.Defaults.WatchdogFloorMiB)
+		if n.WatchdogFloorMiB > 0 {
+			floor = int64(n.WatchdogFloorMiB)
+		}
+		// no expect_mib: the agent makes no fit check, and nothing is loaded
+		spec.Workers = append(spec.Workers, WorkerTarget{Node: pn.ID, Addr: pn.Addr, MinMemAvailableMiB: floor})
+	}
+	if c.proj.passes == nil {
+		c.proj.passes = map[uint64]*projPass{}
+	}
+	c.proj.passes[job] = ps
+	c.setProjState(p.Name, ProjectionRunning, "")
+	c.changed = true
+	names := c.nodeNames(ps.nodes)
+	c.log.Info("projecting node memory with llama-fit-params", "profile", p.Name, "nodes", names, "key", in.key[:12], "argv", strings.Join(in.argv, " "))
+	c.record(history.TProjection, history.Info, p.Name,
+		fmt.Sprintf("Projecting the memory of %s on %s with llama-fit-params before its first load there.", p.Name, strings.Join(names, ", ")),
+		names, "", map[string]any{"key": in.key, "argv": in.stored, "env": in.env})
+	c.effects = append(c.effects, effProject{job: job, spec: spec, argv: in.argv, env: in.env})
+}
+
+// projected takes a pass's outcome: the nodes are released as after a
+// load (their figures may lag), the run is validated (fitparams.Parse) and
+// kept, or its failure is remembered for the key.
+func (c *schedCore) projected(e evProjected) {
+	ps := c.proj.passes[e.job]
+	if ps == nil {
+		return
+	}
+	delete(c.proj.passes, e.job)
+	for _, id := range ps.nodes {
+		ns := c.nodes[id]
+		if ns == nil || ns.projecting != e.job {
+			continue
+		}
+		n, _ := c.node(id)
+		ns.projecting = 0
+		ns.releasedAt, ns.expectStop, ns.heldChanged = c.now, !n.Local, c.now
+	}
+	c.changed = true
+	names := c.nodeNames(ps.nodes)
+	err := e.err
+	var proj fitparams.Projection
+	if err == nil {
+		proj, err = fitparams.Parse(e.res.Stdout, ps.in.devices, ps.in.bytes)
+	}
+	if err == nil && !c.buildsAgree(c.proj.build) {
+		err = fmt.Errorf("the llama build in use changed during the run")
+	}
+	if err != nil {
+		reason := err.Error()
+		if c.proj.failed == nil {
+			c.proj.failed = map[string]projFail{}
+		}
+		c.proj.failed[ps.in.key] = projFail{shape: ps.in.shape, reason: reason, at: c.now}
+		c.setProjState(ps.profile, ProjectionFailed, reason)
+		data := map[string]any{"key": ps.in.key, "reason": reason, "argv": ps.in.stored}
+		if re, ok := err.(*fitparams.RunError); ok && re.Stderr != "" {
+			data["stderr"] = re.Stderr
+		} else if e.res.Stderr != "" {
+			data["stderr"] = e.res.Stderr
+		}
+		c.log.Warn("node memory projection failed; the split fraction estimate is used", "profile", ps.profile, "nodes", names, "reason", reason)
+		c.record(history.TProjection, history.Warn, ps.profile,
+			fmt.Sprintf("The memory projection of %s on %s failed (%s); it is planned on the estimate, and the projection is not run again for this node set, split, model file and llama build.",
+				ps.profile, strings.Join(names, ", "), reason), names, "", data)
+		return
+	}
+	row := &projRow{Projection: needstore.Projection{Key: ps.in.key, Shape: ps.in.shape, Doc: needstore.ProjectionDoc{
+		Schema: needstore.ProjectionSchema, Key: ps.in.keyDoc, Profile: ps.profile, Argv: ps.in.stored, Env: ps.in.env,
+		Host:       needstore.ProjectionFigures(proj.Host),
+		LlamaBuild: c.proj.build, Release: c.buildRelease, ModelBytes: ps.in.bytes, MeasuredAt: c.now, ToolMS: e.res.Took.Milliseconds()}}}
+	perNode := make([]map[string]any, 0, len(proj.Devices))
+	for i, d := range proj.Devices {
+		row.Doc.Devices = append(row.Doc.Devices, needstore.ProjectionDevice{Name: d.Name, Node: string(ps.nodes[i]), ProjectionFigures: needstore.ProjectionFigures(d.Figures)})
+		perNode = append(perNode, map[string]any{"node": names[i], "device": d.Name, "model_mib": d.ModelMiB, "context_mib": d.ContextMiB, "compute_mib": d.ComputeMiB})
+	}
+	c.putProjection(row)
+	c.setProjState(ps.profile, ProjectionUsed, "")
+	c.log.Info("node memory projected", "profile", ps.profile, "nodes", names, "per_node", perNode, "host_model_mib", proj.Host.ModelMiB, "tool_ms", e.res.Took.Milliseconds())
+	data := map[string]any{"key": ps.in.key, "per_node": perNode, "host": proj.Host, "tool_ms": e.res.Took.Milliseconds(), "llama_build": c.proj.build}
+	if far := c.farFromEstimate(ps.profile, proj); far != "" {
+		data["far_from_estimate"] = far
+		c.log.Warn("node memory projection is far from the estimate; the projection is used", "profile", ps.profile, "detail", far)
+	}
+	c.record(history.TProjection, history.Info, ps.profile,
+		fmt.Sprintf("Projected the memory of %s on %s with llama-fit-params; its loads there are planned with these figures until a load measures its own.",
+			ps.profile, strings.Join(names, ", ")), names, "", data)
+}
+
+// farFromEstimate says how the projected context and compute buffers differ
+// from the estimate by more than 2x, or "". It is noted, never a failure:
+// the estimate is the suspect (design 2.5, rule 6).
+func (c *schedCore) farFromEstimate(name string, proj fitparams.Projection) string {
+	base, ok := c.needs_[name]
+	if !ok || base.Need.MiB <= 0 || base.FileBytes <= 0 {
+		return ""
+	}
+	est := base.Need.MiB - int(base.FileBytes>>20) // the estimate's context part
+	got := 0
+	for _, d := range proj.Devices {
+		got += d.ContextMiB + d.ComputeMiB
+	}
+	if est <= 0 || got <= 0 {
+		return ""
+	}
+	if got > 2*est || est > 2*got {
+		return fmt.Sprintf("context and compute buffers %d MiB projected against %d MiB estimated", got, est)
+	}
+	return ""
+}
+
+// nodeNames is ids by their names.
+func (c *schedCore) nodeNames(ids []core.NodeID) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = c.nodeName(id)
+	}
+	return out
+}
+
+// projectionHeldNote is the sentence a refusal on the estimate adds when a
+// projection would run for p but its forced nodes are in use (decision 2).
+func (c *schedCore) projectionHeldNote(p *core.Profile, pl core.Placement) string {
+	if !c.projectionOn() || len(pl.Nodes) < 2 {
+		return ""
+	}
+	if _, why := c.projectionWanted(p, pl); why != "" {
+		return ""
+	}
+	return "; per-node figures are estimated from the split fraction: no projection has run for this node set and split because a projection needs the nodes free, and it never stops a load for that; it runs when they are free"
+}
+
+// runProjection is the pass's background job: the worker launches (always
+// stopped afterwards), then the tool.
+func (s *Scheduler) runProjection(ctx context.Context, w WorkerLauncher, ef effProject) (fitparams.Result, error) {
+	if len(ef.spec.Workers) > 0 {
+		defer w.Stop(ef.job, nil)
+		lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+5*time.Second)
+		res := w.Launch(lctx, ef.spec, func(WorkerReport) {})
+		cancel()
+		if res.Reason != "" {
+			return fitparams.Result{}, fmt.Errorf("worker launch on %s: %s: %s", res.Node, res.Reason, res.Message)
+		}
+	}
+	pr := s.opts.Projector
+	if pr == nil {
+		pr = ExecProjector{}
+	}
+	return pr.Project(ctx, ef.argv, ef.env)
+}

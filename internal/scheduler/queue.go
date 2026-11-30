@@ -75,6 +75,10 @@ func (c *schedCore) evalEntry(e *entry) {
 			return
 		}
 		if !e.claimed() && len(e.waiters) > 0 {
+			if c.projectionWaits(e) { // projpass.go: a pass runs, or was just started
+				c.checkTimeout(e)
+				return
+			}
 			if err := c.forcedNeverFits(p); err != nil {
 				c.refuseNeverFits(p, err, "queue")
 				c.answerEntry(e, err)

@@ -65,6 +65,7 @@ const (
 	TLearnedNeed        = "learnedNeed"
 	TNeedsMiBTooLow     = "needsMibTooLow"
 	TNodeMemory         = "nodeMemory"
+	TProjection         = "nodeMemoryProjection" // a llama-fit-params run (scheduler projpass.go)
 	TBenchRunStarted    = "benchRunStarted"
 	TBenchStepFinished  = "benchStepFinished"
 	TBenchRunFinished   = "benchRunFinished"

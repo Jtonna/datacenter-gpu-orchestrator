@@ -85,6 +85,14 @@ type Options struct {
 	// LocalMemory. nil: their growth is not read, and each counts at its
 	// full maximum ("conservative").
 	ProcMemory func(pid int) (int, error)
+	// FitParamsBin, FitParamsBuild and FitParamsErr are the llama-fit-params
+	// program, its llama build and why it cannot be used ("" when it can),
+	// as the start check found them (pool.FitParamsTool). They matter only
+	// with defaults.node_memory_projection on (projection.go).
+	FitParamsBin, FitParamsBuild, FitParamsErr string
+	// Projector runs llama-fit-params for a projection pass (projpass.go);
+	// default ExecProjector.
+	Projector Projector
 }
 
 // Scheduler is the scheduler core plus the one goroutine (Run) that owns
@@ -192,6 +200,7 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	s.core.agents = cfg.AgentsMode()
 	s.core.loadGate = o.LoadGate
 	s.core.buildRelease = o.Release
+	s.core.proj.bin, s.core.proj.build, s.core.proj.toolErr = o.FitParamsBin, o.FitParamsBuild, o.FitParamsErr
 	s.core.llamaBuild, s.core.releaseBuild = o.LlamaBuild, o.ReleaseBuild
 	s.core.hostEventsFn = o.HostReadings
 	s.core.devEventsFn = o.DeviceHistory

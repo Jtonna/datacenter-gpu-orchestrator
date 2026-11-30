@@ -428,6 +428,8 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	}
 	if pl != nil {
 		so.Workers, so.LoadGate = pl, pl.LoadGate
+		// llama-fit-params as the start check found it (node_memory_projection)
+		so.FitParamsBin, so.FitParamsBuild, so.FitParamsErr = pl.FitParamsTool()
 		if hist.On() {
 			pl.SetHistory(hist)
 		}

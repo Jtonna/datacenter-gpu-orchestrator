@@ -559,6 +559,13 @@ func (s *Scheduler) execAgents(ef effect) bool {
 			}
 			s.post(context.Background(), evWorkersLaunched{iid: ef.spec.IID, res: res})
 		})
+	case effProject:
+		s.goBg("scheduler.project", func(ctx context.Context) {
+			res, err := s.runProjection(ctx, w, ef)
+			s.post(context.Background(), evProjected{job: ef.job, res: res, err: err})
+		}, func(p any) {
+			s.post(context.Background(), evProjected{job: ef.job, err: internalErr(p)})
+		})
 	case effStopWorkers:
 		w.Stop(ef.iid, ef.force)
 	case effForceNode:
@@ -578,6 +585,8 @@ func (c *schedCore) handleAgents(ev event) bool {
 		c.workersLaunched(e.iid, e.res)
 	case evWorkerReport:
 		c.workerReported(e.r)
+	case evProjected:
+		c.projected(e) // projpass.go
 	case evForceUnload:
 		r := c.forceUnload(e.node)
 		if e.reply != nil {

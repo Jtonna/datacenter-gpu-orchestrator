@@ -20,7 +20,7 @@ import { plainReason } from '../core/status.js';
 
 const RANGES = [['1h', '1 h', 3600], ['6h', '6 h', 21600], ['24h', '24 h', 86400], ['7d', '7 d', 604800]];
 const GROUPS = {
-  loads: ['Loads', ['loadStarted', 'loadFinished', 'loadStalled', 'loadCancelledLowMemory', 'preflightFailed', 'learnedNeed', 'needsMibTooLow']],
+  loads: ['Loads', ['loadStarted', 'loadFinished', 'loadStalled', 'loadCancelledLowMemory', 'preflightFailed', 'learnedNeed', 'needsMibTooLow', 'nodeMemoryProjection']],
   unloads: ['Unloads', ['instanceUnloaded', 'childExited', 'eviction']],
   refusals: ['Refusals', ['requestRefused', 'profileBackedOff']],
   nodes: ['Nodes', ['nodeLost', 'nodeQuarantined', 'quarantineEnded', 'workerHealth', 'recoveryRequest', 'recoveryResponse', 'recoveryOutcome', 'recoverySequenceStopped',
@@ -57,6 +57,7 @@ function tagOf(e) {
     case 'learnedNeed': return ['Measured', 'line'];
     case 'needsMibTooLow': return ['Needs too low', 'load'];
     case 'nodeMemory': return ['Memory', 'n'];
+    case 'nodeMemoryProjection': return ['Projected', 'line'];
     case 'schedulerStarted': case 'schedulerStopping': return ['Scheduler', 'n'];
     case 'internalFailure': return d.escalating ? ['Internal failure, stopping', 'fail'] : ['Internal failure', 'fail'];
     case 'benchRunStarted': case 'benchStepFinished': case 'benchRunFinished': return ['Benchmark', 'line'];
