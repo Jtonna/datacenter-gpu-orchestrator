@@ -325,7 +325,7 @@ registerView({
     const out = () => { hov = null; view.refresh(); };
 
     // go(q): a new range in the address; the stored default is written as no period
-    const go = q => setQuery(Object.assign({ date: '', from: '', to: '' }, q, { period: q.period === layout().period ? '' : q.period }));
+    const go = q => setQuery(Object.assign({ period: '', from: '', to: '', date: '' }, q, { period: q.period === layout().period ? '' : q.period }));
     const pickRange = (p, id) => {
       // Custom starts from the days of the range drawn (a range that holds now gives one that ends today);
       // a named day, the rolling ranges and All time never carry a date (each holds its own days)
