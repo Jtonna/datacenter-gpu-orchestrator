@@ -57,8 +57,8 @@ next/core/dom.js       h() element builder, morph() in-place update (keeps attri
 next/core/router.js    hash router and the view registry
 next/core/zonecreate.js Create new zone: POST /api/zones/pending, the command and the script, the
                        state (waiting, joined, expired, cancelled, not found), Cancel (DELETE)
-next/core/period.js    the Overview's ranges (Last 24 hours, Today, Yesterday, 1 week, 1 month, All time,
-                       Custom): the address and old links, bounds, step, heading, axis labels
+next/core/period.js    the Overview's ranges (the day, week and month steppers, All time, Custom): the
+                       address and old links, bounds, step, the range in words, axis labels, steps
                        (docs/design/overview-ranges.md)
 next/core/live.js      the WebSocket client (reconnects by itself); adds the opt-in "requests" topic when hello lists it
 next/core/requests.js  requestFeed(): the "requests" topic (snapshot, queued/started/ended, tick);
