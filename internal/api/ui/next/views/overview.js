@@ -16,11 +16,12 @@
 //
 // The period control (core/period.js; docs/design/overview-ranges.md): one
 // bar of three steppers, All time and Custom. A stepper's label picks its
-// rolling range (Last 24 hours, the default; Last 7 days; Last 30 days); its
-// arrows step through days (Today, Yesterday, Sat 28 Nov ...), weeks (This
-// week, Last week, 16–22 Nov ...) or months (December, November ...) and
-// forward back to the rolling range. Custom shows its two days and Apply.
-// The exact range drawn is written beside the bar ("Showing ..."). At 700
+// rolling range (Last 24 hours, the default; Last 7 days; Last 30 days), the
+// start on the left; its right arrow steps into the past through days
+// (Today, Yesterday, Sat 28 Nov ...), weeks (This week, Last week, 16–22 Nov
+// ...) or months (December, November ...), its left arrow back toward the
+// rolling range. Custom shows its two days and Apply. No line repeats the
+// range drawn, and no line says when history begins. At 700
 // px and below a menu picks Day, Week, Month, All time or Custom, and only
 // the stepper of the span picked is shown.
 //
@@ -345,10 +346,10 @@ registerView({
       const steppers = Object.keys(SPANS).map(span => {
         const s = stepperOf(span, p, now);
         return spanStepper(Object.assign({}, s, {
-          // back stops at the first recorded day (when it is known) once the range reaches it
-          prevDisabled: s.on && p.period === span && !!oldest && p.from <= oldest,
-          nextDisabled: !s.next,
-          onPrev: () => go(s.prev), onNext: () => { if (s.next) go(s.next); }, onPick: () => go({ period: SPANS[span].rolling }) }));
+          // the right arrow (older) stops at the first recorded day (when it is known) once the range reaches it
+          olderDisabled: s.on && p.period === span && !!oldest && p.from <= oldest,
+          newerDisabled: !s.newer,
+          onOlder: () => go(s.older), onNewer: () => { if (s.newer) go(s.newer); }, onPick: () => go({ period: SPANS[span].rolling }) }));
       });
       return h('div.ov-head', { key: 'head' },
         h('div', { class: 'ov-per' + (menuOf(p.control) === 'all' || p.control === 'custom' ? ' nostep' : ''), role: 'group', 'aria-label': 'Period' },
@@ -356,7 +357,6 @@ registerView({
         // at 700 px and below a menu picks the span; only its stepper is shown (app.css)
         h('select', { class: 'select ov-per-menu', key: 'per-menu', 'aria-label': 'Period', onchange() { pickRange(p, this.value); } },
           MENU.map(o => h('option', { value: o.id, selected: o.id === menuOf(p.control) }, o.label))),
-        h('span.ov-when', { key: 'when' }, 'Showing ' + p.label),
         p.control === 'custom' ? customForm(p, today) : null,
         h('div.acts', button('Customize', () => customize(() => view.refresh())),
           button('View 24-hour report', () => navigate('report'), 'pri')));
@@ -379,15 +379,14 @@ registerView({
     }
     const oldestOf = () => (sum && (sum.oldest_ts || sum.history_begins_at)) || 0;
 
-    // the quiet lines under the header: history begins, the store is off, the feed is stale
+    // the quiet lines under the header: an address that cannot be drawn, the store is off, the feed is stale
     function notes(p) {
       const out_ = [];
-      const begins = (sum && sum.history_begins_at) || feed.data.historyBeginsAt;
       const off = (sum && sum.on === false) || feed.data.on === false;
       // an address that names no range (a bad date, a day not begun); Custom's form says its own
       if (p.error && p.control !== 'custom') out_.push(h('div.ov-note.warn', { key: 'range', role: 'status' }, `That address cannot be drawn: ${p.error} Showing the last 24 hours.`));
+      // (no "history begins" line: the owner does not want it shown; the first record still stops the right arrows)
       if (off) out_.push(h('div.ov-note.warn', { key: 'off', role: 'status' }, 'The request log is off on this scheduler: requests are not recorded, so the totals and past requests are empty. Live requests still show.'));
-      else if (begins && p.from < begins) out_.push(h('div.ov-note', { key: 'begins' }, `History begins at ${dateTime(begins)}: nothing was recorded before it.`));
       if (feed.data.error) out_.push(h('div.ov-note.warn', { key: 'stale', role: 'status' }, `The requests could not be read (${feed.data.error}).` + (feed.data.at ? ` Last updated ${clock(feed.data.at)}.` : '')));
       if (sumErr) out_.push(h('div.ov-note.warn', { key: 'sumerr' }, `The totals could not be read (${sumErr}).`));
       if (availErr) out_.push(h('div.ov-note.warn', { key: 'avaerr' }, `The availability could not be read (${availErr}).`));

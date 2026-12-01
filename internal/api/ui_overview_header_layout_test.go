@@ -11,9 +11,8 @@ import (
 )
 
 // The Overview's header in a real headless Chrome (scripts/ui-layout.mjs, on
-// the fixture server): the period bar (three steppers, All time, Custom), the
-// exact range ("Showing ...") and the Customize / "View 24-hour report"
-// buttons on one row where there is room, wrapping (the buttons to the right
+// the fixture server): the period bar (three steppers, All time, Custom) and
+// the Customize / "View 24-hour report" buttons on one row where there is room, wrapping (the buttons to the right
 // of the next row) where there is not. The whole bar shows down to the phone
 // breakpoint (700 px); there the span menu shows with the pressed stepper
 // alone below it (none for All time and Custom); nothing scrolls sideways.

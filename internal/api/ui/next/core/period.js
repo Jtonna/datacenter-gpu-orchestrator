@@ -16,10 +16,10 @@
 // Older links: today, yesterday and build 97's d2 .. d6 are a dated day.
 //
 // The control: three steppers (day, week, month), All time, Custom. A
-// stepper's label picks its rolling range; its back arrow steps from there
-// into the calendar (Today, Yesterday, older days; This week, Last week,
-// older weeks; this month by name, older months), its forward arrow back
-// toward the rolling range, where it stops.
+// stepper's label picks its rolling range, the start on the left; its right
+// arrow steps from there into the past (Today, Yesterday, older days; This
+// week, Last week, older weeks; this month by name, older months), its left
+// arrow back toward the rolling range, where it stops.
 
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -277,10 +277,13 @@ export function periodOf(sel, now, oldest) {
 }
 
 // stepperOf(span, p, now) -> one stepper of the control for the range drawn
-// (p, from periodOf): {on (it is the one pressed), label, title, prev, next
-// (the address of a step back and forward: {period, date}; next is null at
-// the rolling range), prevLabel, nextLabel ("Previous day", "Next day")}. An
-// unpressed stepper shows its rolling range; its back arrow goes to the
+// (p, from periodOf). The rolling range is the start, on the left; the right
+// arrow goes further into the past (Last 24 hours, Today, Yesterday, ...),
+// the left arrow back toward the rolling range. {on (it is the one pressed),
+// label, title, older, newer (the address of a step into the past and back:
+// {period, date}; newer is null at the rolling range), olderLabel,
+// newerLabel ("Earlier day", "Later day", "Back to the last 24 hours")}.
+// An unpressed stepper shows its rolling range; its right arrow goes to the
 // current day, week or month.
 export function stepperOf(span, p, now) {
   const S = SPANS[span];
@@ -292,9 +295,9 @@ export function stepperOf(span, p, now) {
   return { span, on,
     label: at == null ? R.name : unitName(span, at, now),
     title: at == null ? R.title : p.label,
-    prev: q(at == null ? cur : unitAdd(span, at, -1)),
-    next: at == null ? null : q(at >= cur ? null : unitAdd(span, at, 1)),
-    prevLabel: `Previous ${span}`, nextLabel: at != null && at >= cur ? `Forward to the ${R.name.toLowerCase()}` : `Next ${span}` };
+    older: q(at == null ? cur : unitAdd(span, at, -1)),
+    newer: at == null ? null : q(at >= cur ? null : unitAdd(span, at, 1)),
+    olderLabel: `Earlier ${span}`, newerLabel: at != null && at >= cur ? `Back to the ${R.name.toLowerCase()}` : `Later ${span}` };
 }
 
 // customDays(p) -> {from, to}: the days a click on Custom starts

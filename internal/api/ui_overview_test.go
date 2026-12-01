@@ -115,7 +115,7 @@ func TestUINextOverview(t *testing.T) {
 	fetch := ovFetch(now, ovRequests(now), true)
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "overview: every row state", "route": "#/overview", "status": st,
-			"expect": []string{"Last 24 hours", "Last 7 days", "Last 30 days", "All time", "Custom", "Showing ", "Customize", "View 24-hour report",
+			"expect": []string{"Last 24 hours", "Last 7 days", "Last 30 days", "All time", "Custom", "Customize", "View 24-hour report",
 				"Tokens", "tokens in", "tokens out", "per hour", "Requests", "Queued", "Running", "Done", "Failed", "Cancelled", "All 6",
 				"Status and length", "Started at", "In tok/s", "Out tok/s", "Not started", "queued ", "42.5 s", "8.2 s", "4.0 s", "10 min", "2,460", "412", "14.1"},
 			"has": []string{"tr.fail", "tr.canc", "[data-run-start]", "span[title^='Failed:']", "span[title^='Refused:']", "span[title^='Cancelled']", "button.zb.on[data-zones='15']"}},
@@ -143,26 +143,27 @@ func TestUINextOverview(t *testing.T) {
 			"expect": []string{"Sort: hottest first"}, "none": []string{".dd-menu"}},
 		// periods (more in ui_overview_ranges_test.go)
 		map[string]any{"name": "overview: a past day (old link)", "route": "#/overview?date=2026-01-05", "status": st,
-			"expect": []string{"Mon 5 Jan 2026", "00:00", "24:00"}, "absent": []string{"· today", "24 h ago"}, "has": []string{".pst.on[data-span=day]"}},
-		map[string]any{"name": "overview: a week (old link)", "route": "#/overview?period=week", "status": st, "expect": []string{"Last 7 days", "Showing ", "per day", "Today"}, "has": []string{".pst.on[data-span=week]"}},
-		map[string]any{"name": "overview: a month (old link)", "route": "#/overview?period=month", "status": st, "expect": []string{"Last 30 days", "Showing ", "per day"}, "has": []string{".pst.on[data-span=month]"}},
+			"expect": []string{"Mon 5 Jan", "00:00", "24:00"}, "absent": []string{"· today", "24 h ago"}, "has": []string{".pst.on[data-span=day]"}},
+		map[string]any{"name": "overview: a week (old link)", "route": "#/overview?period=week", "status": st, "expect": []string{"Last 7 days", "per day", "Today"}, "has": []string{".pst.on[data-span=week]"}},
+		map[string]any{"name": "overview: a month (old link)", "route": "#/overview?period=month", "status": st, "expect": []string{"Last 30 days", "per day"}, "has": []string{".pst.on[data-span=month]"}},
 		// a switch from a range that holds now lands on a range that holds now: 1 month, then Custom, is a
 		// custom range that ends today (it shows the live requests and the last 24 hours in the strip)
 		map[string]any{"name": "overview: Custom after a current 1 month ends today", "route": "#/overview?period=30d", "status": st,
-			"click": []string{"button[data-seg=custom]"}, "expect": []string{"· to today", "per day", "24 h ago"}, "has": []string{"button.on[data-seg=custom]"}},
+			"click": []string{"button[data-seg=custom]"}, "expect": []string{"per day", "24 h ago"}, "has": []string{"button.on[data-seg=custom]"}},
 		// a range that holds now asks for the live (queued and running) requests whatever was looked at
 		// before (no to= in the request list): a past month, then a step back on the day stepper (today),
 		// or its label (the last 24 hours)
 		map[string]any{"name": "overview: today after a past month shows the running request", "route": "#/overview?period=month&date=2026-01", "status": st,
-			"click": []string{".pst[data-span=day] button[data-step=prev]"}, "expect": []string{"Today", "per hour", "24 h ago"}, "has": []string{".pst.on[data-span=day]"}, "fetchedQuery": []string{`/api/requests\?from=\d+&limit=8`}},
+			"click": []string{".pst[data-span=day] button[data-step=older]"}, "expect": []string{"Today", "per hour", "24 h ago"}, "has": []string{".pst.on[data-span=day]"}, "fetchedQuery": []string{`/api/requests\?from=\d+&limit=8`}},
 		map[string]any{"name": "overview: the last 24 hours after a past month shows the running request", "route": "#/overview?period=month&date=2026-01", "status": st,
 			"click": []string{"button[data-seg=day]"}, "hash": "#/overview", "expect": []string{"24 h ago"}, "absent": []string{"January"}, "fetchedQuery": []string{`/api/requests\?from=\d+&limit=8`}},
 		// looking at the past, the date is kept: a past month (old link), then Custom, is that month
 		map[string]any{"name": "overview: Custom after a past Month keeps its days", "route": "#/overview?period=month&date=2026-01-05", "status": st,
-			"click": []string{"button[data-seg=custom]"}, "expect": []string{"1–31 Jan 2026"}, "absent": []string{"· today", "· to today"},
+			"click": []string{"button[data-seg=custom]"}, "has": []string{"input[name=from][value='2026-01-01']", "input[name=to][value='2026-01-31']"}, "absent": []string{"24 h ago"},
 			"hash": "#/overview?period=custom&from=2026-01-01&to=2026-01-31"},
 		map[string]any{"name": "overview: all time", "route": "#/overview?period=all", "status": st, "expect": []string{"per day"}, "none": []string{"div.stepper"}},
-		map[string]any{"name": "overview: history begins", "route": "#/overview?date=2020-01-06", "status": st, "expect": []string{"History begins at"}},
+		// a day before the first record: no "history begins" line (the owner does not want it shown)
+		map[string]any{"name": "overview: no history-begins line", "route": "#/overview?date=2020-01-06", "status": st, "expect": []string{"per hour"}, "absent": []string{"History begins", "nothing was recorded"}},
 		// the requests list and the report it links to
 		map[string]any{"name": "requests list", "route": "#/requests", "status": st, "expect": []string{"Requests", "Refused", "Sent by", "node-a Host, node-b Helper", "Older", "Newer"}},
 		map[string]any{"name": "24-hour report", "route": "#/report", "status": st, "expect": []string{"24-hour report", "Failed and refused requests", "Zones, hour by hour", "Print"}},

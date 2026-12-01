@@ -779,8 +779,7 @@ input.file::file-selector-button{font:inherit;font-weight:var(--w-btn);font-size
 /* the period control: one bar (the look of .seg) of three steppers (a back arrow, the range's label at a
    fixed least width so the bar does not jump as it steps, a forward arrow), All time and Custom; about
    620 px. The pressed stepper is dark as a whole. At the phone breakpoint (700 px) a menu picks the span
-   and only the pressed stepper stays (none for All time and Custom). The exact range follows the bar
-   ("Showing ..."), then Custom's two days; the header wraps as before, the actions keep to the right */
+   and only the pressed stepper stays (none for All time and Custom). Custom's two days follow the bar; the header wraps as before, the actions keep to the right */
 .ov-per{display:inline-flex;height:32px;border:1px solid var(--ctl-border);border-radius:var(--r-btn);overflow:hidden;background:var(--surface);flex:none}
 .ov-per button{height:30px;border:0;background:transparent;color:var(--ink-2);font-size:var(--fs-body);font-weight:var(--w-btn);cursor:pointer;white-space:nowrap}
 .ov-per>button{padding:0 12px;border-left:1px solid var(--ctl-border)}
@@ -796,7 +795,6 @@ input.file::file-selector-button{font:inherit;font-weight:var(--w-btn);font-size
 .ov-per .pst.on button:disabled{color:rgba(255,255,255,.3)}
 .ov-per button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:var(--r-btn)}
 .ov-per-menu{display:none;width:auto;max-width:100%}
-.ov-when{display:inline-flex;align-items:center;min-height:32px;color:var(--muted);font-size:12.5px;font-weight:var(--w-body)}
 .ov-custom{display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px}
 .ov-custom label{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);font-weight:var(--w-label)}
 .ov-custom .input{width:auto}

@@ -38,19 +38,19 @@ func TestUINextOverviewTimeZone(t *testing.T) {
 	st := ovStatus(now)
 	uiExec(t, map[string]any{"shell": "next", "app": true, "now": now.Format(time.RFC3339), "tz": "America/Los_Angeles", "fetch": fetch, "cases": []any{
 		map[string]any{"name": "tz LA: today is Monday", "route": "#/overview?period=today", "status": st,
-			"expect":       []string{"Showing Mon 23 Nov 2026, 00:00 to 24:00"},
+			"expect":       []string{"Today"},
 			"titles":       []string{"21:00–22:00 · 700 in"},
 			"fetchedQuery": []string{fmt.Sprintf(`summary\?from=%d&to=%d&step=hour`, ms(dayLA), ms(dayLA.AddDate(0, 0, 1)))}},
 		map[string]any{"name": "tz LA: a week across the end of summer time", "route": "#/overview?period=week&date=2026-10-28", "status": st,
-			"expect":       []string{"Showing Mon 26 Oct to Sun 1 Nov 2026"},
+			"expect":       []string{"26 Oct – 1 Nov"},
 			"titles":       []string{"Fri 30 Oct · 40 in", "Sun 1 Nov · 300 in", "Sat 31 Oct · 0 in"},
 			"fetchedQuery": []string{fmt.Sprintf(`summary\?from=%d&to=%d&step=hour`, ms(week), ms(week.AddDate(0, 0, 7)))}},
 		map[string]any{"name": "tz LA: the 25-hour day's strip", "route": "#/overview?date=2026-11-01", "status": st,
-			"expect":       []string{"Sun 1 Nov 2026"},
+			"expect":       []string{"Sun 1 Nov"},
 			"fetchedQuery": []string{fmt.Sprintf(`availability\?from=%d&to=%d&step=hour`, ms(nov1), ms(nov1.AddDate(0, 0, 1)))}},
 	}})
 	uiExec(t, map[string]any{"shell": "next", "app": true, "now": now.Format(time.RFC3339), "tz": "UTC", "fetch": fetch, "cases": []any{
 		map[string]any{"name": "tz UTC: the same moment is Tuesday", "route": "#/overview?period=today", "status": st,
-			"expect": []string{"Showing Tue 24 Nov 2026, 00:00 to 24:00"}, "titles": []string{"05:00–06:00 · 700 in"}},
+			"expect": []string{"Today"}, "titles": []string{"05:00–06:00 · 700 in"}},
 	}})
 }
