@@ -9,6 +9,14 @@ it last 7 days) and arrow button for the last week or current week, and then
 do the same for the month or all time etc. i want it much easier to use and
 much easier visually to understand".
 
+The same day, on build 99 (whose back arrow was on the left): "the order
+feels off. last 24 hours should be default, today should be to the right,
+then yesterday etc. last seven days is default and this week should be to
+the right etc. theres also some text saying "Showing thing to thing" for the
+date we dont need to display and theres also a not line for saying when
+history begins which we also dont need to display / show." So the arrows
+were turned round, and neither line is shown any more.
+
 Earlier rounds: build 97 had twelve buttons (each of the last days by
 weekday), rejected; build 98 had seven (Last 24 hours, Today, Yesterday,
 1 week, 1 month, All time, Custom), replaced by the control below.
@@ -26,34 +34,40 @@ One bar, in this order:
 
     [ ‹  Last 24 hours  › ][ ‹  Last 7 days  › ][ ‹  Last 30 days  › ][ All time ][ Custom ]
 
-- Each of the first three is one stepper: a back arrow, a label, a forward
+- Each of the first three is one stepper: a left arrow, a label, a right
   arrow. Clicking the label picks the stepper's rolling range (the window
-  ending now). The back arrow steps into calendar units; the forward arrow
-  steps back toward the rolling range and is disabled there.
-  - Day: Last 24 hours ‹ Today ‹ Yesterday ‹ "Sat 28 Nov" ‹ "Fri 27 Nov" ...
-  - Week: Last 7 days ‹ This week ‹ Last week ‹ "16–22 Nov" ‹ "9–15 Nov" ...
+  ending now), which is the start. The right arrow goes further into the
+  past, one calendar unit a click; the left arrow comes back toward the
+  rolling range and is disabled there.
+  - Day: Last 24 hours › Today › Yesterday › "Sat 28 Nov" › "Fri 27 Nov" ...
+  - Week: Last 7 days › This week › Last week › "16–22 Nov" › "9–15 Nov" ...
     (a week of two months "26 Oct – 1 Nov").
-  - Month: Last 30 days ‹ "December" (this month) ‹ "November" ...
+  - Month: Last 30 days › "December" (this month) › "November" ...
   - A date not in the current year carries its year ("Wed 31 Dec 2025",
     "29 Dec 2025 – 4 Jan 2026", "December 2025").
-  - Back has no limit but the data: once the first recorded day is known
-    (the summary's `oldest_ts`), back is disabled on the unit that holds it.
+  - The right arrow has no limit but the data: once the first recorded day
+    is known (the summary's `oldest_ts`), it is disabled on the unit that
+    holds it.
 - Only the pressed stepper looks pressed (dark, as a whole). An unpressed
-  stepper shows its rolling label; its back arrow is live and presses it
+  stepper shows its rolling label; its right arrow is live and presses it
   and steps in one click (to Today, This week or this month).
 - The labels have a least width (104 px) so the bar does not jump as they
   change; a long one (a week across the year) widens its stepper.
-- The arrows are buttons with names: "Previous day", "Next day", "Previous
-  week", ...; on the current unit the forward arrow is "Forward to the last
-  24 hours" (7 days, 30 days). The label carries `aria-pressed` and
-  `data-seg` (day, week, month); All time and Custom are plain buttons
-  (`data-seg` all, custom). Everything is reachable by keyboard.
-- Beside the bar a quiet line says exactly what is drawn: "Showing Sun 29
-  Nov 16:00 to now", "Showing Sat 28 Nov 2026, 00:00 to 24:00", "Showing
-  Mon 16 Nov to Sun 22 Nov 2026", "Showing 1 Nov to 30 Nov 2026", "Showing
-  Sat 3 Oct 2026, 00:00 to now" (All time), "Showing 10–14 Nov 2026"
-  (Custom). The same words name the chart for screen readers.
-- Custom is as before: its two days and Apply after the line.
+- The arrows are buttons (`data-step` older on the right, newer on the
+  left) with names: right "Earlier day" / "Earlier week" / "Earlier month";
+  left "Later day" / "Later week" / "Later month", and on the current unit
+  "Back to the last 24 hours" (7 days, 30 days). The label carries
+  `aria-pressed` and `data-seg` (day, week, month); All time and Custom are
+  plain buttons (`data-seg` all, custom). Everything is reachable by
+  keyboard, in the order left arrow, label, right arrow.
+- No text repeats the range drawn (build 99's "Showing ... to ..." line is
+  gone); the stepper's label names it, and a calendar label's hover gives
+  its exact bounds ("Mon 16 Nov to Sun 22 Nov 2026"). The same words still
+  name the chart for screen readers.
+- No line says when history begins (build 99 and earlier printed "History
+  begins at ...: nothing was recorded before it." under the header); the
+  first record is still read, to stop the right arrows.
+- Custom is as before: its two days and Apply after the bar.
 
 Weeks start on Monday (as the old dated week links did). Every boundary is
 a local midnight of the viewer's browser, so a 23 or 25-hour day is 23 or
@@ -64,7 +78,8 @@ a local midnight of the viewer's browser, so a 23 or 25-hour day is 23 or
 A native menu (`select.ov-per-menu`, label "Period") with Day, Week, Month,
 All time, Custom, followed by the pressed stepper alone (the other two
 steppers and the two buttons are hidden). Picking Day, Week or Month in the
-menu opens that span's rolling range; its stepper then steps. With All
+menu opens that span's rolling range; its stepper then steps (right into
+the past, left back). With All
 time or Custom picked, no stepper shows.
 
 ## The ranges
@@ -111,7 +126,7 @@ checks.
 Clicking Custom starts from the days of the range on screen (to today at
 most): from the last 24 hours that is yesterday to today, from a past week
 that week. Picking a rolling range or All time (a stepper's label, its
-forward arrow off the current unit, the menu) drops any date from the
+left arrow off the current unit, the menu) drops any date from the
 address, so a range that holds now is always drawn with the live requests,
 whatever was looked at before (an earlier bug: after a month view, the day
 view hid the running requests).
@@ -175,7 +190,7 @@ after each click and the requests sent, including that a range that holds
 now asks for the live requests after a past one. `TestUIOverviewHeaderLayout`
 measures the header in headless Chrome on the fixture server:
 
-| Range shown | One row (bar, "Showing ...", buttons) |
+| Range shown | One row (bar, buttons) |
 |---|---|
 | Last 24 hours, a day | from a 1280 px window |
 | Custom with its form | from 1536 px |
