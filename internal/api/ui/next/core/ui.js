@@ -712,6 +712,19 @@ export function dateStepper(o) {
     pick);
 }
 
+// spanStepper({span, on, label, title, prevLabel, nextLabel, prevDisabled,
+// nextDisabled, onPrev, onPick, onNext}) -> one stepper of the Overview's
+// period control: a back arrow, the label of the range ("Last 24 hours",
+// "Yesterday", "16–22 Nov"), a forward arrow. Meant to sit inside a
+// .ov-per bar beside plain buttons; .on marks the one pressed. The label
+// carries data-seg (span) and aria-pressed; the arrows their names.
+export function spanStepper(o) {
+  return h('span', { class: 'pst' + (o.on ? ' on' : ''), 'data-span': o.span },
+    h('button.arrow', { type: 'button', 'data-step': 'prev', 'aria-label': o.prevLabel, title: o.prevLabel, disabled: !!o.prevDisabled, onclick: o.onPrev }, icon(CHEVRON_L)),
+    h('button.lbl', { type: 'button', 'data-seg': o.span, 'aria-pressed': o.on ? 'true' : 'false', title: o.title || null, onclick: o.onPick }, o.label),
+    h('button.arrow', { type: 'button', 'data-step': 'next', 'aria-label': o.nextLabel, title: o.nextLabel, disabled: !!o.nextDisabled, onclick: o.onNext }, icon(CHEVRON_R)));
+}
+
 // zonesToggle(on, attrs) -> the "Zones" toggle of a runs row: pressed, it
 // marks the request's zones in the zones panel.
 export function zonesToggle(on, attrs = {}) {

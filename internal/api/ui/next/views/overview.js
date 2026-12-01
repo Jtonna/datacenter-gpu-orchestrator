@@ -14,13 +14,15 @@
 // request's zones while the pointer is on it and drops the pin (the design's
 // script). On load the first running request is pinned, as drawn.
 //
-// The period control (core/period.js; docs/design/overview-ranges.md): Last
-// 24 hours (the default), Today and Yesterday with their weekday, 1 week,
-// 1 month, All time, Custom (a from-day and a to-day). A one-day range keeps
-// the date stepper (a day back or forward; a day before yesterday is a custom
-// single day); Custom shows its two days and Apply. At 700 px and below the
-// control is a menu. (Build 97 also had the five days before yesterday by
-// weekday; the owner removed that row on review.)
+// The period control (core/period.js; docs/design/overview-ranges.md): one
+// bar of three steppers, All time and Custom. A stepper's label picks its
+// rolling range (Last 24 hours, the default; Last 7 days; Last 30 days); its
+// arrows step through days (Today, Yesterday, Sat 28 Nov ...), weeks (This
+// week, Last week, 16–22 Nov ...) or months (December, November ...) and
+// forward back to the rolling range. Custom shows its two days and Apply.
+// The exact range drawn is written beside the bar ("Showing ..."). At 700
+// px and below a menu picks Day, Week, Month, All time or Custom, and only
+// the stepper of the span picked is shown.
 //
 // On a past range the zones panel shows the current state in its first five
 // columns and the range's last day in the strip (Q4); a range that holds now
@@ -37,14 +39,14 @@ import { h } from '../core/dom.js';
 import { registerView, navigate, href } from '../core/router.js';
 import { state, on } from '../core/store.js';
 import * as api from '../core/api.js';
-import { roleShare, runMachines, liveView, segmented, dateStepper, button, chips, dropButton, onDropChange, zoneStatus, colourKey, availStrip, availClass, availState, availLevel, tokensChart, tokensLegend,
+import { roleShare, runMachines, liveView, spanStepper, button, chips, dropButton, onDropChange, zoneStatus, colourKey, availStrip, availClass, availState, availLevel, tokensChart, tokensLegend,
   runsTable, runLegend, tickRuns, groupClass, dialog, toggle, skeleton } from '../core/ui.js';
 import { num, gb, gbNum, dur, clock, dateTime, DASH } from '../core/format.js';
 import { onCatalog, needCatalog } from '../core/catalog.js';
 import { viewNodes } from '../core/status.js';
 import { agentOf, notPlaceable } from '../core/nodeactions.js';
 import { requestFeed, every, onLiveTimings, liveTimings, defaultUser } from '../core/requests.js';
-import { DEFAULT_CHOICES, defaultRange, rangeOfQuery, rangeOptions, periodOf, customDays, customError, daySel, bucketTitle, shortDay, ymd, addDays, foldLocal } from '../core/period.js';
+import { DEFAULT_CHOICES, SPANS, MENU, menuOf, stepperOf, defaultRange, rangeOfQuery, periodOf, customDays, customError, bucketTitle, shortDay, ymd, addDays, foldLocal } from '../core/period.js';
 
 // ---------- Customize (Q1): kept in this browser until the owner has a mockup for it ----------
 
@@ -330,27 +332,31 @@ registerView({
     const go = q => setQuery(Object.assign({ period: '', from: '', to: '', date: '' }, q, { period: q.period === layout().period ? '' : q.period }));
     const pickRange = (p, id) => {
       // Custom starts from the days of the range drawn (a range that holds now gives one that ends today);
-      // a named day, the rolling ranges and All time never carry a date (each holds its own days)
+      // the rolling ranges and All time never carry a date (each holds its own days), so a range that
+      // holds now shows the live requests whatever was looked at before
       if (id === 'custom') go(Object.assign({ period: 'custom' }, customDays(p)));
-      else go({ period: id });
+      else go({ period: SPANS[id] ? SPANS[id].rolling : id });
     };
     function header(p) {
       const now = Date.now();
-      const opts = rangeOptions(now);
       const today = ymd(now);
+      const oldest = oldestOf();
+      const plain = (id, label, title) => h('button', { type: 'button', class: p.control === id ? 'on' : '', 'aria-pressed': p.control === id ? 'true' : 'false', title, 'data-seg': id, onclick: () => pickRange(p, id) }, label);
+      const steppers = Object.keys(SPANS).map(span => {
+        const s = stepperOf(span, p, now);
+        return spanStepper(Object.assign({}, s, {
+          // back stops at the first recorded day (when it is known) once the range reaches it
+          prevDisabled: s.on && p.period === span && !!oldest && p.from <= oldest,
+          nextDisabled: !s.next,
+          onPrev: () => go(s.prev), onNext: () => { if (s.next) go(s.next); }, onPick: () => go({ period: SPANS[span].rolling }) }));
+      });
       return h('div.ov-head', { key: 'head' },
-        segmented(opts, p.control, id => pickRange(p, id), 'Period'),
-        // below 1100 px the same choices as a menu (app.css)
+        h('div', { class: 'ov-per' + (menuOf(p.control) === 'all' || p.control === 'custom' ? ' nostep' : ''), role: 'group', 'aria-label': 'Period' },
+          steppers, plain('all', 'All time', 'Everything recorded, day by day'), plain('custom', 'Custom', 'Pick a from-day and a to-day')),
+        // at 700 px and below a menu picks the span; only its stepper is shown (app.css)
         h('select', { class: 'select ov-per-menu', key: 'per-menu', 'aria-label': 'Period', onchange() { pickRange(p, this.value); } },
-          opts.map(o => h('option', { value: o.id, selected: o.id === p.control }, o.label))),
-        p.day != null ? dateStepper({
-          label: p.label, value: p.date, max: today,
-          prevLabel: 'Previous day', nextLabel: 'Next day',
-          prevDisabled: !!(oldestOf() && p.from <= oldestOf()),
-          nextDisabled: !p.next,
-          onPrev: () => go(daySel(p.prev, Date.now())), onNext: () => go(daySel(p.next, Date.now())),
-          onPick: d => go(daySel(d, Date.now())),
-        }) : p.period === 'all' ? null : h('span.ov-when', { key: 'when' }, p.label),
+          MENU.map(o => h('option', { value: o.id, selected: o.id === menuOf(p.control) }, o.label))),
+        h('span.ov-when', { key: 'when' }, 'Showing ' + p.label),
         p.control === 'custom' ? customForm(p, today) : null,
         h('div.acts', button('Customize', () => customize(() => view.refresh())),
           button('View 24-hour report', () => navigate('report'), 'pri')));
@@ -378,6 +384,8 @@ registerView({
       const out_ = [];
       const begins = (sum && sum.history_begins_at) || feed.data.historyBeginsAt;
       const off = (sum && sum.on === false) || feed.data.on === false;
+      // an address that names no range (a bad date, a day not begun); Custom's form says its own
+      if (p.error && p.control !== 'custom') out_.push(h('div.ov-note.warn', { key: 'range', role: 'status' }, `That address cannot be drawn: ${p.error} Showing the last 24 hours.`));
       if (off) out_.push(h('div.ov-note.warn', { key: 'off', role: 'status' }, 'The request log is off on this scheduler: requests are not recorded, so the totals and past requests are empty. Live requests still show.'));
       else if (begins && p.from < begins) out_.push(h('div.ov-note', { key: 'begins' }, `History begins at ${dateTime(begins)}: nothing was recorded before it.`));
       if (feed.data.error) out_.push(h('div.ov-note.warn', { key: 'stale', role: 'status' }, `The requests could not be read (${feed.data.error}).` + (feed.data.at ? ` Last updated ${clock(feed.data.at)}.` : '')));
@@ -414,7 +422,7 @@ registerView({
       const t = sum && sum.totals;
       const lv = (sum && sum.live) || {};
       const total = t ? (t.requests || 0) + (p.current ? (lv.queued || 0) + (lv.running || 0) : 0) : null;
-      const allLink = h('a', { href: href('requests', [], p.period === 'today' ? {} : { from: p.from, to: p.to }), 'data-all': '' }, total == null ? 'All' : 'All ' + num(total));
+      const allLink = h('a', { href: href('requests', [], p.period === 'day' && p.current ? {} : { from: p.from, to: p.to }), 'data-all': '' }, total == null ? 'All' : 'All ' + num(total));
       // the pin starts on the first running request, as drawn
       if (pin === undefined) { const run = rows.find(x => x.status === 'running'); if (run) pin = String(run.id); }
       if (pin && !rows.some(x => String(x.id) === pin)) pin = null;

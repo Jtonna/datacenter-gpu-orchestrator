@@ -776,19 +776,33 @@ input.file::file-selector-button{font:inherit;font-weight:var(--w-btn);font-size
 .ov{display:flex;flex-direction:column;gap:var(--gap-panel);font-weight:var(--w-num)}
 .ov-head{display:flex;align-items:center;gap:12px;min-height:34px;flex:none;flex-wrap:wrap}
 .ov-head .acts{margin-left:auto;display:flex;gap:8px}
-/* the period control: the segmented switch (seven choices, about 665 px: measured in Chrome, it fits its row
-   down to a 700 px window), a menu at the phone breakpoint (700 px, as elsewhere) with the same choices; the
-   header wraps as before, the actions keep to the right of the last row; the range's heading
-   beside it (the stepper's type), and Custom's two days */
-.ov-head .seg button{white-space:nowrap}
+/* the period control: one bar (the look of .seg) of three steppers (a back arrow, the range's label at a
+   fixed least width so the bar does not jump as it steps, a forward arrow), All time and Custom; about
+   620 px. The pressed stepper is dark as a whole. At the phone breakpoint (700 px) a menu picks the span
+   and only the pressed stepper stays (none for All time and Custom). The exact range follows the bar
+   ("Showing ..."), then Custom's two days; the header wraps as before, the actions keep to the right */
+.ov-per{display:inline-flex;height:32px;border:1px solid var(--ctl-border);border-radius:var(--r-btn);overflow:hidden;background:var(--surface);flex:none}
+.ov-per button{height:30px;border:0;background:transparent;color:var(--ink-2);font-size:var(--fs-body);font-weight:var(--w-btn);cursor:pointer;white-space:nowrap}
+.ov-per>button{padding:0 12px;border-left:1px solid var(--ctl-border)}
+.ov-per>button.on{background:var(--ink);color:#fff}
+.ov-per .pst{display:inline-flex;align-items:stretch}
+.ov-per .pst+.pst{border-left:1px solid var(--ctl-border)}
+.ov-per .pst .arrow{width:26px;padding:0;display:flex;align-items:center;justify-content:center}
+.ov-per .pst .arrow .ic{width:14px;height:14px}
+.ov-per .pst .lbl{min-width:104px;padding:0 2px;text-align:center}
+.ov-per .pst.on{background:var(--ink)}
+.ov-per .pst.on button{color:#fff}
+.ov-per button:disabled{color:var(--z-off);cursor:default}
+.ov-per .pst.on button:disabled{color:rgba(255,255,255,.3)}
+.ov-per button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:var(--r-btn)}
 .ov-per-menu{display:none;width:auto;max-width:100%}
-.ov-when{display:inline-flex;align-items:center;height:32px;color:var(--ink);font-weight:var(--w-btn);white-space:nowrap}
+.ov-when{display:inline-flex;align-items:center;min-height:32px;color:var(--muted);font-size:12.5px;font-weight:var(--w-body)}
 .ov-custom{display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px}
 .ov-custom label{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);font-weight:var(--w-label)}
 .ov-custom .input{width:auto}
 .ov-custom .err{font-size:12px;color:var(--coral-text);font-weight:var(--w-body)}
 .ov-custom .err:empty{display:none}
-@media(max-width:700px){.ov-head .seg{display:none}.ov-per-menu{display:block}}
+@media(max-width:700px){.ov-per-menu{display:block}.ov-per .pst:not(.on),.ov-per>button,.ov-per.nostep{display:none}.ov-per .pst+.pst{border-left:0}.ov-per .pst .lbl{min-width:120px}}
 .ov-note{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:var(--w-body);color:var(--mut);margin-top:-4px}
 .ov-note.warn{color:var(--amber-text)}
 .ov-row{display:flex;gap:var(--gap-panel);flex:none;height:306px}
