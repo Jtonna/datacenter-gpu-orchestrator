@@ -34,6 +34,12 @@ import (
 // shape forgets its host overheads. host_overhead_setting_only plans every
 // host with the setting again (the figures are kept).
 //
+// On a discrete-GPU host node (core.Node.SharedMemory false), the averaged
+// host overhead reading is not stored at settle time; instead the highest
+// reading of the whole cycle is stored when the instance stops normally
+// after serving at least one request (HostCauseCycleHigh). Shared-memory
+// nodes behave exactly as before (the settled reading at measure time).
+//
 // A row copied from the release before device counts (needstore Pending)
 // kept only its latest reading. Once, when its node is known, its readings
 // are read back from the event history (the learnedNeed events that carry
@@ -51,6 +57,9 @@ import (
 const (
 	HostOverheadFromSetting = "setting"  // host_overhead_mib
 	HostOverheadMeasured    = "measured" // measured on that node for that shape and device count
+	// HostCauseCycleHigh: the cause of a reading that is the highest of a
+	// normal cycle on a discrete-GPU host node.
+	HostCauseCycleHigh = "normal_cycle_high"
 )
 
 // HostOverheadStore keeps the measured host overheads (needstore.Store).
@@ -113,6 +122,13 @@ func (c *schedCore) restoreHostOverheads(st NeedStore) {
 	if len(rows) > 0 {
 		c.log.Info("measured host overheads restored", "rows", len(rows))
 	}
+}
+
+// discreteHost returns true when id is in c.raw and its SharedMemory is
+// false (a discrete-GPU host node). false when the node is not in c.raw.
+func (c *schedCore) discreteHost(id core.NodeID) bool {
+	n, ok := c.raw[id]
+	return ok && !n.SharedMemory
 }
 
 // hostOverheadOf is what hosting p on node id of a placement of devices
@@ -192,9 +208,11 @@ func (c *schedCore) hostReading(in *inst, avg bool) (mib, logHost int, ok bool) 
 	}
 	ls := in.child.Load()
 	mib = base - free - dev
-	if c.countsHost(in.prof) {
+	if c.countsHost(in.prof) && n.SharedMemory {
 		// the host-memory term counts the checkpoints (hostmem.go): the
 		// reading leaves out those held now, so they are not counted twice
+		// (on a discrete-GPU node the checkpoints live in system RAM, not in
+		// the GPU figure).
 		mib -= int(ls.HostMem.HeldMiB())
 	}
 	return mib, int(ls.HostMiB() + 0.999), true
@@ -247,6 +265,10 @@ func (c *schedCore) measureHostOverheads() {
 				map[string]any{"node": c.nodeName(id), "host_overhead_reading_mib": mib})
 			continue
 		}
+		if c.discreteHost(id) {
+			c.log.Debug("host overhead on a discrete GPU: the cycle's highest reading is stored at a normal stop", "profile", in.prof.Name, "node", c.nodeName(id))
+			continue
+		}
 		c.addHostReading(in, mib, logHost, needstore.CauseLoad)
 	}
 }
@@ -289,20 +311,32 @@ func (c *schedCore) addHostReading(in *inst, mib, logHost int, cause string) {
 }
 
 // endHostCycle: a cycle that ended abnormally gives the most the host took
-// in it as a reading (removeInst).
+// in it as a reading (removeInst). On a discrete-GPU node a normal stop
+// after serving at least one request stores the cycle's highest reading.
 func (c *schedCore) endHostCycle(in *inst) {
-	if in.placement.Host == "" || in.readyAt.IsZero() || normalStop(in) || in.hostHigh <= 0 {
+	id := in.placement.Host
+	if id == "" || in.readyAt.IsZero() || in.hostHigh <= 0 {
 		return
 	}
-	cause := in.stopReason
-	if cause == "" {
-		cause = "failed"
+	if !normalStop(in) {
+		cause := in.stopReason
+		if cause == "" {
+			cause = "failed"
+		}
+		logHost := 0
+		if in.child != nil {
+			logHost = int(in.child.Load().HostMiB() + 0.999)
+		}
+		c.addHostReading(in, min(in.hostHigh, needstore.MaxHostOverheadMiB), logHost, cause)
+		return
 	}
-	logHost := 0
-	if in.child != nil {
-		logHost = int(in.child.Load().HostMiB() + 0.999)
+	if c.discreteHost(id) && in.served > 0 && in.hostHigh > 0 {
+		logHost := 0
+		if in.child != nil {
+			logHost = int(in.child.Load().HostMiB() + 0.999)
+		}
+		c.addHostReading(in, min(in.hostHigh, needstore.MaxHostOverheadMiB), logHost, HostCauseCycleHigh)
 	}
-	c.addHostReading(in, min(in.hostHigh, needstore.MaxHostOverheadMiB), logHost, cause)
 }
 
 // HostReadingEvents returns the history's learnedNeed events (Options); the
