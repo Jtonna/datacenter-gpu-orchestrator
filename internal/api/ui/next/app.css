@@ -1528,7 +1528,7 @@ a.tbar{text-decoration:none;cursor:pointer}
 .trs{display:flex;flex-direction:column;min-width:0;container-type:inline-size}
 .trs .ch .grow{flex:1}
 .trs-help{margin:0;padding:0 var(--pad-panel) 10px;color:var(--mut);font-size:12.5px;font-weight:var(--w-body);line-height:1.45;max-width:880px}
-.trs-scroll{overflow-x:auto}
+.trs-scroll{overflow-x:auto;position:relative} /* relative: a screen-reader label (span.sr, absolute) stays inside the scroll box */
 .trs-tbl{width:100%;table-layout:fixed;min-width:760px}
 .trs-tbl th:nth-child(1){width:56px}
 .trs-tbl th:nth-child(2){width:auto}
