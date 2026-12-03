@@ -30,8 +30,8 @@ const (
 )
 
 // whyNotEvictable returns, for profile p, a human-readable sentence explaining
-// why the instance in is not evictable at the given clock.  The caller must
-// have confirmed evictables(p, clock) does not list in.
+// why the instance in is not evictable for p at the given clock, or "" when
+// evictables(p, clock) would offer it.
 //
 // It checks in exactly the same order as evictables' skip logic:
 //
@@ -74,9 +74,9 @@ func (c *schedCore) whyNotEvictable(p *core.Profile, in *inst, clock time.Durati
 // noEvictableText returns a sentence and the set of names for the case where
 // evictables(p, clock) is empty.
 //
-// When every loaded instance is evictable (the empty list case itself), the
-// names slice is nil and the text says no loaded model to evict.  When some
-// instances exist but all are held back, the text lists them.
+// When no other instance is loaded, the names slice is nil and the text says
+// there is no loaded model to evict. Otherwise the text gives, for each other
+// loaded instance, why evictables does not offer it.
 //
 // DESIGN: plan() calls this after observing len(ev) == 0 to word the reason.
 func (c *schedCore) noEvictableText(p *core.Profile, clock time.Duration) (text string, names []string) {
@@ -99,12 +99,10 @@ func (c *schedCore) noEvictableText(p *core.Profile, clock time.Duration) (text 
 }
 
 // victimsWords returns a comma-separated list of <name> with per-instance
-// status (idle time when inFlight==0, or busy count), suitable for log lines.
+// status (idle time when inFlight==0, or busy count), for the held-back text
+// of an eviction plan() found but did not start.
 //
 // When c.insts[name] is nil the name is printed bare.
-//
-// DESIGN: reused when plan() successfully claims and evicts, to word the
-// victims record.
 func (c *schedCore) victimsWords(victims []string) string {
 	parts := make([]string, 0, len(victims))
 	for _, name := range victims {
