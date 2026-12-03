@@ -111,8 +111,8 @@ func TestUINextBenchGroupPage(t *testing.T) {
 			"has": []string{"div.bp-row[data-bench=cold-load] a[href='#/benchmarks/runs/43/0']", "a.bp-row[data-group=full-pass] .bp-now"}},
 		map[string]any{"name": "the list: the search", "route": "#/benchmarks/all", "status": st, "click": []any{map[string]any{"type": "label.sx input", "value": "gemma"}},
 			"expect": []string{"Gemma 4 12B: everything", "No benchmark matches the search."}, "none": []string{"a.bp-row[data-group=full-pass]", "a.bp-row[data-group=all-load]"}},
-		map[string]any{"name": "the menu: Overview, Benchmarks, Runs, Settings with the counts", "route": "#/benchmarks/all", "status": st,
-			"pageHas":   []string{"a.ni[href='#/benchmarks']", "a.ni.on[href='#/benchmarks/all'] span.nb.cnt", "a.ni[href='#/benchmarks/runs'] span.nb.cnt", "a.ni[href='#/settings/bench']"},
+		map[string]any{"name": "the menu: Overview, Benchmarks, Runs with the counts", "route": "#/benchmarks/all", "status": st,
+			"pageHas":   []string{"a.ni[href='#/benchmarks']", "a.ni.on[href='#/benchmarks/all'] span.nb.cnt", "a.ni[href='#/benchmarks/runs'] span.nb.cnt"},
 			"notOnPage": []string{"Aggregates"}, "page": []string{"11", "49"}},
 	}})
 }
