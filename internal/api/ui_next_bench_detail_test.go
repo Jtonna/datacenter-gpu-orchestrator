@@ -125,14 +125,14 @@ func TestUINextBenchPages(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": f, "cases": []any{
 		map[string]any{"name": "overview", "route": "#/benchmarks", "status": st,
 			"expect": []string{"Full pass", "10 of 96", "Requests, step 3 of 7", "about 6 h left", "Run a benchmark", "Latest result for each model", "Smallest fit", "Cold load",
-				"Reload", "Generation, tok/s", "First token", "Recent runs", "All 49", "Gemma 4 12B: everything", "Cold load, response and repeat · qwen2.5-72b-instruct-q2_k · all"},
-			"has":  []string{"div.bp-recent[data-run], a.bp-recent[data-run='48']"},
+				"Reload", "Generation, tok/s", "First token", "Coding, of 102", "Recent runs", "All 49", "Gemma 4 12B: everything", "Cold load, response and repeat · qwen2.5-72b-instruct-q2_k · all"},
+			"has":  []string{"div.bp-recent[data-run], a.bp-recent[data-run='48']", "section.bp-latest [data-notyet=coding]"},
 			"page": []string{"about 6 h left"}, "pageHas": []string{"a.run-ind"}},
 		map[string]any{"name": "runs", "route": "#/benchmarks/runs", "status": st,
-			"expect": []string{"RUNS", "Load times", "Generation speed", "First token", "Memory", "Started", "Run", "Result", "Took", "1–12 of 49",
+			"expect": []string{"Runs", "Load times", "Generation speed", "First token", "Memory", "Started", "Run", "Result", "Took", "1–12 of 49",
 				"Full pass", "9 passed", "87 to go", "All models: load and response · cancelled", "Cold load · mixtral-8x7b-q4_k_m · any 4 zones"},
 			"has": []string{"tr[data-run='46'] button.bp-pin.on", "tr.direct[data-run='44'] td.bp-name .bp-sub", "tr.direct[data-run='44'] td.bp-name .bp-kind", "tr[data-run='46'] td.bp-start [data-result=with_issues]", "a.bp-pg.on[aria-current=page]", "select.fs[aria-label=Kind]", "select.fs[aria-label=Result]",
-				"select.fs[aria-label=Model]", "a.bp-view[data-view=load-times][href='#/benchmarks/runs?show=load-times']"},
+				"select.fs[aria-label=Model]", "div.zpills a.fc.on[data-view=runs][aria-current=page]", "div.zpills a.fc[data-view=load-times][href='#/benchmarks/runs?show=load-times']"},
 			"count": map[string]any{"table.bp-runs tbody tr": 12}},
 		// the results per model (GET /api/bench/results/models): figures at the
 		// smallest fit, a failed load said in the first figure column, a figure
@@ -144,7 +144,7 @@ func TestUINextBenchPages(t *testing.T) {
 				"section.bp-latest tr[data-model='phi-4-14b-q4_k_m.gguf'] [data-missing=ttft_ms][title*=measured]",
 				"section.bp-latest tr[data-model='llama-3.3-8b-q4_k_m.gguf'] [data-missing=reload_s]",
 				"section.bp-latest tr[data-model='qwen3.5-4b-q4_k_m.gguf'] a.bp-fv[href='#/benchmarks/runs/run-46/0']"},
-			"count": map[string]any{"section.bp-latest tbody tr": 12},
+			"count": map[string]any{"section.bp-latest tbody tr": 12, "section.bp-latest [data-notyet=coding]": 12},
 			// a model file no longer in the models folder: said so, listed last
 			// (reviewer's ruling B: "file no longer present", or "in deleted models"; never failed)
 			"order": []string{"llama-3.3-8b-q4_k_m", "mixtral-8x7b-instruct-v0.1.Q4_K_M", "file no longer present", "phi-4-14b-q4_k_m", "in deleted models"}},
@@ -167,8 +167,8 @@ func TestUINextBenchPages(t *testing.T) {
 		map[string]any{"name": "runs: a view of one figure from one run has no mark", "route": "#/benchmarks/runs?show=load-times", "status": st,
 			"none": []string{"table.bp-res-t [data-mixed]"}},
 		map[string]any{"name": "runs: the Load times view", "route": "#/benchmarks/runs?show=load-times", "status": st,
-			"expect": []string{"LOAD TIMES", "Model", "Smallest fit", "Cold, smallest", "Cold, all 6", "qwen3.5-4b-q4_k_m", "26.8 s", "11.3 s", "mixtral-8x7b-q4_k_m", "failed", "not run"},
-			"has":    []string{"table.bp-res-t[data-view=load-times]", "a.bp-view[data-view=runs]"},
+			"expect": []string{"Load times", "Model", "Smallest fit", "Cold, smallest", "Cold, all 6", "qwen3.5-4b-q4_k_m", "26.8 s", "11.3 s", "mixtral-8x7b-q4_k_m", "failed", "not run"},
+			"has":    []string{"table.bp-res-t[data-view=load-times]", "div.zpills a.fc.on[data-view=load-times]", "div.zpills a.fc[data-view=runs]"},
 			"none":   []string{"select.fs[aria-label=Kind]", "div.bp-pager"}, "count": map[string]any{"table.bp-res-t tbody tr": 12}},
 		// board Bench-Runs-Load: the Reload columns and the From and Context filters
 		map[string]any{"name": "load times: the Reload columns", "route": "#/benchmarks/runs?show=load-times", "status": st,
@@ -191,14 +191,14 @@ func TestUINextBenchPages(t *testing.T) {
 		map[string]any{"name": "load times: a figure link keeps the view", "route": "#/benchmarks/runs?show=load-times", "status": st,
 			"has": []string{"tr[data-model='qwen3.5-4b-q4_k_m.gguf'] td[data-fig='cold_load_s:s'] a.bp-fv[href='#/benchmarks/runs/run-46/0?show=load-times&fig=cold_load_s%3As']"}},
 		map[string]any{"name": "runs: the Generation speed view", "route": "#/benchmarks/runs?show=generation", "status": st,
-			"expect": []string{"GENERATION SPEED", "tok/s, smallest", "tok/s, all 6", "96.2", "92.2"}},
+			"expect": []string{"Generation speed", "tok/s, smallest", "tok/s, all 6", "96.2", "92.2"}},
 		map[string]any{"name": "runs: the First token view", "route": "#/benchmarks/runs?show=first-token", "status": st,
-			"expect": []string{"FIRST TOKEN", "First token, smallest", "0.41 s"}, "has": []string{"tr[data-model='phi-4-14b-q4_k_m.gguf'] [data-missing=ttft_ms]"}},
+			"expect": []string{"First token", "First token, smallest", "0.41 s"}, "has": []string{"tr[data-model='phi-4-14b-q4_k_m.gguf'] [data-missing=ttft_ms]"}},
 		map[string]any{"name": "runs: the Memory view: a gone file is not failed", "route": "#/benchmarks/runs?show=memory", "status": st,
 			"has":  []string{"table.bp-res-t tr.gone[data-model='mixtral-8x7b-instruct-v0.1.Q4_K_M.gguf'] [data-missing=memory_mib]"},
 			"none": []string{"table.bp-res-t tr.gone [data-outcome]"}},
 		map[string]any{"name": "runs: the Memory view", "route": "#/benchmarks/runs?show=memory", "status": st,
-			"expect": []string{"MEMORY", "Memory, smallest", "Memory, all 6", "Lowest available", "3,100 MiB", "960 MiB"},
+			"expect": []string{"Memory", "Memory, smallest", "Memory, all 6", "Lowest available", "3,100 MiB", "960 MiB"},
 			// the lowest available figure names its machine (one the step used)
 			"titles": []string{"zone-6, the lowest of the machines the step used"}},
 		// every phase type has its word: no raw type id ("context_fill") on the report

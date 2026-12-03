@@ -159,9 +159,10 @@ export function runsColumn(d, r, res) {
   if (q.model && !models.some(m => m.id === q.model)) models.push({ id: q.model, label: modelName(q.model) });
   return h('div', { class: 'bp-runsp' + (r.rest.length > 1 ? ' beside' : '') },
     h('div.bp-tools', { role: 'group', 'aria-label': 'Views and filters' },
-      h('div.bp-views', { role: 'tablist', 'aria-label': 'Views' }, VIEWS.map(([id, label]) => id === show
-        ? h('span.bp-view.on', { role: 'tab', 'aria-selected': 'true', 'data-view': id }, label.toUpperCase())
-          : h('a.bp-view', { role: 'tab', 'aria-selected': 'false', href: viewHref(id), 'data-view': id }, label))),
+      // the views as pills, the Zones page's (.zpills, .fc); each one a link, so it opens in a new tab too
+      h('div.zpills', { role: 'group', 'aria-label': 'Views' }, VIEWS.map(([id, label]) => id === show
+        ? h('a.fc.on', { href: viewHref(id), 'aria-current': 'page', 'data-view': id }, label)
+        : h('a.fc', { href: viewHref(id), 'data-view': id }, label))),
       h('span.grow'),
       show === 'runs' ? [
         filterSelect('Kind', KINDS, q.kind || '', v => set({ kind: v })),
