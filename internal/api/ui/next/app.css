@@ -1652,7 +1652,7 @@ div.bp-runs{display:flex;flex-direction:column;border:1px solid var(--line-panel
 .bp-all{align-self:flex-start;font-weight:var(--w-btn);color:var(--link);background:none;border:0;padding:0;cursor:pointer;font-size:13px;text-decoration:none}
 .bp-runsp{display:flex;flex-direction:column;gap:10px;min-width:0}
 .bp-chip{font-size:12.5px;font-weight:var(--w-body)}
-.bp-tablewrap{min-width:0;max-width:100%;overflow-x:auto;background:var(--surface);border:1px solid var(--line-panel);border-radius:var(--r-panel)}
+.bp-tablewrap{min-width:0;max-width:100%;overflow-x:auto;position:relative;background:var(--surface);border:1px solid var(--line-panel);border-radius:var(--r-panel)}
 table.bp-runs,table.bp-stats{width:100%;border-collapse:collapse;font-size:13px}
 table.bp-runs th,table.bp-stats thead th{text-align:left;font-size:11.5px;font-weight:var(--w-label);color:var(--mut);padding:8px 14px;border-bottom:1px solid var(--hairline);white-space:nowrap}
 table.bp-runs td,table.bp-stats td,table.bp-stats tbody th{padding:8px 14px;border-top:1px solid var(--hairline);vertical-align:middle;text-align:left}
@@ -1661,8 +1661,9 @@ table.bp-runs td.bp-start{white-space:nowrap;font-weight:var(--w-body);width:1%}
 table.bp-runs td.bp-name{font-weight:var(--w-strong);max-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 table.bp-runs td.bp-name a{color:var(--ink);text-decoration:none}
 table.bp-runs td.bp-name a:hover{text-decoration:underline}
-table.bp-runs td.bp-res,table.bp-runs td.bp-took{width:1%;white-space:nowrap}
+table.bp-runs td.bp-res,table.bp-runs td.bp-took{width:1%;white-space:nowrap;display:table-cell}
 table.bp-runs td.bp-pincell{width:1%;padding:4px 8px}
+@media(max-width:640px){table.bp-runs{min-width:560px}}
 .bp-pager{display:flex;align-items:center;gap:4px;font-size:12.5px;font-weight:var(--w-body)}
 .bp-pg{min-width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;color:var(--ink);text-decoration:none;font-weight:var(--w-btn)}
 .bp-pg.on{background:var(--accent);color:#fff}
