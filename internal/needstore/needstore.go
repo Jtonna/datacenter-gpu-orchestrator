@@ -253,6 +253,9 @@ func Open(db DB) (*Store, error) {
 		if err := migrate(tx, "needs_projection_migrations", projectionMigrations); err != nil { // projection.go
 			return err
 		}
+		if err := migrate(tx, "needs_lastfile_migrations", lastFileMigrations); err != nil { // lastfile.go
+			return err
+		}
 		if err := undoDevelopmentV2(tx); err != nil {
 			return err
 		}
