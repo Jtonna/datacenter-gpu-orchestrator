@@ -2,6 +2,15 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 scheduler image — unloading a queued model, why a queued load evicts nothing, pages at phone width
+
+Scheduler image only: no agent, program, wire, setting, table or migration change. Design: [queued loads and the manual load](design/queued-loads-and-manual-load.md).
+
+- **Unload of a queued model.** `POST /api/unload` on a model that is not loaded but waits in the queue withdraws the loads a person queued with `POST /api/load` and answers 200 `{"msg":"withdrawn", ...}` with the counts; a model that is neither loaded nor queued still answers "not loaded". Requests waiting for the model and a benchmark run's own loads are not withdrawn; when only such entries wait, the answer is 409 `queued`.
+- **Why a queued load evicts nothing.** When the planner finds an idle model it could unload but holds the eviction back (the model's hold, requests in flight before `drain_after`, a no-auto zone, the tight-fit rule, the reservation gate, a zone just released, the host's conversation memory), the queue entry's `wait_reason` in `GET /api/status` ends with "; eviction held back: ..." and the log has one Info line per queued load and reason. Diagnostics only: no placement or eviction decision changes.
+- **Pages.** Settings has no page heading; the Benchmarks menu no longer lists Settings; the Runs page drops the empty Coding view and shows its views as pills. At phone width the Report, Zones, Tiers and Runs pages no longer scroll sideways: wide tables scroll in their own box, and the Runs table keeps all its columns.
+- **Going back:** the previous scheduler image; nothing stored changes.
+
 ## 0.1.12 scheduler image and agent build — host overhead on discrete-GPU host nodes
 
 Same release (0.1.12), same llama build, same agent contract and wire; no new setting, table or migration. Design: [host overhead on discrete-GPU nodes](design/host-overhead-on-discrete-gpu-nodes.md).
