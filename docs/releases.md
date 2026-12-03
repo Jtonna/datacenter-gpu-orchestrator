@@ -2,6 +2,16 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 scheduler image — the client of each request in the request log
+
+Scheduler image only: no agent, program or wire change. One new column in the request log. Design: [the client of each request](design/request-client-label.md).
+
+- **What changes.** Each request row names the program that sent it, from what a standard OpenAI-compatible request already carries: the body's `user` field when it is 1 to 64 characters of letters, digits, `.`, `-`, `_`, `:` or `/`; else the first product of the `User-Agent` header, lowercased, with a word version joined (`OpenAI/Python 3.63.0` is `openai-python`, `curl/8.17.0` is `curl`); else nothing. Nothing is added to or removed from what goes to the model server: the body and headers are passed on as before. The name never changes how a request is handled, queued, placed or allowed.
+- **API.** `GET /api/requests` and `GET /api/requests/{id}` carry `"client"` (left out when empty). `GET /api/requests?client=<prefix>` lists the rows whose client starts with the prefix; a prefix that is not a valid name is a 400.
+- **Requests page.** A "Client" column after "Sent by". The name is a link that narrows the page to that client (`#/requests?client=<prefix>`); a name over 16 characters is cut at its end, whole on hover.
+- **Data.** The request log (`usage.db`) gets the column `client` through migration step 2 of its own ledger (`request_client`).
+- **Going back:** the previous scheduler image. It knows only step 1 of that ledger, so it treats the file as written by a newer scheduler and keeps its request log off: nothing is lost, the file is kept as it is, and request history pauses until a build that knows step 2 runs again. Everything else works as before.
+
 ## 0.1.12 scheduler image — a node's last ready model file kept across a scheduler restart
 
 Scheduler image only: no agent, program, wire, setting or API field change. One new table with its own migration ledger. Design: [the file-cache view after a scheduler restart](design/file-cache-after-restart.md).
