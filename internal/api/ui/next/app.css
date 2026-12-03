@@ -899,6 +899,8 @@ table.runs{width:100%;border-collapse:collapse;position:relative} /* relative: a
 .rq-foot .grow{flex:1}
 .rp-strips{display:flex;flex-direction:column}
 .rp-strip{display:grid;grid-template-columns:210px 405px auto;gap:16px;align-items:center;padding:8px var(--pad-panel);border-top:1px solid var(--line)}
+/* phone width: the zone's name and its uptime on one line, the 24-hour strip under them, its squares narrower */
+@media(max-width:860px){.rp-strip{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px}.rp-strip>.avail{grid-column:1/-1;grid-row:2;min-width:0;grid-template-columns:repeat(24,minmax(0,14px))}}
 @media print{.rail,.menu,.connbar,.topslots,.rp-noprint{display:none!important}.main{padding:0}}
 @media(max-width:1100px){
   .ov-row{flex-direction:column;height:auto}
