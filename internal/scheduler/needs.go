@@ -131,12 +131,14 @@ type needOp struct {
 	proj    *needstore.Projection
 	projDel string
 	resid   *needstore.Residual
+	// lastfile.go: a node's last ready model file (shape "")
+	lastFile *needstore.LastFile
 }
 
 // shapeDelete: op deletes every row of its shape (rec, host, dev and the
 // projection fields all unset).
 func (op needOp) shapeDelete() bool {
-	return op.rec == nil && op.host == nil && op.dev == nil && op.proj == nil && op.projDel == "" && op.resid == nil
+	return op.rec == nil && op.host == nil && op.dev == nil && op.proj == nil && op.projDel == "" && op.resid == nil && op.lastFile == nil
 }
 
 // key is what the writer merges ops by: the shape, and the device count of
@@ -153,6 +155,9 @@ func (op needOp) key() string {
 	}
 	if op.projDel != "" {
 		return op.shape + "\x00projection\x00" + op.projDel
+	}
+	if op.lastFile != nil {
+		return "\x00lastfile\x00" + op.lastFile.Node
 	}
 	if op.resid != nil {
 		return "\x00residual\x00" + op.resid.Node + "\x00" + op.resid.LlamaBuild
@@ -234,6 +239,7 @@ func (c *schedCore) restoreNeeds(st NeedStore) {
 	c.restoreHostOverheads(st)   // hostoverhead.go
 	c.restoreDeviceOverheads(st) // deviceoverhead.go
 	c.restoreProjections(st)     // projection.go
+	c.restoreLastFiles(st)       // lastfile.go
 	restored, used := 0, 0
 	for _, r := range recs {
 		c.putLearned(learnedFromRecord(r))
@@ -363,6 +369,10 @@ func applyNeedOps(st NeedStore, ops []needOp, log *slog.Logger) {
 		case op.resid != nil:
 			if ps, ok := st.(ProjectionStore); ok {
 				err = ps.PutResidual(*op.resid)
+			}
+		case op.lastFile != nil:
+			if ls, ok := st.(LastFileStore); ok {
+				err = ls.PutLastFile(*op.lastFile)
 			}
 		case op.rec == nil:
 			err = st.Delete(op.shape)

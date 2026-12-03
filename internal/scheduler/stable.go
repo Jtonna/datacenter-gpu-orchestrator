@@ -45,8 +45,8 @@ func (c *schedCore) steadyOf(id core.NodeID, live int) int {
 
 // warmFor: the last load that became ready on the node used p's model file.
 func (c *schedCore) warmFor(id core.NodeID, p *core.Profile) bool {
-	ns := c.nodes[id]
-	return ns != nil && ns.lastFile != "" && ns.lastFile == lastFileOf(p)
+	f := c.lastFileOn(id)
+	return f != "" && f == lastFileOf(p)
 }
 
 // measuredFor: a stored measurement of p's shape (any device count; for a

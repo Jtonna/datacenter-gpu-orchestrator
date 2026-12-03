@@ -452,6 +452,7 @@ type schedCore struct {
 	hostEventsFn HostReadingEvents               // the history's learnedNeed events, read once for the rows of the release before device counts
 	hostEvents   []history.Event                 // what hostEventsFn returned (nil: not read yet)
 	persist      bool                            // a need store is attached: learned needs are queued for it
+	restoredLast lastFileRows                    // each node's last ready model file as stored before this start (lastfile.go)
 	buildRelease string                          // this build's release, stored with each measurement
 	steps        uint64                          // events handled (checkGated)
 	llamaBuild   string                          // the llama.cpp commit loads run on; "" when not known (needcount.go)

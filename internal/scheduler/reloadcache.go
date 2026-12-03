@@ -251,9 +251,7 @@ func (c *schedCore) reloadPlan(p *core.Profile, pl core.Placement, mode string) 
 			if room, occ, ok := CacheRoom(ri, n.CachedMiB); ok {
 				now := n.CachedMiB
 				r.CachedNowMiB, r.CacheRoomMiB = &now, &room
-				if ns := c.nodes[pn.ID]; ns != nil {
-					r.CacheLastFile = ns.lastFile
-				}
+				r.CacheLastFile = c.lastFileOn(pn.ID)
 				r.CacheOccupied, r.CacheNote = CacheFlag(occ, r.CacheLastFile, p.Model)
 			}
 		}
