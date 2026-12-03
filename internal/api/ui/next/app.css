@@ -899,6 +899,8 @@ table.runs{width:100%;border-collapse:collapse;position:relative} /* relative: a
 .rq-foot .grow{flex:1}
 .rp-strips{display:flex;flex-direction:column}
 .rp-strip{display:grid;grid-template-columns:210px 405px auto;gap:16px;align-items:center;padding:8px var(--pad-panel);border-top:1px solid var(--line)}
+/* phone width: the zone's name and its uptime on one line, the 24-hour strip under them, its squares narrower */
+@media(max-width:860px){.rp-strip{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px}.rp-strip>.avail{grid-column:1/-1;grid-row:2;min-width:0;grid-template-columns:repeat(24,minmax(0,14px))}}
 @media print{.rail,.menu,.connbar,.topslots,.rp-noprint{display:none!important}.main{padding:0}}
 @media(max-width:1100px){
   .ov-row{flex-direction:column;height:auto}
@@ -971,6 +973,8 @@ table.runs{width:100%;border-collapse:collapse;position:relative} /* relative: a
 .pop::before{content:"";position:absolute;left:-6px;top:var(--arrow-y);width:10px;height:10px;background:#fff;border-left:1px solid #c5cec9;border-bottom:1px solid #c5cec9;transform:rotate(45deg)}
 /* Zones (Zones-Fleet and its boards; views/zones.js) */
 .zpills{display:flex;align-items:center;gap:12px;height:34px;flex:none}
+a.fc{display:inline-flex;align-items:center;text-decoration:none}
+.bp-runsp .zpills{height:auto;min-height:34px;flex-wrap:wrap;gap:8px;flex:0 1 auto;min-width:0}
 .zfleet{background:#fff;border:1px solid #dfe5e1;border-radius:12px;box-sizing:border-box;min-width:0;display:flex;flex-direction:column;overflow:hidden;min-height:calc(100vh - 88px)}
 .ztools{display:flex;align-items:center;gap:8px;height:48px;flex:none;padding:0 14px}
 .ztools-r{margin-left:auto;display:flex;gap:8px;align-items:center}
@@ -1037,6 +1041,8 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .fr.gh.sel{background:#e2f1e9}
 .zfleet.narrow .zx{width:250px}
 .ztools2{height:40px;padding-top:0}
+/* phone width: the count pills, the toolbar and the footer wrap; the page never scrolls sideways */
+@media(max-width:860px){.zpills{flex-wrap:wrap;height:auto;min-height:34px;row-gap:8px}.ztools{flex-wrap:wrap;height:auto;padding:8px 14px}.ztools .zx{flex:1 1 100%;width:auto}.ztools-r{flex-wrap:wrap;margin-left:0}.bulk{flex-wrap:wrap;height:auto;min-height:44px;padding:8px 12px 8px 16px}.key2{flex-wrap:wrap;gap:6px 18px}}
 .fs2.open{border-color:#28322d}
 .gsw{display:flex;align-items:center;gap:10px;font-weight:var(--w-btn);white-space:nowrap}
 .gsw .switch{width:38px;height:22px;border-radius:11px}
@@ -1522,7 +1528,7 @@ a.tbar{text-decoration:none;cursor:pointer}
 .trs{display:flex;flex-direction:column;min-width:0;container-type:inline-size}
 .trs .ch .grow{flex:1}
 .trs-help{margin:0;padding:0 var(--pad-panel) 10px;color:var(--mut);font-size:12.5px;font-weight:var(--w-body);line-height:1.45;max-width:880px}
-.trs-scroll{overflow-x:auto}
+.trs-scroll{overflow-x:auto;position:relative} /* relative: a screen-reader label (span.sr, absolute) stays inside the scroll box */
 .trs-tbl{width:100%;table-layout:fixed;min-width:760px}
 .trs-tbl th:nth-child(1){width:56px}
 .trs-tbl th:nth-child(2){width:auto}
@@ -1645,11 +1651,8 @@ div.bp-runs{display:flex;flex-direction:column;border:1px solid var(--line-panel
 .bp-pin:hover{background:var(--hover-bg)}
 .bp-all{align-self:flex-start;font-weight:var(--w-btn);color:var(--link);background:none;border:0;padding:0;cursor:pointer;font-size:13px;text-decoration:none}
 .bp-runsp{display:flex;flex-direction:column;gap:10px;min-width:0}
-.bp-views{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
-.bp-view{padding:5px 10px;border-radius:7px;font-weight:var(--w-btn);font-size:12.5px;color:var(--mut)}
-.bp-view.on{background:var(--accent-tint);color:var(--accent-ink);letter-spacing:.04em}
 .bp-chip{font-size:12.5px;font-weight:var(--w-body)}
-.bp-tablewrap{min-width:0;max-width:100%;overflow-x:auto;background:var(--surface);border:1px solid var(--line-panel);border-radius:var(--r-panel)}
+.bp-tablewrap{min-width:0;max-width:100%;overflow-x:auto;position:relative;background:var(--surface);border:1px solid var(--line-panel);border-radius:var(--r-panel)}
 table.bp-runs,table.bp-stats{width:100%;border-collapse:collapse;font-size:13px}
 table.bp-runs th,table.bp-stats thead th{text-align:left;font-size:11.5px;font-weight:var(--w-label);color:var(--mut);padding:8px 14px;border-bottom:1px solid var(--hairline);white-space:nowrap}
 table.bp-runs td,table.bp-stats td,table.bp-stats tbody th{padding:8px 14px;border-top:1px solid var(--hairline);vertical-align:middle;text-align:left}
@@ -1658,8 +1661,9 @@ table.bp-runs td.bp-start{white-space:nowrap;font-weight:var(--w-body);width:1%}
 table.bp-runs td.bp-name{font-weight:var(--w-strong);max-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 table.bp-runs td.bp-name a{color:var(--ink);text-decoration:none}
 table.bp-runs td.bp-name a:hover{text-decoration:underline}
-table.bp-runs td.bp-res,table.bp-runs td.bp-took{width:1%;white-space:nowrap}
+table.bp-runs td.bp-res,table.bp-runs td.bp-took{width:1%;white-space:nowrap;display:table-cell}
 table.bp-runs td.bp-pincell{width:1%;padding:4px 8px}
+@media(max-width:640px){table.bp-runs{min-width:560px}}
 .bp-pager{display:flex;align-items:center;gap:4px;font-size:12.5px;font-weight:var(--w-body)}
 .bp-pg{min-width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;color:var(--ink);text-decoration:none;font-weight:var(--w-btn)}
 .bp-pg.on{background:var(--accent);color:#fff}
@@ -1757,8 +1761,7 @@ table.bp-runs td.bp-start .bp-resw{gap:10px}
 .bp-tools .fs{max-width:200px;overflow:hidden;text-overflow:ellipsis}
 /* beside a docked panel: every view tab stays reachable; the tabs take their own line and wrap, the filters go under them */
 .bp-runsp.beside .bp-tools{flex-wrap:wrap}
-.bp-runsp.beside .bp-views{flex:1 1 100%;flex-wrap:wrap;min-width:0}
-.bp-runsp.beside .bp-view{white-space:nowrap}
+.bp-runsp.beside .zpills{flex:1 1 100%}
 .bp-runsp.beside .bp-tools .fs{max-width:130px;flex:0 1 auto}
 /* the run's figures: one line each, never a word a line; the time tile is the widest (board: flex-basis 130px) */
 .bp-kpis{display:flex;flex-wrap:wrap}
@@ -1774,8 +1777,7 @@ table.bp-res-t td.bp-model{font-weight:var(--w-strong);white-space:nowrap}
 .bp-out.bad{color:var(--failed)}
 .bp-out.ref{color:var(--amber-text)}
 .bp-out.notrun{color:var(--text-2)}
-a.bp-view{text-decoration:none}
-a.bp-view:hover{background:var(--hover-bg)}
+
 .bp-head b.mut{color:var(--quiet)}
 /* results: a model whose file is no longer in the models folder */
 .bp-res-t tr.gone td.bp-model{color:var(--mut)}

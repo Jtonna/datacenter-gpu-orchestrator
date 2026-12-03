@@ -31,7 +31,7 @@
 import { h } from '../core/dom.js';
 import { registerView, navigate } from '../core/router.js';
 import * as api from '../core/api.js';
-import { liveView, pageHead, badge, banner, skeleton, button, toggle, dialog, confirm, toast, searchField, tagInput, fieldLabel, humanize } from '../core/ui.js';
+import { liveView, badge, banner, skeleton, button, toggle, dialog, confirm, toast, searchField, tagInput, fieldLabel, humanize } from '../core/ui.js';
 import { num, plural, parseGoDuration } from '../core/format.js';
 import { loadSchema, same, fieldOfMessage } from '../core/configdata.js';
 import { savedBanner, watchConfig, noticeBanner } from '../core/changes.js';
@@ -436,15 +436,12 @@ registerView({
     }
 
     const render = () => {
-      const head = pageHead('Settings', doc && fields ? [h('b', num(fields.length)), ' settings · ', h('b', num(fields.filter(isSet).length)), ' changed from default',
-        ' · revision ', h('span.mono', String(rev()))] : null);
-      if (error && !doc) return [head, banner('err', ['The settings could not be read: ', error])];
-      if (!doc || !fields) return [head, h('section.panel', skeleton(6))];
+      if (error && !doc) return [banner('err', ['The settings could not be read: ', error])];
+      if (!doc || !fields) return [h('section.panel', skeleton(6))];
       const groups = groupsOf(fields, unknown);
       if (!groups.some(g => g.id === group) && !search) group = groups.length ? groups[0].id : '';
       const hits = new Map(groups.map(g => [g.id, g.fields.filter(f => matches(f, search)).length]));
       return [
-        head,
         noticeBanner(watch.notice, { onReload: () => { watch.clear(); load(); }, onDismiss: () => { watch.clear(); view.refresh(); } }),
         savedBanner(saved, () => { saved = null; view.refresh(); }),
         refusal ? h('div.banner.err', { key: 'refusal', role: 'alert' },

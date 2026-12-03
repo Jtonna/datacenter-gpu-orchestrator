@@ -12,7 +12,8 @@
 // resultsData(), loadResults(d): the page's copy, read on entry.
 // latestTable(d): the Overview's table.
 // resultsView(d, show): the Runs page's view (load-times, generation,
-//   first-token, memory). The Coding view stays greyed (benchmarks slice 4).
+//   first-token, memory). There is no Coding view until its figures are
+//   served (benchmarks slice 4); the Coding column stays greyed.
 
 import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';

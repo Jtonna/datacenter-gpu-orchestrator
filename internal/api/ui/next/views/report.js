@@ -64,7 +64,7 @@ registerView({
         h('section.panel', { 'aria-label': 'Tokens' }, h('div.wh', h('h2', 'Tokens'), tokensLegend('per hour')),
           h('div', { style: 'height:270px;display:flex' }, tokensChart({ tin: t.tokens_in, tout: t.tokens_out, buckets, empty: t.requests ? null : 'No requests in these 24 hours.' }))),
         h('section.panel', { 'aria-label': 'What went wrong' }, h('div.wh', h('h2', 'Failed and refused requests'), h('a', { href: href('requests', [], { status: 'failed', from }) }, 'All failed')),
-          runsTable({ rows: bad || [], zones: false, empty: [h('b', 'None'), 'Every request in these 24 hours got its answer, or was cancelled by the app that sent it.'] })),
+          h('div.rq-scroll', runsTable({ rows: bad || [], zones: false, empty: [h('b', 'None'), 'Every request in these 24 hours got its answer, or was cancelled by the app that sent it.'] }))),
         h('section.panel', { 'aria-label': 'Zones' }, h('div.wh', h('h2', 'Zones, hour by hour'), h('span.lbl', '24 h ago … now')),
           series.length ? h('div.rp-strips', series.map(ns => h('div.rp-strip', { key: ns.id },
             h('span.zname', nameOf(ns)),

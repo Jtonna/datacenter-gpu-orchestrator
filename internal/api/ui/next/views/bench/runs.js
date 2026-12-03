@@ -3,7 +3,7 @@
 // report (board Bench-Report, #/benchmarks/runs/<number>/<slug>).
 //
 // The runs table: the views RUNS, Load times, Generation speed, First token,
-// Memory, Coding (only RUNS is served: the others are the result views of
+// Memory (only RUNS is served: the others are the result views of
 // B5, drawn greyed); the filters Kind, Result, Model (GET /api/bench/runs
 // kind=, result=, model=); the rows (started, the run: a group's name, or a
 // direct run's benchmark with its model, zones and context on the line under
@@ -45,7 +45,7 @@ import { RESULT_VIEWS, resultsView } from './results.js';
 
 export const PAGE = 12;
 
-const VIEWS = [['runs', 'Runs'], ['load-times', 'Load times'], ['generation', 'Generation speed'], ['first-token', 'First token'], ['memory', 'Memory'], ['coding', 'Coding']];
+const VIEWS = [['runs', 'Runs'], ['load-times', 'Load times'], ['generation', 'Generation speed'], ['first-token', 'First token'], ['memory', 'Memory']];
 const KINDS = [{ id: '', label: 'any' }, { id: 'suite', label: 'group runs' }, { id: 'benchmark', label: 'direct runs' }];
 const RESULTS = [{ id: '', label: 'any' }, { id: 'clean', label: 'passed' }, { id: 'with_issues', label: 'passed with issues' }, { id: 'has_failed', label: 'something failed' },
   { id: 'has_refused', label: 'something refused' }, { id: 'cancelled', label: 'cancelled' }, { id: 'running', label: 'running' }];
@@ -159,10 +159,10 @@ export function runsColumn(d, r, res) {
   if (q.model && !models.some(m => m.id === q.model)) models.push({ id: q.model, label: modelName(q.model) });
   return h('div', { class: 'bp-runsp' + (r.rest.length > 1 ? ' beside' : '') },
     h('div.bp-tools', { role: 'group', 'aria-label': 'Views and filters' },
-      h('div.bp-views', { role: 'tablist', 'aria-label': 'Views' }, VIEWS.map(([id, label]) => id === show
-        ? h('span.bp-view.on', { role: 'tab', 'aria-selected': 'true', 'data-view': id }, label.toUpperCase())
-        : id === 'coding' ? notYet(h('span.bp-view', { role: 'tab', 'aria-selected': 'false', 'data-view': id }, label), WHY.coding)
-          : h('a.bp-view', { role: 'tab', 'aria-selected': 'false', href: viewHref(id), 'data-view': id }, label))),
+      // the views as pills, the Zones page's (.zpills, .fc); each one a link, so it opens in a new tab too
+      h('div.zpills', { role: 'group', 'aria-label': 'Views' }, VIEWS.map(([id, label]) => id === show
+        ? h('a.fc.on', { href: viewHref(id), 'aria-current': 'page', 'data-view': id }, label)
+        : h('a.fc', { href: viewHref(id), 'data-view': id }, label))),
       h('span.grow'),
       show === 'runs' ? [
         filterSelect('Kind', KINDS, q.kind || '', v => set({ kind: v })),

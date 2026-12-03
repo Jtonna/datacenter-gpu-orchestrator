@@ -72,14 +72,12 @@ export const NAV = [
     { id: 'models', label: 'Models', desc: 'The models available to you' },
   ] },
   { id: 'benchmarks', label: 'Benchmarks', icon: I.benchmarks, pages: [
-    // the boards' menu (Bench-Overview): Overview, Benchmarks N, Runs N,
-    // Settings (the Settings page's Benchmarks group). The counts are the
-    // benchmark pages' own copy (state.benchCounts), shown once read.
+    // the boards' menu (Bench-Overview): Overview, Benchmarks N, Runs N.
+    // The counts are the benchmark pages' own copy (state.benchCounts), shown once read.
     { id: 'benchmarks', label: 'Overview', match: r => !['runs', 'all', 'new', 'benchmark', 'group'].includes(r.rest[0]) },
     // the editors (#/benchmarks/new..., /benchmark/<id>/edit, /group/...) are pages of the list
     { id: 'benchmarks', rest: ['all'], label: 'Benchmarks', match: r => ['all', 'new', 'benchmark', 'group'].includes(r.rest[0]), count: () => state.benchCounts && state.benchCounts.benchmarks, countWord: 'group or benchmark', countWords: 'groups and benchmarks' },
     { id: 'benchmarks', rest: ['runs'], label: 'Runs', match: r => r.rest[0] === 'runs', count: () => state.benchCounts && state.benchCounts.runs, countWord: 'run' },
-    { id: 'settings', rest: ['bench'], label: 'Settings', link: true },
   ] },
   { id: 'mcp', label: 'MCP', icon: I.mcp, foot: true, pages: [
     { id: 'mcp', label: 'MCP', desc: 'The MCP server and the keys of AI agents' },
