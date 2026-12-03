@@ -187,6 +187,9 @@ func (c *schedCore) statusDoc() Status {
 		})
 		if last := &st.Queue[len(st.Queue)-1]; !e.claimed() && c.insts[e.prof.Name] == nil {
 			_, last.WaitReason = c.waitWhy(e.prof)
+			if e.held.text != "" {
+				last.WaitReason += "; " + e.held.text
+			}
 		}
 	}
 	for _, id := range c.sortedNodeIDs() {
