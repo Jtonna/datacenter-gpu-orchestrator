@@ -1041,6 +1041,8 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .fr.gh.sel{background:#e2f1e9}
 .zfleet.narrow .zx{width:250px}
 .ztools2{height:40px;padding-top:0}
+/* phone width: the count pills, the toolbar and the footer wrap; the page never scrolls sideways */
+@media(max-width:860px){.zpills{flex-wrap:wrap;height:auto;min-height:34px;row-gap:8px}.ztools{flex-wrap:wrap;height:auto;padding:8px 14px}.ztools .zx{flex:1 1 100%;width:auto}.ztools-r{flex-wrap:wrap;margin-left:0}.bulk{flex-wrap:wrap;height:auto;min-height:44px;padding:8px 12px 8px 16px}.key2{flex-wrap:wrap;gap:6px 18px}}
 .fs2.open{border-color:#28322d}
 .gsw{display:flex;align-items:center;gap:10px;font-weight:var(--w-btn);white-space:nowrap}
 .gsw .switch{width:38px;height:22px;border-radius:11px}
