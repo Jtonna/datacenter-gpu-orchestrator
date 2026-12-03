@@ -40,6 +40,7 @@ CREATE TABLE usage_meta (
 // extMigrations[n-1]; never edit one that has shipped.
 var extMigrations = []Migration{
 	{Name: "request_ctx", SQL: `ALTER TABLE client_requests ADD COLUMN ctx INTEGER`}, // the profile's ctx at request time
+	{Name: "request_client_label", SQL: `ALTER TABLE client_requests ADD COLUMN client_label TEXT`},
 }
 
 // ExtVersion is the number of extMigrations this build knows.
