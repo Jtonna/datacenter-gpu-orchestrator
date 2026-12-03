@@ -6,9 +6,9 @@ import (
 	"time"
 )
 
-// One node's last ready model file, the node's boot id when it became ready,
-// and when.
-
+// LastFile is one node's last ready model file: the model file of the last
+// load that became ready on the node, the node's kernel boot id when it did,
+// and when. Table needs_last_file, ledger needs_lastfile_migrations.
 type LastFile struct {
 	Node   string
 	File   string
