@@ -24,13 +24,14 @@ import (
 // is not known (the row is refused at once). Only inference is recorded:
 // a request whose method and path (sent, as the model server sees it) do
 // not run the model gets a nil tracker, whose methods do nothing, so it
-// costs the recorder no row, no live entry and no write.
-func (s *Server) trackRequest(r *http.Request, sent, kind, requested string, p *core.Profile, benchRun string) *usage.Tracker {
+// costs the recorder no row, no live entry and no write. user is the body's
+// "user" field ("" when not read: /upstream passes the body through unread).
+func (s *Server) trackRequest(r *http.Request, sent, kind, requested string, p *core.Profile, benchRun, user string) *usage.Tracker {
 	if !usage.IsInference(r.Method, sent) {
 		return nil
 	}
 	b := usage.Begin{Kind: kind, Path: r.URL.Path, Requested: requested, BenchRun: benchRun, SourceAddr: callerOf(r),
-		Caller: s.defaultUser(), CallerKind: "default", ClientLabel: clientLabel(r.Header.Get(ClientLabelHeader))}
+		Caller: s.defaultUser(), CallerKind: "default", Client: clientName(user, r.UserAgent())}
 	if p != nil {
 		b.Profile, b.ModelFile, b.Ctx = p.Name, p.Model, p.Ctx
 		// A run-scoped profile (scheduler/scoped.go) is logged under its
@@ -124,12 +125,12 @@ func (s *Server) requestRoutes(m *http.ServeMux) {
 func (s *Server) handleRequests(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	f := usage.Filter{Profile: v.Get("profile"), Node: v.Get("node"), Caller: v.Get("caller")}
-	if cl := v.Get("client"); cl != "" {
-		if cl = clientLabel(cl); cl == "" {
-			badParam(w, "client must be 1 to 128 characters of letters, digits, '.', '-', '_', ':' or '/', got %q", v.Get("client"))
+	if c := v.Get("client"); c != "" {
+		if !validClient(c) {
+			badParam(w, "client must be 1 to 64 characters of letters, digits, '.', '-', '_', ':' or '/', got %q", c)
 			return
 		}
-		f.Client = cl
+		f.Client = c
 	}
 	for _, st := range strings.Split(v.Get("status"), ",") {
 		switch st = strings.TrimSpace(st); st {

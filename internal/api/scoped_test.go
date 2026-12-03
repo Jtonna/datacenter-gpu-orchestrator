@@ -275,7 +275,7 @@ func TestScopedLoad_RequestLogRow(t *testing.T) {
 		t.Fatalf("resolve %+v %v", p, ok)
 	}
 	r := httptest.NewRequest("POST", "/v1/chat/completions", nil)
-	tr := e.api.trackRequest(r, "/v1/chat/completions", usage.KindV1, "alpha@r7", p, "r7")
+	tr := e.api.trackRequest(r, "/v1/chat/completions", usage.KindV1, "alpha@r7", p, "r7", "")
 	live := e.api.reqs.Live()
 	if len(live) != 1 || live[0].Profile != "alpha" || live[0].Requested != "alpha@r7" || live[0].BenchRun != "r7" || live[0].Ctx != 8192 {
 		t.Fatalf("row %+v", live)

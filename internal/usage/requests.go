@@ -100,29 +100,31 @@ type Request struct {
 	HostNode string `json:"host_node,omitempty"`  // "" when the scheduler's machine hosts
 	Nodes    []Node `json:"nodes"`
 
-	Caller      string `json:"caller"`      // the agent key's name, else the default user
-	CallerKind  string `json:"caller_kind"` // key or default
-	SourceAddr  string `json:"source_addr,omitempty"`
-	BenchRun    string `json:"bench_run,omitempty"`
-	ClientLabel string `json:"client_label,omitempty"`
+	Caller     string `json:"caller"`      // the agent key's name, else the default user
+	CallerKind string `json:"caller_kind"` // key or default
+	SourceAddr string `json:"source_addr,omitempty"`
+	BenchRun   string `json:"bench_run,omitempty"`
+	// Client names the program that sent the request, from the standard
+	// request: the body's "user" field, else the User-Agent's product.
+	Client string `json:"client,omitempty"`
 
 	prefillMS, decodeMS float64 // for the roll-ups (not shown)
 }
 
 // Begin describes a request as it arrives.
 type Begin struct {
-	Kind        string
-	Path        string
-	Stream      bool
-	Profile     string
-	Requested   string
-	ModelFile   string
-	Ctx         int // the profile's ctx now (kept on the row)
-	Caller      string
-	CallerKind  string
-	SourceAddr  string
-	BenchRun    string
-	ClientLabel string
+	Kind       string
+	Path       string
+	Stream     bool
+	Profile    string
+	Requested  string
+	ModelFile  string
+	Ctx        int // the profile's ctx now (kept on the row)
+	Caller     string
+	CallerKind string
+	SourceAddr string
+	BenchRun   string
+	Client     string
 }
 
 // Placement is where an admitted request runs.
@@ -313,7 +315,7 @@ func (r *Recorder) Queued(b Begin) *Tracker {
 	t := &Tracker{r: r, row: Request{Status: StatusQueued, Kind: b.Kind, Path: b.Path, Stream: b.Stream,
 		QueuedAt: now.UnixMilli(), Profile: b.Profile, Requested: b.Requested, ModelFile: b.ModelFile,
 		Ctx:    max(b.Ctx, 0),
-		Caller: b.Caller, CallerKind: b.CallerKind, SourceAddr: b.SourceAddr, BenchRun: b.BenchRun, ClientLabel: b.ClientLabel}}
+		Caller: b.Caller, CallerKind: b.CallerKind, SourceAddr: b.SourceAddr, BenchRun: b.BenchRun, Client: b.Client}}
 	r.add(t, now)
 	row := t.row
 	r.st.Submit(Op{Apply: func(tx *sql.Tx) error { return upsertRow(tx, &row, false) }})
@@ -634,7 +636,7 @@ const rowColumns = `id, status, reason, message, http_status, kind, path, stream
 
 // readColumns is rowColumns and the columns of extMigrations (scanRows reads
 // either list).
-const readColumns = rowColumns + `, ctx, client_label`
+const readColumns = rowColumns + `, ctx, client`
 
 // upsertRow writes the whole row. A non-final write never replaces a final
 // one (an update that arrives late).
@@ -662,7 +664,7 @@ ON CONFLICT(id) DO UPDATE SET status=excluded.status, reason=excluded.reason, me
 		r.Profile, nullStr(r.Requested), nullStr(r.ModelFile), nullInt(r.TokensIn), nullInt(r.TokensReused), nullInt(r.TokensOut),
 		nullFloat(r.PrefillTPS), nullFloat(r.DecodeTPS), nullPos(r.prefillMS), nullPos(r.decodeMS),
 		int64(r.SchedID), int64(r.Instance), nullStr(r.Session), nullStr(r.HostNode), string(nodes),
-		r.Caller, r.CallerKind, nullStr(r.SourceAddr), nullStr(r.BenchRun), nullCtx(r.Ctx), nullStr(r.ClientLabel))
+		r.Caller, r.CallerKind, nullStr(r.SourceAddr), nullStr(r.BenchRun), nullCtx(r.Ctx), nullStr(r.Client))
 	return err
 }
 

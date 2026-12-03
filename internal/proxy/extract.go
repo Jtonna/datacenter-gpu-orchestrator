@@ -65,6 +65,10 @@ func (l Limits) withDefaults() Limits {
 // body that replays the complete original request body.
 type Extracted struct {
 	Model string
+	// User is the body's "user" field when it is a string (the standard
+	// OpenAI field naming the caller); "" otherwise and for multipart. It is
+	// only read: the body is passed on as sent.
+	User string
 	// Body yields every byte of the original body, in order. Close it
 	// (it removes any spill file).
 	Body io.ReadCloser
@@ -192,6 +196,7 @@ func extractJSON(r *http.Request, lim Limits) (*Extracted, error) {
 	}
 	var probe struct {
 		Model any `json:"model"`
+		User  any `json:"user"`
 	}
 	if json.Unmarshal(data, &probe) != nil {
 		return nil, missingModel()
@@ -200,7 +205,8 @@ func extractJSON(r *http.Request, lim Limits) (*Extracted, error) {
 	if !ok || name == "" {
 		return nil, missingModel()
 	}
-	return &Extracted{Model: name, Body: io.NopCloser(bytes.NewReader(data)), buffered: int64(len(data)), data: data}, nil
+	user, _ := probe.User.(string)
+	return &Extracted{Model: name, User: user, Body: io.NopCloser(bytes.NewReader(data)), buffered: int64(len(data)), data: data}, nil
 }
 
 // spill is a write-only buffer that keeps a prefix in memory and puts the

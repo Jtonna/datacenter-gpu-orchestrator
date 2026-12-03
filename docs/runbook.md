@@ -652,6 +652,8 @@ Monitoring calls (`/upstream/<model>/slots`, `/props`, `/health`, `/metrics`, `/
 
 `source_addr` is the address the TCP connection came from. Behind a published container port that is the Docker bridge gateway (for example `172.17.0.1`) for every caller, not the client's address: the scheduler does not read `X-Forwarded-For` or any other forwarding header. Use the caller name (agent key) to tell callers apart.
 
+`client` names the program that sent a request, from the standard request alone: the body's `user` field when it is 1 to 64 characters of letters, digits, `.`, `-`, `_`, `:` or `/`, else the first product of `User-Agent`, lowercased (`pi/1.7.0 (...)` is `pi`, `curl/8.17.0` is `curl`; a word as version, as in `OpenAI/Python 3.63.0`, is joined: `openai-python`), else nothing (`/upstream` rows: `User-Agent` only). It is shown in the Requests page's Client column and filtered with `GET /api/requests?client=<prefix>` (rows whose client starts with it). It never changes how a request is handled, and both the body (with its `user`) and `User-Agent` go to the model server as sent. A script that wants its own name sends `"user": "<name>"`.
+
 ### Availability, hour by hour
 
 Every 10 s Potluck notes what each machine is doing, from what it already holds in memory (its status and the agents' membership; no machine is asked), and keeps seconds per state per UTC hour in `POTLUCK_ROOT/data/usage.db`. The Overview strip, the Zones uptime and the 7-day grid read it.

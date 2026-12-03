@@ -106,7 +106,7 @@ function matches(p, r) {
   const st = String(p.status || '').split(',').filter(Boolean);
   if (st.length && !st.includes(r.status)) return false;
   if (p.profile && r.profile !== p.profile) return false;
-  if (p.client && !String(r.client_label || '').startsWith(p.client)) return false;
+  if (p.client && !String(r.client || '').startsWith(p.client)) return false;
   const from = Number(p.from) || 0, to = Number(p.to) || 0, before = Number(p.before) || 0;
   if (from && rank(r) === 2 && (r.queued_at || 0) < from) return false;
   if (to && (r.queued_at || 0) >= to) return false;

@@ -854,6 +854,8 @@ table.runs{width:100%;border-collapse:collapse;position:relative} /* relative: a
 .rq-bar>div{min-width:0;max-width:100%}
 .rq-bar select.fs{max-width:100%;text-overflow:ellipsis}
 .runs td.rq-sent span{display:block;max-width:12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Client: a short name whole, a long one cut at its end (whole on hover); the table scrolls in .rq-scroll, never the page */
+.runs td.rq-client a{display:block;max-width:16ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Zones: one line of at most 18 characters ending in "…", the whole list on hover, so Model keeps the room for a profile's name (v88 review, 26 Nov) */
 .rq-zones>span{display:block;max-width:18ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .runs tr.fail td{background:var(--failed-row)}

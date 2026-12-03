@@ -32,7 +32,7 @@ func scanRows(rows *sql.Rows) ([]Request, error) {
 		var schedID, instID int64
 		var nodes string
 		var ctx sql.NullInt64
-		var clientLabel sql.NullString
+		var clientName sql.NullString
 		dst := []any{&r.ID, &r.Status, &reason, &message, &r.HTTPStatus, &r.Kind, &path, &stream, &r.QueuedAt, &started, &first, &ended,
 			&r.Profile, &requested, &modelFile, &tin, &treused, &tout, &ptps, &dtps, &pms, &dms,
 			&schedID, &instID, &session, &host, &nodes, &r.Caller, &r.CallerKind, &source, &bench}
@@ -40,13 +40,13 @@ func scanRows(rows *sql.Rows) ([]Request, error) {
 			dst = append(dst, &ctx)
 		}
 		if extra >= 2 {
-			dst = append(dst, &clientLabel)
+			dst = append(dst, &clientName)
 		}
 		if err := rows.Scan(dst...); err != nil {
 			return nil, err
 		}
 		r.Ctx = int(max(ctx.Int64, 0))
-		r.ClientLabel = clientLabel.String
+		r.Client = clientName.String
 		r.Reason, r.Message, r.Path, r.Requested, r.ModelFile = reason.String, message.String, path.String, requested.String, modelFile.String
 		r.Session, r.HostNode, r.SourceAddr, r.BenchRun = session.String, host.String, source.String, bench.String
 		r.Stream = stream != 0
@@ -93,7 +93,7 @@ type Filter struct {
 	To      int64
 	Bench   *bool // true: only benchmark requests; false: none
 	Caller  string
-	Client  string // prefix filter on client_label (empty: no filter)
+	Client  string // the client starts with this (empty: no filter)
 	Limit   int    // default 50, at most 500
 	Before  int64  // paging: only ids below this (the cursor)
 }
@@ -123,7 +123,7 @@ func (f Filter) matchesLive(r *Request) bool {
 	if f.Node != "" && !slices.ContainsFunc(r.Nodes, func(n Node) bool { return n.ID == f.Node || n.Name == f.Node }) {
 		return false
 	}
-	if f.Client != "" && !strings.HasPrefix(r.ClientLabel, f.Client) {
+	if f.Client != "" && !strings.HasPrefix(r.Client, f.Client) {
 		return false
 	}
 	return true
@@ -238,7 +238,7 @@ func (r *Recorder) listStored(f Filter, final []string) ([]Request, error) {
 		add(`EXISTS (SELECT 1 FROM json_each(client_requests.nodes) WHERE json_extract(value,'$.id') = ? OR json_extract(value,'$.name') = ?)`, f.Node, f.Node)
 	}
 	if f.Client != "" {
-		add(`substr(client_label, 1, ?) = ?`, len(f.Client), f.Client)
+		add(`substr(client, 1, ?) = ?`, len(f.Client), f.Client)
 	}
 	args = append(args, f.Limit+1)
 	rows, err := db.Query(`SELECT `+readColumns+` FROM client_requests WHERE `+strings.Join(where, " AND ")+` ORDER BY id DESC LIMIT ?`, args...)

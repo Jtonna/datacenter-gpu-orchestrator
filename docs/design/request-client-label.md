@@ -1,59 +1,65 @@
-# A client label on each request (design note)
+# The client of each request (design note)
 
-Status: planned for build. The tests are committed with this note; the code is not written yet. Written against `2e40b5f`.
+Status: built on `work/request-client-label`. Written against `2e40b5f`; revised after the owner's review (the first version read a custom `X-Client-Label` header; that is gone).
 
 ## The problem
 
-Every row of the request log (`GET /api/requests`, the Requests page) says who sent the request only as `caller` (an agent key's name, else the default user, usually `anonymous`) and `source_addr`. A program that sends many requests for different jobs from one machine (an agent runner, a batch script, a test harness) shows up as many identical rows: nobody can tell which job, step or tool sent which request, nor tell that program's traffic from a person's on the same machine.
+Every row of the request log says who sent the request only as `caller` (an agent key's name, else the default user, usually `anonymous`) and `source_addr`. Programs on one machine (a coding agent, a script, a person's own tools) all look the same.
 
-## What exists today
+## The rule: only what the standard request already carries
 
-| Piece | Where | What it gives |
-|---|---|---|
-| `caller`, `caller_kind` | `internal/api/requests.go` `trackRequest`; `internal/api/agents.go` `IdentifyAgent` | The name of the agent key the request carried (`Authorization: Bearer <key>` or `X-Agent-Key`), else the default user. One key per program tells programs apart, but a key is an access grant, not a per-job tag, and it is fixed for the program's life. |
-| `source_addr` | `internal/api/requests.go` `callerOf` | The client's address. Same for every program on one machine. |
-| `bench_run` | header `X-Bench-Run`, `internal/api/api.go` `benchRunHeader` | The closest pattern: a client header, checked (1 to 64 characters of letters, digits, `.`, `-`, `_`; anything else ignored), stored on the row, filterable (`?bench=yes|no`). But it is not only a tag: the scheduler uses it to tag and cancel a benchmark's own loads, and it switches off the live-timings rewrite. It must not be reused as a general label. |
-| `X-Actor`, `X-Comment`, `X-Source` | `internal/audit/audit.go`, `internal/proxy/forward.go` `PotluckHeaders` | Audit headers for changes made through the API. Not read for `/v1` requests. Never passed on to the model server. |
-| OpenAI `user` body field, `User-Agent` | not read | Nothing. |
-| The Requests page | `internal/api/ui/next/views/requests.js` | A "Sent by" column showing `caller` (address on hover); no filter by caller in the page. The API has `?caller=` (exact match). |
+Potluck supports the OpenAI-compatible API as it is and adds nothing a client must learn. The request log's `client` is:
 
-## The design
+1. the body's `user` field, when it is a string of 1 to 64 characters, each a letter, a digit, `.`, `-`, `_`, `:` or `/` (after trimming spaces);
+2. else the first product of the `User-Agent` header, lowercased: the text before the first `/`; when the version after the `/` begins with a letter (`OpenAI/Python 3.63.0`, `OpenAI/JS 7.59.0`, the official SDKs), product and version joined with `-`; it must pass the same character rule;
+3. else nothing (no `client` key in the JSON).
 
-A client may send one header:
+`/upstream/...` passthrough rows use rule 2 only: their body is not read.
 
-```
-X-Client-Label: <label>
-```
+### What clients send (measured against a recording server)
 
-- **Value.** After trimming spaces: 1 to 128 characters, each a letter, a digit, `.`, `-`, `_`, `:` or `/`. Anything else (too long, a space, any other character, non-ASCII) is ignored: the request is served exactly as without the header and logged without a label. No error is returned, as for `X-Bench-Run`.
-- **Meaning.** Free text chosen by the client, for people reading the log. A hierarchy such as `tool/job/step/worker` works well with the prefix filter below. Potluck gives it no meaning.
-- **Stored.** On the request row as `client_label` (a nullable column added through the `usage_ext_migrations` ledger, step 2, `request_client_label`). In the JSON of `GET /api/requests`, `GET /api/requests/{id}` and the requests topic as `"client_label"`, left out when empty. It is set when the request arrives and never changes. Refused requests (an unknown model, a full queue) and `/upstream/...` inference requests carry it too.
-- **Filter.** `GET /api/requests?client=<prefix>` lists the rows whose label starts with `<prefix>` (case-sensitive; every character literal, so `_` and `%` are not wildcards). The prefix must itself be a valid label, else 400. Empty means no filter.
-- **Page.** The "Sent by" cell shows the label under the caller (shortened like the caller, whole on hover). `#/requests?client=<prefix>` narrows the page to that prefix; its head says "Client label starts with <prefix>" and offers "Show every request".
+| Client | `User-Agent` | `user` in the body | `client` |
+|---|---|---|---|
+| pi 1.7.0 | `pi/1.7.0 (win32; node/v26.13.1; x64)` | not sent | `pi` |
+| openai-python 3.63.0 | `OpenAI/Python 3.63.0` | when the script passes `user=` | `openai-python`, or the `user` |
+| openai-node 7.59.0 | `OpenAI/JS 7.59.0` | when passed | `openai-js`, or the `user` |
+| curl 8.17 | `curl/8.17.0` | when in the JSON | `curl`, or the `user` |
+| Go's net/http | `Go-http-client/1.1` | | `go-http-client` |
+| a browser | `Mozilla/5.0 (...)` | | `mozilla` |
+
+None of these sent `OpenAI-Organization` or `OpenAI-Project` (they carry account ids such as `org-...`, not a program's name, and only when configured); the SDKs' `X-Stainless-*` headers are not a standard. Neither is read.
+
+### About `user`
+
+The OpenAI reference describes `user` as a stable identifier of the caller's end user. For chat completions it is now marked deprecated in favour of `safety_identifier` and `prompt_cache_key`, but it is still accepted, and completions and embeddings keep it. Clients and SDKs still send it, so it is the standard place for a program to name itself. Potluck only reads it: the body goes to the model server byte for byte, `user` included (llama-server ignores the field as far as we know).
 
 ### Rules
 
-1. **Never authorisation, never scheduling.** The label is read in one place (`trackRequest`) and handed only to the request recorder. It is not given to the scheduler, the proxy, access checks, audit entries, roll-ups or metrics. It cannot change which model or zone serves a request, its queue position, its limits, or whether it is allowed.
-2. **Never passed on.** `X-Client-Label` joins `PotluckHeaders` in `internal/proxy/forward.go`, so the model server never sees it, and the request body is never changed because of it.
-3. **Never logged raw.** No log line is added for it. Its character set (no spaces, quotes, `=`, control characters or newlines) means it cannot break a log line, an HTML attribute or a query even where it is printed.
-4. **Generic.** No caller is special. Any client may set any label; two clients may use the same one. It is a hint for readers, not an identity: an agent key remains the way to know who a caller really is.
+- **Never authorisation, never scheduling.** The name is computed in `trackRequest` and handed only to the request recorder: it does not reach the scheduler, the proxy, access checks, audit entries, roll-ups or metrics.
+- **Nothing added or removed on the way.** No header is dropped or added because of it; the body is not changed.
+- **Never logged raw.** No log line prints it; its character set cannot break a log line, an HTML attribute or a query.
+- **A hint, not an identity.** Any client may send any `user` or `User-Agent`. An agent key remains the way to know who a caller is (`caller`).
+
+## Stored, listed, shown
+
+- Column `client` on `client_requests` (nullable), added as step 2 of the `usage_ext_migrations` ledger (`request_client`). JSON `"client"`, left out when empty. Set when the request arrives, never changed; refused rows carry it too.
+- `GET /api/requests?client=<prefix>`: the rows whose client starts with it (case-sensitive; `_` and `%` are literal). A prefix that breaks the character rule or exceeds 64 characters answers 400.
+- The Requests page has a **Client** column after "Sent by": the name as a link that narrows the page to it (`#/requests?client=<name>`), cut at its end past 16 characters with the whole name on hover, "–" when unknown. The table scrolls inside its own box, never the page. With `?client=` the page head reads "Client starts with <prefix>" and offers "Show every request".
 
 ### Upgrades and rollback
 
-The column is added with the same mechanism as `ctx`: an older build never names it. One effect to know: a build that knows only one ext step and opens a file at step 2 treats it as written by a newer scheduler and keeps its request log off (the file is kept as it is; see `NewerSchemaError` in `internal/usage/schema.go`). Rolling back past this change therefore pauses request history until the newer build runs again. Builds before the ext ledger (which know `usage_migrations` only) are not affected.
+A build that knows only one ext step and opens a file at step 2 keeps its request log off (`NewerSchemaError`; the file is kept). Rolling back past this change pauses request history until the newer build runs again.
 
-## Work
+## Code
 
-| # | Part | Files | Tests (committed) |
-|---|---|---|---|
-| 1 | Store and filter the label in the request log | `internal/usage/requests.go`, `internal/usage/query.go`, `internal/usage/schema.go` | `internal/usage/clientlabel_store_test.go` (`TestClientLabelStore_*`); `internal/usage/ctx_test.go` was made independent of the number of ext steps |
-| 2 | Read the header, the `client` parameter, never forward it | new `internal/api/clientlabel.go`, `internal/api/requests.go`, `internal/proxy/forward.go` | `internal/api/clientlabel_api_test.go` (`TestClientLabelAPI_*`) |
-| 3 | Show and filter it on the Requests page | `internal/api/ui/next/views/requests.js`, `internal/api/ui/next/core/requests.js` | `internal/api/ui_next_requests_client_label_test.go` (`TestUIClientLabel_*`) |
-
-Part 2 needs part 1. Part 3 needs neither to pass its test (it draws rows from a fake answer) but is only useful with them.
+| Part | Files | Tests |
+|---|---|---|
+| Store and filter | `internal/usage/requests.go`, `query.go`, `schema.go` | `internal/usage/client_store_test.go` (`TestClientStore_*`); `ctx_test.go` no longer assumes one ext step |
+| The body's `user` | `internal/proxy/extract.go` (`Extracted.User`, read with the model; the body is unchanged) | covered by the API tests |
+| The rule, the filter parameter | `internal/api/client.go`, `requests.go`, `api.go` (three calls) | `internal/api/client_api_test.go` (`TestClientAPI_*`) |
+| The page | `internal/api/ui/next/views/requests.js`, `core/requests.js`, `app.css` | `internal/api/ui_next_requests_client_test.go` (`TestUIClient_ColumnAndFilter`, at 1536 and 390 px) |
 
 ## Not in this change
 
-- A label column in the summary roll-ups, or totals per label.
-- Reading the OpenAI `user` body field as a label (it would need the body parsed for a field the proxy does not otherwise read; a header costs nothing).
-- A per-label view on the Overview.
+- Totals per client in the roll-ups or on the Overview.
+- Reading `safety_identifier` or `prompt_cache_key` (they are for end users and caching, not for naming a program).

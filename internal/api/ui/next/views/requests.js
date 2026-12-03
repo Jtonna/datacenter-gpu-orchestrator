@@ -67,7 +67,7 @@ registerView({
       const page = cursors.length;
       const client = r.query.client || '';
       const filterLink = (from || to || client) ? h('a.btn', { href: href('requests') }, 'Show every request') : null;
-      const subtitle = from || to ? range : client ? 'Client label starts with ' + client : range;
+      const subtitle = from || to ? range : client ? 'Client starts with ' + client : range;
       return [
         pageHead('Requests', subtitle, filterLink),
         h('section.panel', { 'aria-label': 'Requests' },
@@ -77,11 +77,9 @@ registerView({
               runLegend())),
           d.loading && !rows.length ? skeleton(6) : h('div.rq-scroll', runsTable({ rows, now: Date.now(), zones: false, liveTimings: liveTimings(), modelClass: 'rq-model',
             extra: [{ label: 'Zones', cls: 'rq-zones', render: x => (x.nodes || []).length ? machineList(x.nodes) : h('span.mut', '–') },
-              { label: 'Sent by', cls: 'rq-sent', render: x => {
-                const callerSpan = h('span', { title: x.caller ? x.caller + (x.source_addr ? ' · from ' + x.source_addr : '') : x.source_addr || null }, x.caller || '–');
-                const labelSpan = x.client_label ? h('span.rq-label', { title: x.client_label }, x.client_label) : null;
-                return [callerSpan, labelSpan];
-              }}],
+              { label: 'Sent by', cls: 'rq-sent', render: x => h('span', { title: x.caller ? x.caller + (x.source_addr ? ' · from ' + x.source_addr : '') : x.source_addr || null }, x.caller || '–') },
+              // the program that sent it (the body's "user", else the User-Agent's product); a click narrows the page to it
+              { label: 'Client', cls: 'rq-client', render: x => x.client ? h('a.rq-cl', { href: href('requests', [], { client: x.client }), title: x.client }, x.client) : h('span.mut', '–') }],
             empty: [h('b', 'No requests here'), d.on === false ? 'The request log is off on this scheduler: only live requests show.' : 'Nothing matches these filters.'] })),
           h('div.rq-foot',
             h('span.grow', d.error ? `The requests could not be read (${d.error}).` : d.at ? `Page ${num(page)} · ${num(rows.length)} shown · updated ${clock(d.at)}` : ''),
