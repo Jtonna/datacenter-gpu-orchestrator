@@ -32,9 +32,9 @@ func TestUINextSettings(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		// the first group: timing, and nothing of another group
 		map[string]any{"name": "settings: the first group", "route": "#/settings",
-			"expect": []string{"Settings", "Timing", "TTL", "ttl", "Default 5m", "Capacity", "Safety", "Recovery", "Fleet"},
+			"expect": []string{"Timing", "TTL", "ttl", "Default 5m", "Capacity", "Safety", "Recovery", "Fleet"},
 			"has":    []string{row("ttl") + " span.changed", "a.setp-gi[aria-current=page][data-group=timing]", row("queue_timeout"), "button[data-reset=ttl]"},
-			"none":   []string{row("max_pool"), row("forced_fit_check"), "div.setp-save"}, "absent": designSamples},
+			"none":   []string{row("max_pool"), row("forced_fit_check"), "div.setp-save", "div.page-head"}, "absent": designSamples},
 		// one group by address; every control type of it
 		map[string]any{"name": "settings: safety", "route": "#/settings/safety",
 			"expect": []string{"Safety", "Forced fit check", "Default off", "More", "split_skew_margin"},
@@ -106,6 +106,6 @@ func TestUINextSettings(t *testing.T) {
 	// nothing configured yet
 	fresh := fixtureAnswers(t, []string{"--config", "fresh"}, settingsPaths...)
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fresh, "cases": []any{
-		map[string]any{"name": "settings: nothing configured", "route": "#/settings", "expect": []string{"No configuration has been saved yet.", "revision 0"}, "none": []string{"div.setp-row span.changed"}},
+		map[string]any{"name": "settings: nothing configured", "route": "#/settings", "expect": []string{"No configuration has been saved yet."}, "none": []string{"div.setp-row span.changed", "div.page-head"}},
 	}})
 }
