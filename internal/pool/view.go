@@ -217,6 +217,7 @@ func (p *Pool) nodeFromAgentLocked(cfg *config.Config, a *agent) (core.Node, boo
 	if a.hb == nil {
 		return n, tiered
 	}
+	n.BootID = a.hb.BootID
 	d, _, ok := pickDevice(a)
 	if !ok {
 		return n, tiered

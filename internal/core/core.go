@@ -35,6 +35,10 @@ type Node struct {
 	// reload-from-cache line ("the file cache ... holds other files now").
 	CachedMiB   int
 	CachedKnown bool
+	// BootID is the machine's kernel boot id as its agent last reported it
+	// (heartbeat boot_id); "" when unknown. Used only to tell whether a file
+	// cache fact kept across a scheduler restart can still hold.
+	BootID string
 	FreeMiB     int // free memory, already reduced per the shared-memory rule (design 7.1)
 	// FreeUnknown: the fleet did not report the figures FreeMiB comes from, so
 	// it is 0 only because "unknown is not free". The load memory watch must
