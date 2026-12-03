@@ -6,13 +6,13 @@ import (
 	"testing"
 )
 
-// TestStatusQueueEvictionHeld proves that GET /api/status shows the
-// held-back reason in queue[].wait_reason when a queued load cannot
-// evict a busy model.
+// GET /api/status shows why a queued load evicts nothing: alpha is loaded
+// with a request in flight, beta:64k does not fit beside it on the one test
+// node, and its wait_reason is today's placer text followed by the
+// held-back reason that names alpha and drain_after.
 func TestStatusQueueEvictionHeld(t *testing.T) {
 	release := make(chan struct{})
-	started := make(chan struct{}, 1)
-
+	started := make(chan struct{}, 4)
 	e := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if notUnderTest(w, r) {
 			return
@@ -23,94 +23,33 @@ func TestStatusQueueEvictionHeld(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	}))
-
-	// Load alpha: it fits on the test node (1000 MiB needed, 8000 MiB free).
-	go func() {
-		resp, err := http.Post(e.front.URL+"/v1/chat/completions", "application/json", strings.NewReader(chat("alpha")))
+	// runs before the servers close (t.Cleanup), also when the test fails
+	defer close(release)
+	post := func(model string) {
+		resp, err := http.Post(e.front.URL+"/v1/chat/completions", "application/json", strings.NewReader(chat(model)))
 		if err == nil {
 			resp.Body.Close()
 		}
-	}()
+	}
+	go post("alpha")
+	<-started // alpha is loaded, one request in flight
+	go post("beta:64k")
 
-	// Wait for alpha to start.
-	<-started
-
-	// Queue beta:64k: it needs 7000 MiB. Alpha (1000 MiB) +
-	// beta:64k (7000 MiB) = 8000 MiB, but alpha is still busy,
-	// so beta:64k queues and its eviction is held back.
-	// Send in a goroutine because AcquireFor blocks until the model is placed.
-	go func() {
-		_, _ = http.Post(e.front.URL+"/v1/chat/completions", "application/json", strings.NewReader(chat("beta:64k")))
-	}()
-
-	// Wait until the status body contains "eviction held back".
-	// The second request is still in AcquireFor; we poll the status
-	// endpoint instead of waiting for the upstream handler.
-	eventually(t, "eviction held back in status", func() bool {
-		b := body(t, e.get("/api/status"))
-		return strings.Contains(b, "eviction held back")
+	const held = "; eviction held back: no loaded model can be evicted for it now: alpha is busy (1 in flight) and the request has waited "
+	var reason string
+	eventually(t, "the held-back reason in the queue", func() bool {
+		q, _ := jsonOf(t, body(t, e.get("/api/status")))["queue"].([]any)
+		if len(q) != 1 {
+			return false
+		}
+		entry, _ := q[0].(map[string]any)
+		if entry["profile"] != "beta:64k" || entry["claimed"] != false {
+			t.Fatalf("queue entry %v", entry)
+		}
+		reason, _ = entry["wait_reason"].(string)
+		return strings.Contains(reason, held)
 	})
-
-	// Decode the status JSON and inspect the queue entries.
-	bodyBytes := body(t, e.get("/api/status"))
-	status := jsonOf(t, bodyBytes)
-
-	queueRaw, ok := status["queue"]
-	if !ok {
-		t.Fatal("status lacks queue key")
+	if !strings.HasPrefix(reason, "placer: need 7000 MiB") || !strings.Contains(reason, " of drain_after 1m0s") {
+		t.Fatalf("wait_reason %q", reason)
 	}
-	queueSlice, ok := queueRaw.([]any)
-	if !ok {
-		t.Fatalf("queue is not an array: %T", queueRaw)
-	}
-	if len(queueSlice) != 1 {
-		t.Fatalf("expected 1 queue entry, got %d: %v", len(queueSlice), queueSlice)
-	}
-
-	entry, ok := queueSlice[0].(map[string]any)
-	if !ok {
-		t.Fatalf("queue entry is not an object: %v", queueSlice[0])
-	}
-
-	// Profile must be "beta:64k".
-	if entry["profile"] != "beta:64k" {
-		t.Fatalf("expected profile beta:64k, got %v", entry["profile"])
-	}
-
-	// The entry must not be claimed yet.
-	if entry["claimed"] != false {
-		t.Fatalf("beta:64k should not be claimed, got %v", entry["claimed"])
-	}
-
-	// wait_reason must start with "placer: need 7000 MiB".
-	waitReason, ok := entry["wait_reason"].(string)
-	if !ok {
-		t.Fatalf("wait_reason not a string: %v", entry["wait_reason"])
-	}
-	if !strings.HasPrefix(waitReason, "placer: need 7000 MiB") {
-		t.Fatalf("wait_reason should start with 'placer: need 7000 MiB', got: %q", waitReason)
-	}
-
-	// wait_reason must contain the held-back text.
-	if !strings.Contains(waitReason, "eviction held back") {
-		t.Fatalf("wait_reason should contain 'eviction held back': %q", waitReason)
-	}
-
-	// wait_reason must contain the busy model name "alpha".
-	if !strings.Contains(waitReason, "alpha") {
-		t.Fatalf("wait_reason should mention alpha: %q", waitReason)
-	}
-
-	// wait_reason must mention "in flight".
-	if !strings.Contains(waitReason, "in flight") {
-		t.Fatalf("wait_reason should mention in flight: %q", waitReason)
-	}
-
-	// wait_reason must contain "drain_after".
-	if !strings.Contains(waitReason, "drain_after") {
-		t.Fatalf("wait_reason should mention drain_after: %q", waitReason)
-	}
-
-	// Clean up: release the blocked upstream handler (alpha's request).
-	close(release)
 }

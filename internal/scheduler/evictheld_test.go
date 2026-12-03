@@ -1,223 +1,164 @@
 package scheduler
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 )
 
-func TestWhyNotEvictable_BusyBeforeDrainAfter(t *testing.T) {
+// The words of evictheld.go, checked on their own (not wired into plan):
+// one loaded model "busy" and a queued profile "m" that does not fit beside
+// it on the one node. Right after h.ready("busy") the model has one request
+// in flight and was ready 0 s ago; min_hold is 30 s and drain_after 1 min.
+
+func heldWordsHarness(t *testing.T) *harness {
+	t.Helper()
 	h := newHarness(t).nodes(ps5("a", 2, 15000))
 	h.llama("busy", 8000)
 	h.llama("m", 8000)
+	return h
+}
+
+func TestEvictHeldWords_Hold(t *testing.T) {
+	h := heldWordsHarness(t)
 	p := h.c.cfg.Profiles["m"]
+	h.release(h.ready("busy"))
+	h.drain()
+	if got, want := h.c.whyNotEvictable(p, h.inst("busy"), 0), "busy is in its hold (ready 0s of 30s)"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	h.advance(10 * time.Second)
+	if got, want := h.c.whyNotEvictable(p, h.inst("busy"), 0), "busy is in its hold (ready 10s of 30s)"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
 
+func TestEvictHeldWords_Busy(t *testing.T) {
+	h := heldWordsHarness(t)
+	p := h.c.cfg.Profiles["m"]
 	g := h.ready("busy")
-	if in := h.inst("busy"); in.inFlight != 1 {
-		t.Fatalf("busy.inFlight = %d, want 1", in.inFlight)
+	h.advance(time.Hour)
+	if got, want := h.c.whyNotEvictable(p, h.inst("busy"), 0), "busy is busy (1 in flight) and the request has waited 0s of drain_after 1m0s"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
-
-	// Advance past hold so the hold check doesn't fire first.
-	h.advance(31 * time.Second)
-
-	// Directly check whyNotEvictable with clock=0.
-	why := h.c.whyNotEvictable(p, h.inst("busy"), 0)
-	if why == "" {
-		t.Fatal("whyNotEvictable should return non-empty for busy instance with clock=0")
-	}
-	if !strings.Contains(why, "busy") {
-		t.Fatalf("whyNotEvictable = %q should mention busy", why)
-	}
-	if !strings.Contains(why, "in flight") {
-		t.Fatalf("whyNotEvictable = %q should mention in flight", why)
+	if got := h.c.whyNotEvictable(p, h.inst("busy"), h.cfg.Defaults.DrainAfter); got != "" {
+		t.Fatalf("at drain_after: got %q, want \"\"", got)
 	}
 	_ = g
 }
 
-func TestWhyNotEvictable_BusyWithDrainAfter(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
+func TestEvictHeldWords_StateNotReady(t *testing.T) {
+	h := heldWordsHarness(t)
 	p := h.c.cfg.Profiles["m"]
-	_ = p
-
 	g := h.ready("busy")
-	if in := h.inst("busy"); in.inFlight != 1 {
-		t.Fatalf("busy.inFlight = %d, want 1", in.inFlight)
-	}
-
-	// Advance past hold so the hold check doesn't fire first.
-	h.advance(31 * time.Second)
-
-	// With clock >= drain_after (60s), busy IS evictable.
-	why := h.c.whyNotEvictable(p, h.inst("busy"), 61*time.Second)
-	if why != "" {
-		t.Fatalf("whyNotEvictable with clock=61s should be empty for busy, got %q", why)
-	}
-	_ = g
-}
-
-func TestWhyNotEvictable_StateNotReady(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
-	p := h.c.cfg.Profiles["m"]
-	_ = p
-
-	g := h.ready("busy")
-	if in := h.inst("busy"); in.inFlight != 1 {
-		t.Fatalf("busy.inFlight = %d, want 1", in.inFlight)
-	}
-
-	// Advance past hold so the hold check doesn't fire first.
-	h.advance(31 * time.Second)
-
-	// Make it draining: set state manually.
+	h.advance(time.Hour)
 	h.c.insts["busy"].state = stDraining
-
-	why := h.c.whyNotEvictable(p, h.inst("busy"), 0)
-	if why == "" {
-		t.Fatal("whyNotEvictable should return non-empty for draining instance")
-	}
-	if !strings.Contains(why, "draining") {
-		t.Fatalf("whyNotEvictable = %q should mention draining", why)
+	if got, want := h.c.whyNotEvictable(p, h.inst("busy"), time.Hour), "busy is draining"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 	_ = g
 }
 
-func TestNoEvictableText_NoneLoaded(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
-	p := h.c.cfg.Profiles["m"]
+// whyNotEvictable says "" exactly for an instance evictables offers.
+func TestEvictHeldWords_AgreesWithEvictables(t *testing.T) {
+	offered := func(h *harness, clock time.Duration) bool {
+		return slices.ContainsFunc(h.c.evictables(h.c.cfg.Profiles["m"], clock), func(e placer.Evictable) bool { return e.Instance == "busy" })
+	}
+	check := func(name string, h *harness, clock time.Duration) {
+		t.Helper()
+		why := h.c.whyNotEvictable(h.c.cfg.Profiles["m"], h.inst("busy"), clock)
+		if (why == "") != offered(h, clock) {
+			t.Fatalf("%s: whyNotEvictable %q but evictables offers it: %v", name, why, offered(h, clock))
+		}
+	}
+	hold := heldWordsHarness(t)
+	hold.release(hold.ready("busy"))
+	hold.drain()
+	check("hold", hold, 0)
 
+	busy := heldWordsHarness(t)
+	g := busy.ready("busy")
+	busy.advance(time.Hour)
+	check("busy at 0", busy, 0)
+	check("busy at drain_after", busy, busy.cfg.Defaults.DrainAfter)
+	_ = g
+
+	idle := heldWordsHarness(t)
+	idle.release(idle.ready("busy"))
+	idle.advance(time.Minute) // past its hold, well inside its ttl
+	check("idle", idle, 0)
+}
+
+func TestEvictHeldWords_NoEvictableText(t *testing.T) {
+	h := heldWordsHarness(t)
+	p := h.c.cfg.Profiles["m"]
 	text, names := h.c.noEvictableText(p, 0)
-	if text != heldPrefix+"no loaded model to evict" {
-		t.Fatalf("noEvictableText = %q, want %q", text, heldPrefix+"no loaded model to evict")
+	if text != "eviction held back: no loaded model to evict" || names != nil {
+		t.Fatalf("none loaded: %q %v", text, names)
 	}
-	if names != nil {
-		t.Fatalf("names = %v, want nil", names)
+	h.release(h.ready("busy"))
+	h.drain()
+	text, names = h.c.noEvictableText(p, 0)
+	if want := "eviction held back: no loaded model can be evicted for it now: busy is in its hold (ready 0s of 30s)"; text != want {
+		t.Fatalf("got %q, want %q", text, want)
 	}
-	_ = p
+	if !slices.Equal(names, []string{"busy"}) {
+		t.Fatalf("names %v", names)
+	}
 }
 
-func TestNoEvictableText_AllHeld(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
-	p := h.c.cfg.Profiles["m"]
-
+func TestEvictHeldWords_VictimsWords(t *testing.T) {
+	h := heldWordsHarness(t)
 	g := h.ready("busy")
-	if in := h.inst("busy"); in.inFlight != 1 {
-		t.Fatalf("busy.inFlight = %d, want 1", in.inFlight)
+	if got, want := h.c.victimsWords([]string{"busy"}), "busy (busy, 1 in flight)"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
-
-	// Advance past hold so the hold check doesn't fire first.
-	h.advance(31 * time.Second)
-
-	text, names := h.c.noEvictableText(p, 0)
-	if !strings.Contains(text, "no loaded model can be evicted") {
-		t.Fatalf("noEvictableText = %q, want it to say no loaded model can be evicted", text)
+	h.release(g)
+	h.advance(10 * time.Second)
+	if got, want := h.c.victimsWords([]string{"busy", "gone"}), "busy (idle 10s), gone"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
-	if len(names) != 1 || names[0] != "busy" {
-		t.Fatalf("names = %v, want [\"busy\"]", names)
+	if got := h.c.victimsWords(nil); got != "" {
+		t.Fatalf("no victims: %q", got)
 	}
-	_ = g
 }
 
-func TestNoEvictableText_MixedHeld(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
-	p := h.c.cfg.Profiles["m"]
-
-	g := h.ready("busy")
-	if in := h.inst("busy"); in.inFlight != 1 {
-		t.Fatalf("busy.inFlight = %d, want 1", in.inFlight)
+// noteHeld logs once per key (rule and model names, no figures), keeps the
+// latest text, and changes nothing else.
+func TestEvictHeldWords_NoteHeldLogsOncePerKey(t *testing.T) {
+	h := heldWordsHarness(t)
+	e := &entry{prof: h.c.cfg.Profiles["m"]}
+	changed := h.c.changed
+	count := func() int { return len(h.logs.find("eviction held back", "profile", "m")) }
+	h.c.noteHeld(e, heldNoEvictable, []string{"busy"}, "x1")
+	h.c.noteHeld(e, heldNoEvictable, []string{"busy"}, "x2")
+	if count() != 1 {
+		t.Fatalf("%d log records, want 1", count())
 	}
-
-	// Advance past hold so the hold check doesn't fire first.
-	h.advance(31 * time.Second)
-
-	// busy is in flight (clock=0 < drain_after) => not evictable
-	text, names := h.c.noEvictableText(p, 0)
-	if !strings.Contains(text, "busy") {
-		t.Fatalf("noEvictableText = %q should mention busy", text)
+	if e.held.text != "x2" || e.held.key != "no_evictable:busy" || e.held.rule != heldNoEvictable {
+		t.Fatalf("held %+v", e.held)
 	}
-	_ = names
-	_ = g
-}
-
-func TestVictimsWords(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("idleModel", 8000)
-	h.llama("busyModel", 8000)
-
-	gIdle := h.ready("idleModel")
-	_ = gIdle
-	gBusy := h.ready("busyModel")
-	_ = gBusy
-
-	// busyModel is inFlight=1 after ready. Make it inFlight=2.
-	h.c.insts["busyModel"].inFlight++
-	if h.c.insts["busyModel"].inFlight != 2 {
-		t.Fatalf("busyModel.inFlight = %d, want 2", h.c.insts["busyModel"].inFlight)
+	h.c.noteHeld(e, heldTightFit, []string{"busy"}, "x3")
+	h.c.noteHeld(e, heldNoEvictable, []string{"other"}, "x4")
+	if count() != 3 {
+		t.Fatalf("%d log records, want 3", count())
 	}
-
-	victims := []string{"idleModel", "busyModel", "missing"}
-	words := h.c.victimsWords(victims)
-	if !strings.Contains(words, "idleModel") {
-		t.Fatalf("victimsWords %q should mention idleModel", words)
+	r := h.logs.find("eviction held back", "rule", heldTightFit)
+	if len(r) != 1 || r[0].Attrs["reason"] != "x3" {
+		t.Fatalf("tight fit record %+v", r)
 	}
-	if !strings.Contains(words, "(idle") {
-		t.Fatalf("victimsWords %q should contain idle status for idleModel", words)
+	for _, k := range []string{"profile", "rule", "reason", "waited", "waiters"} {
+		if _, ok := r[0].Attrs[k]; !ok {
+			t.Fatalf("record lacks %q: %v", k, r[0].Attrs)
+		}
 	}
-	if !strings.Contains(words, "busyModel") {
-		t.Fatalf("victimsWords %q should mention busyModel", words)
+	if h.c.changed != changed {
+		t.Fatal("noteHeld set c.changed")
 	}
-	if !strings.Contains(words, "busy") {
-		t.Fatalf("victimsWords %q should contain busy status for busyModel", words)
+	if !strings.HasPrefix(heldPrefix, "eviction held back") {
+		t.Fatalf("prefix %q", heldPrefix)
 	}
-	if !strings.Contains(words, "missing") {
-		t.Fatalf("victimsWords %q should mention missing", words)
-	}
-	_ = gIdle
-	_ = gBusy
-}
-
-func TestNoteHeld_LogsOncePerKey(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
-	p := h.c.cfg.Profiles["m"]
-	_ = p
-
-	g := h.ready("busy")
-	// Advance past hold.
-	h.advance(31 * time.Second)
-	h.request("m")
-	e := h.entry("m")
-
-	names := []string{"busy"}
-	h.c.noteHeld(e, heldNoEvictable, names, "busy is busy (1 in flight)")
-	if !e.heldLogged[heldNoEvictable+":busy"] {
-		t.Fatal("heldLogged should have key after first noteHeld")
-	}
-	if e.held.rule != heldNoEvictable {
-		t.Fatalf("held.rule = %q, want %q", e.held.rule, heldNoEvictable)
-	}
-
-	h.c.noteHeld(e, heldNoEvictable, names, "busy is busy (1 in flight)")
-	if !e.heldLogged[heldNoEvictable+":busy"] {
-		t.Fatal("heldLogged should still have key")
-	}
-	if e.held.rule != heldNoEvictable {
-		t.Fatalf("held.rule = %q, want %q", e.held.rule, heldNoEvictable)
-	}
-
-	differentNames := []string{"other"}
-	h.c.noteHeld(e, heldNoEvictable, differentNames, "other is busy (1 in flight)")
-	if !e.heldLogged[heldNoEvictable+":other"] {
-		t.Fatal("heldLogged should have new key")
-	}
-	_ = g
 }
