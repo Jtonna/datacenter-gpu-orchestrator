@@ -43,7 +43,7 @@ registerView({
     let r = route;
     let cursors = [0]; // the cursor of each page seen; the last one is shown
     const params = () => {
-      const q = { limit: PAGE, status: r.query.status || '', profile: r.query.profile || '', from: r.query.from || '', to: r.query.to || '' };
+      const q = { limit: PAGE, status: r.query.status || '', profile: r.query.profile || '', from: r.query.from || '', to: r.query.to || '', client: r.query.client || '' };
       const before = cursors[cursors.length - 1];
       if (before) q.before = before;
       // only the first page changes by itself
@@ -65,8 +65,11 @@ registerView({
       const range = from || to ? [from ? dateTime(from) : 'the start', ' to ', to ? dateTime(to) : 'now'] : 'All requests on record';
       const models = [...new Set(rows.map(x => x.profile).filter(Boolean).concat(r.query.profile ? [r.query.profile] : []))].sort();
       const page = cursors.length;
+      const client = r.query.client || '';
+      const filterLink = (from || to || client) ? h('a.btn', { href: href('requests') }, 'Show every request') : null;
+      const subtitle = from || to ? range : client ? 'Client label starts with ' + client : range;
       return [
-        pageHead('Requests', range, (from || to) ? h('a.btn', { href: href('requests') }, 'Show every request') : null),
+        pageHead('Requests', subtitle, filterLink),
         h('section.panel', { 'aria-label': 'Requests' },
           h('div.rq-bar',
             h('div', chips(STATES.map(([id, label]) => ({ id, label })), r.query.status || '', id => setQuery({ status: id }), 'State')),
@@ -74,7 +77,11 @@ registerView({
               runLegend())),
           d.loading && !rows.length ? skeleton(6) : h('div.rq-scroll', runsTable({ rows, now: Date.now(), zones: false, liveTimings: liveTimings(), modelClass: 'rq-model',
             extra: [{ label: 'Zones', cls: 'rq-zones', render: x => (x.nodes || []).length ? machineList(x.nodes) : h('span.mut', '–') },
-              { label: 'Sent by', cls: 'rq-sent', render: x => h('span', { title: x.caller ? x.caller + (x.source_addr ? ' · from ' + x.source_addr : '') : x.source_addr || null }, x.caller || '–') }],
+              { label: 'Sent by', cls: 'rq-sent', render: x => {
+                const callerSpan = h('span', { title: x.caller ? x.caller + (x.source_addr ? ' · from ' + x.source_addr : '') : x.source_addr || null }, x.caller || '–');
+                const labelSpan = x.client_label ? h('span.rq-label', { title: x.client_label }, x.client_label) : null;
+                return [callerSpan, labelSpan];
+              }}],
             empty: [h('b', 'No requests here'), d.on === false ? 'The request log is off on this scheduler: only live requests show.' : 'Nothing matches these filters.'] })),
           h('div.rq-foot',
             h('span.grow', d.error ? `The requests could not be read (${d.error}).` : d.at ? `Page ${num(page)} · ${num(rows.length)} shown · updated ${clock(d.at)}` : ''),
