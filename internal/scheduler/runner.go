@@ -815,6 +815,24 @@ func (s *Scheduler) UnloadFor(ctx context.Context, model string, force bool, why
 	return err
 }
 
+// UnloadOrWithdraw is POST /api/unload; Unload, or the withdrawal of a
+// model that is only queued (unloadOrWithdraw).
+func (s *Scheduler) UnloadOrWithdraw(ctx context.Context, model string, force bool) (Withdrawal, error) {
+	p, _, ok := s.resolve(model)
+	if !ok {
+		return Withdrawal{}, errUnknown(model)
+	}
+	type res struct {
+		w   Withdrawal
+		err error
+	}
+	r, qerr := ask(s, ctx, func(c *schedCore) res { w, err := c.unloadOrWithdraw(p.Name, force); return res{w, err} })
+	if qerr != nil {
+		return Withdrawal{}, qerr
+	}
+	return r.w, r.err
+}
+
 // CancelQueued answers the queued requests of the named profiles 503
 // unloaded and drops their queue entries (cancelQueued); the number of
 // requests answered.

@@ -13,6 +13,11 @@ var ErrNotLoaded = errors.New("scheduler: model not loaded")
 // requests or still loading.
 var ErrBusy = errors.New("scheduler: model busy")
 
+// ErrQueued is returned by UnloadOrWithdraw without force when the model is
+// not loaded and only client requests or a benchmark run's loads wait for it
+// in the queue.
+var ErrQueued = errors.New("scheduler: model queued")
+
 // unload stops one instance if idle; force stops it whatever it is doing
 // (the one way a running generation is cut off, design 9).
 func (c *schedCore) unload(profile string, force bool) error { return c.unloadFor(profile, force, "") }
@@ -116,6 +121,72 @@ func (c *schedCore) dropBenchLoads(profile, run string) int {
 		c.changed = true
 	}
 	return len(mine)
+}
+
+// Withdrawal is what an unload did to a model that was only queued: the
+// queued loads (POST /api/load) it withdrew, the queued client requests it
+// answered 503 unloaded (force only) and the waiters still queued.
+type Withdrawal struct {
+	Loads    int
+	Requests int
+	Left     int
+}
+
+// unloadOrWithdraw is unloadFor, and for a model that is only queued it
+// withdraws the loads a person sent with POST /api/load (client requests and
+// a benchmark run's loads stay unless force, which answers every waiter 503
+// unloaded).
+func (c *schedCore) unloadOrWithdraw(profile string, force bool) (Withdrawal, error) {
+	err := c.unloadFor(profile, force, "")
+	if !errors.Is(err, ErrNotLoaded) {
+		return Withdrawal{}, err
+	}
+	e := c.entries[profile]
+	if e == nil || len(e.waiters) == 0 {
+		return Withdrawal{}, ErrNotLoaded
+	}
+	if force {
+		var loads, requests int
+		for _, w := range e.waiters {
+			if w.synthetic {
+				loads++
+			} else {
+				requests++
+			}
+		}
+		w := Withdrawal{Loads: loads, Requests: requests}
+		c.answerEntry(e, err503(ReasonUnloaded, profile+" was unloaded while it waited in the queue", queueRetryAfter))
+		if w.Loads+w.Requests > 0 {
+			c.log.Info("queued load withdrawn by an unload", "profile", profile, "force", force, "loads", w.Loads, "requests", w.Requests, "still_queued", w.Left)
+		}
+		return w, nil
+	}
+	// Without force: remove only synthetic waiters with empty benchRun (loads
+	// a person sent via POST /api/load). Benchmark runs' loads (benchRun != "")
+	// and client requests stay.
+	var mine []*waiter
+	e.waiters = slices.DeleteFunc(e.waiters, func(w *waiter) bool {
+		if w.synthetic && w.benchRun == "" {
+			mine = append(mine, w)
+			return true
+		}
+		return false
+	})
+	if len(mine) == 0 {
+		return Withdrawal{Left: len(e.waiters)}, fmt.Errorf("%w: %s is not loaded; %d waiting in the queue for it", ErrQueued, profile, len(e.waiters))
+	}
+	for _, w := range mine {
+		c.answer(w, answer{err: err503(ReasonUnloaded, fmt.Sprintf("the queued load of %s was withdrawn by an unload", profile), queueRetryAfter)})
+	}
+	if len(e.waiters) == 0 {
+		c.dropClaim(e)
+		c.deleteEntry(e)
+	} else {
+		c.changed = true
+	}
+	w := Withdrawal{Loads: len(mine), Left: len(e.waiters)}
+	c.log.Info("queued load withdrawn by an unload", "profile", profile, "force", force, "loads", w.Loads, "requests", w.Requests, "still_queued", w.Left)
+	return w, nil
 }
 
 // unloadIdle stops every ready instance with in_flight == 0 and returns
