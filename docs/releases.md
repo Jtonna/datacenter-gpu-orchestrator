@@ -2,6 +2,15 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 scheduler image — a node's last ready model file kept across a scheduler restart
+
+Scheduler image only: no agent, program, wire, setting or API field change. One new table with its own migration ledger. Design: [the file-cache view after a scheduler restart](design/file-cache-after-restart.md).
+
+- **What changes.** The scheduler stores, per node, the model file of the last load that became ready there, with the node's kernel boot id at that time (table `needs_last_file`, ledger `needs_lastfile_migrations`, in the learned-needs store). After a restart a stored file is used only while the node reports the same non-empty boot id; a load that becomes ready in the new run replaces it.
+- **What it is used for.** Only what the in-memory fact was used for before: ordering nodes that already fit inside a class of equal nodes (a warm node first), and the reload-from-cache line of a plan (`/api/profiles` `reload_from_cache[]`, the model pages). No fit, accept, queue or refuse decision reads it. Before, every node showed "nothing loaded on this node since the scheduler started" after each restart.
+- **Data.** `needs_last_file` (node, file, boot id, time), one row per node; rows of nodes that left are kept.
+- **Going back:** the previous scheduler image. It never looks at the new table or its ledger, and opens the store as before (covered by the store tests); the rows stay for the next start of this image.
+
 ## 0.1.12 scheduler image — unloading a queued model, why a queued load evicts nothing, pages at phone width
 
 Scheduler image only: no agent, program, wire, setting, table or migration change. Design: [queued loads and the manual load](design/queued-loads-and-manual-load.md).
