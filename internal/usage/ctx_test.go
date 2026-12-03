@@ -69,10 +69,10 @@ func TestRequestCtx_OwnLedgerAndThePreviousImage(t *testing.T) {
 	var v, ext int
 	st.DB().QueryRow(`SELECT MAX(version) FROM usage_migrations`).Scan(&v)
 	st.DB().QueryRow(`SELECT MAX(version) FROM usage_ext_migrations`).Scan(&ext)
-	if v != 4 || SchemaVersion() != 4 || ext != ExtVersion() || ext != 1 {
+	if v != 4 || SchemaVersion() != 4 || ext != ExtVersion() || ext < 1 {
 		t.Fatalf("usage_migrations %d (know %d), usage_ext_migrations %d", v, SchemaVersion(), ext)
 	}
-	if !strings.HasSuffix(columnsOf(t, st.DB(), "client_requests"), ",bench_run,ctx") {
+	if !strings.Contains(columnsOf(t, st.DB(), "client_requests"), ",bench_run,ctx") {
 		t.Fatalf("columns %s", columnsOf(t, st.DB(), "client_requests"))
 	}
 	var begins int64
@@ -94,9 +94,15 @@ func TestRequestCtx_OwnLedgerAndThePreviousImage(t *testing.T) {
 		"qwen-8k", nil, "/models/Qwen_Qwen3.5-4B-Q4_K_M.gguf", 1, 0, 1, nil, nil, nil, nil, 0, 0, nil, nil, "[]", "anonymous", "default", nil, nil); err != nil {
 		t.Fatalf("the previous image's insert: %v", err)
 	}
-	// A file the previous image made from the start: no ctx column, no ledger.
+	// A file the previous image made from the start: no ctx column (nor any
+	// later added column), no ledger.
 	if _, err := db.Exec(`ALTER TABLE client_requests DROP COLUMN ctx`); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(columnsOf(t, db, "client_requests"), ",client_label") {
+		if _, err := db.Exec(`ALTER TABLE client_requests DROP COLUMN client_label`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := db.Exec(`DROP TABLE usage_ext_migrations`); err != nil {
 		t.Fatal(err)
@@ -115,7 +121,7 @@ func TestRequestCtx_OwnLedgerAndThePreviousImage(t *testing.T) {
 	st2.DB().QueryRow(`SELECT value FROM usage_meta WHERE key = 'history_begins_at'`).Scan(&begins2)
 	st2.DB().QueryRow(`SELECT MAX(version) FROM usage_migrations`).Scan(&v)
 	st2.DB().QueryRow(`SELECT MAX(version) FROM usage_ext_migrations`).Scan(&ext)
-	if begins2 != begins || v != 4 || ext != 1 {
+	if begins2 != begins || v != 4 || ext != ExtVersion() {
 		t.Fatalf("begins %d then %d; usage_migrations %d; ext %d", begins, begins2, v, ext)
 	}
 }
