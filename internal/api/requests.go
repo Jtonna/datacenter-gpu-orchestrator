@@ -30,7 +30,7 @@ func (s *Server) trackRequest(r *http.Request, sent, kind, requested string, p *
 		return nil
 	}
 	b := usage.Begin{Kind: kind, Path: r.URL.Path, Requested: requested, BenchRun: benchRun, SourceAddr: callerOf(r),
-		Caller: s.defaultUser(), CallerKind: "default"}
+		Caller: s.defaultUser(), CallerKind: "default", ClientLabel: clientLabel(r.Header.Get(ClientLabelHeader))}
 	if p != nil {
 		b.Profile, b.ModelFile, b.Ctx = p.Name, p.Model, p.Ctx
 		// A run-scoped profile (scheduler/scoped.go) is logged under its
@@ -124,6 +124,13 @@ func (s *Server) requestRoutes(m *http.ServeMux) {
 func (s *Server) handleRequests(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	f := usage.Filter{Profile: v.Get("profile"), Node: v.Get("node"), Caller: v.Get("caller")}
+	if cl := v.Get("client"); cl != "" {
+		if cl = clientLabel(cl); cl == "" {
+			badParam(w, "client must be 1 to 128 characters of letters, digits, '.', '-', '_', ':' or '/', got %q", v.Get("client"))
+			return
+		}
+		f.Client = cl
+	}
 	for _, st := range strings.Split(v.Get("status"), ",") {
 		switch st = strings.TrimSpace(st); st {
 		case "":
