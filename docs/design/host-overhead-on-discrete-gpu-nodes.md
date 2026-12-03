@@ -1,6 +1,6 @@
 # Host overhead on discrete-GPU nodes (design note)
 
-Status: proposal, not implemented. Branch `work/profile-host-overhead`, written against main `c5df7bc`.
+Status: implemented (see the 0.1.12 scheduler image and agent build in [releases](../releases.md)). Written against main `c5df7bc`.
 
 Every claim about the code names its file and line. Statements marked "(not verified)" are inferences I could not check in this repository or without a live node.
 

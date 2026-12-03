@@ -2,6 +2,17 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 scheduler image and agent build — host overhead on discrete-GPU host nodes
+
+Same release (0.1.12), same llama build, same agent contract and wire; no new setting, table or migration. Design: [host overhead on discrete-GPU nodes](design/host-overhead-on-discrete-gpu-nodes.md).
+
+- **Agent.** A discrete NVIDIA GPU's live `free_mib` leaves out the driver-reserved memory (nvidia-smi `memory.reserved`), so it now equals nvidia-smi's own free figure; before it was total less used. Idle and loaded it is lower than or equal to before.
+- **Scheduler, readings.** On a host node with a discrete GPU, the host-overhead reading taken one averaging window after ready is no longer stored. Instead the highest reading of the cycle is stored, with cause `normal_cycle_high`, when the instance stops normally after serving at least one request. Held checkpoints are no longer taken off a GPU drop on such a node. Unified-memory nodes keep the earlier rules.
+- **Scheduler, plans.** On a discrete-GPU node a stored figure below `host_overhead_mib` is used only when it came from such a cycle, on the current llama build, and while `fill_reserve_kib_per_token` is on; otherwise the plan charges the setting. A figure at or above the setting is used as before.
+- **API.** `GET /api/needs` host-overhead rows carry `why` when a stored figure is not used.
+- **How nodes get it.** Restart the scheduler with the new image. Bare and RAM-only agents fetch the served agent binary when it differs (agent contract 5.4) only if `programs/0.1.12/agent/` is replaced; the change matters only on NVIDIA nodes. A Docker node runs the binary in its image: build the image again with the new agent binary and start the container from it.
+- **Going back:** the previous scheduler image and, on a Docker node, the previous agent image. An earlier image treats a row stored with cause `normal_cycle_high` like any other stored figure, so a figure below the setting would then lower the charge on that node without the fill-reserve condition; set `host_overhead_setting_only` when going back if that matters.
+
 ## 0.1.12 programs refresh — CUDA programs also for compute capability 7.5
 
 No scheduler image, no agent, no wire, configuration or database change; the release stays 0.1.12 and its llama build stays `81fc5e87f32de8ab7dc3b0eb85d161c889e73db3`.
