@@ -822,6 +822,7 @@ First look: `curl -s $H/api/status` and `docker logs --tail 100 potluck`. For on
 | Symptom | Cause | Fix |
 |---|---|---|
 | `503` "cluster busy", `Retry-After: 30` | The request waited `queue_timeout` and no node could be freed: every usable node is held, claimed or settling, and held models are still protected. | Retry. Look at `queue` in `/api/status`. Free a node: `POST /api/models/unload/{model}` (idle only). Tune hold (I). |
+| A request waits while an idle model stays loaded | Something holds the eviction back: the model's hold, its requests in flight before `drain_after`, a no-auto zone, the tight-fit rule, the reservation gate, a zone just released, or the host's conversation memory. | Look at `queue[].wait_reason` in `/api/status`: the part after "eviction held back:" names the model and the rule. The log has one INFO line "eviction held back" per queued load and rule, with `rule` and `reason`. |
 | `503` "does not fit", with need and capacity | The need is larger than the best `max_pool` nodes could hold even if empty. | Is `needs_mib` right (G)? Is a node offline or unplaced? Compare the need with the node figures in `/api/status`. |
 | `503` "forced nodes unavailable" after about 30 s | A node in `force_nodes` has been absent from the pool for `forced_node_grace`. | Bring the node back or fix the name in `force_nodes`. |
 | `503` "forced nodes do not fit" | The forced nodes' usable memory is below the need. "even with nothing loaded on it" means it can never fit. Nothing was started. | Force more or other nodes, or measure the need (G). |
