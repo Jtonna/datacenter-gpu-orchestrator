@@ -99,8 +99,8 @@ func TestRequestCtx_OwnLedgerAndThePreviousImage(t *testing.T) {
 	if _, err := db.Exec(`ALTER TABLE client_requests DROP COLUMN ctx`); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(columnsOf(t, db, "client_requests"), ",client_label") {
-		if _, err := db.Exec(`ALTER TABLE client_requests DROP COLUMN client_label`); err != nil {
+	if strings.HasSuffix(columnsOf(t, db, "client_requests"), ",client") {
+		if _, err := db.Exec(`ALTER TABLE client_requests DROP COLUMN client`); err != nil {
 			t.Fatal(err)
 		}
 	}

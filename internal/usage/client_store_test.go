@@ -7,22 +7,22 @@ import (
 	"time"
 )
 
-// A client may label its requests (the API reads the label from a request
-// header; docs/design/request-client-label.md). The request log keeps the
-// label on the row as it arrived: live, stored, after a restart, and in the
-// JSON as client_label (absent when the client sent none). A list can ask
-// for the rows whose label starts with a given text.
+// Each request row keeps the name of the client that sent it, as the API
+// derived it from the standard request (the body's "user" field, else the
+// User-Agent's product; docs/design/request-client-label.md): live, stored,
+// after a restart, and in the JSON as "client" (absent when unknown). A list
+// can ask for the rows whose client starts with a given text.
 //
-// This file does not compile until Begin.ClientLabel, Request.ClientLabel and
+// This file does not compile until Begin.Client, Request.Client and
 // Filter.Client exist.
 
-const clLabel = "runner/job-12/step-3/worker-b"
+const clName = "software-factory"
 
-func TestClientLabelStore_LiveStoredAndJSON(t *testing.T) {
+func TestClientStore_LiveStoredAndJSON(t *testing.T) {
 	c := &clock{t: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
 	r, _ := recorderT(t, t.TempDir(), c)
 	b := begin("qwen-8k")
-	b.ClientLabel = clLabel
+	b.Client = clName
 	labelled := r.Queued(b)
 	plain := r.Queued(begin("qwen-8k"))
 
@@ -30,10 +30,10 @@ func TestClientLabelStore_LiveStoredAndJSON(t *testing.T) {
 	for _, row := range r.Live() {
 		byID[row.ID] = row
 	}
-	if byID[labelled.ID()].ClientLabel != clLabel || byID[plain.ID()].ClientLabel != "" {
+	if byID[labelled.ID()].Client != clName || byID[plain.ID()].Client != "" {
 		t.Fatalf("live rows %+v", r.Live())
 	}
-	if got, ok := r.LiveByID(labelled.ID()); !ok || got.ClientLabel != clLabel {
+	if got, ok := r.LiveByID(labelled.ID()); !ok || got.Client != clName {
 		t.Fatalf("live by id %+v %v", got, ok)
 	}
 
@@ -44,11 +44,11 @@ func TestClientLabelStore_LiveStoredAndJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := r.Get(labelled.ID())
-	if err != nil || got.ClientLabel != clLabel {
+	if err != nil || got.Client != clName {
 		t.Fatalf("stored %+v %v", got, err)
 	}
 	got, err = r.Get(plain.ID())
-	if err != nil || got.ClientLabel != "" {
+	if err != nil || got.Client != "" {
 		t.Fatalf("stored plain %+v %v", got, err)
 	}
 	page, err := r.List(Filter{})
@@ -56,15 +56,15 @@ func TestClientLabelStore_LiveStoredAndJSON(t *testing.T) {
 		t.Fatalf("list %+v %v", page, err)
 	}
 	js, _ := json.Marshal(page.Requests)
-	if !strings.Contains(string(js), `"client_label":"`+clLabel+`"`) || strings.Count(string(js), `"client_label"`) != 1 {
-		t.Fatalf("rows as JSON (want client_label on the labelled row only): %s", js)
+	if !strings.Contains(string(js), `"client":"`+clName+`"`) || strings.Count(string(js), `"client"`) != 1 {
+		t.Fatalf("rows as JSON (want client on the labelled row only): %s", js)
 	}
 }
 
 // The column is the second step of the added-columns ledger
-// (usage_ext_migrations), named request_client_label; usage_migrations stays
+// (usage_ext_migrations), named request_client; usage_migrations stays
 // at 4.
-func TestClientLabelStore_ColumnAndLedger(t *testing.T) {
+func TestClientStore_ColumnAndLedger(t *testing.T) {
 	st := openT(t, Options{Dir: t.TempDir()})
 	var v, ext int
 	st.DB().QueryRow(`SELECT MAX(version) FROM usage_migrations`).Scan(&v)
@@ -74,17 +74,17 @@ func TestClientLabelStore_ColumnAndLedger(t *testing.T) {
 	}
 	var name string
 	st.DB().QueryRow(`SELECT name FROM usage_ext_migrations WHERE version = 2`).Scan(&name)
-	if name != "request_client_label" {
+	if name != "request_client" {
 		t.Fatalf("ext migration 2 is named %q", name)
 	}
-	if cols := columnsOf(t, st.DB(), "client_requests"); !strings.HasSuffix(cols, ",bench_run,ctx,client_label") {
+	if cols := columnsOf(t, st.DB(), "client_requests"); !strings.HasSuffix(cols, ",bench_run,ctx,client") {
 		t.Fatalf("columns %s", cols)
 	}
 }
 
 // Rows written by an older build (without the column's value) read with an
 // empty label; the other columns are read as before.
-func TestClientLabelStore_OlderRowsReadEmpty(t *testing.T) {
+func TestClientStore_OlderRowsReadEmpty(t *testing.T) {
 	dir := t.TempDir()
 	c := &clock{t: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
 	st := openT(t, Options{Dir: dir, Now: c.now})
@@ -97,19 +97,19 @@ func TestClientLabelStore_OlderRowsReadEmpty(t *testing.T) {
 	st.Close()
 	r, _ := recorderT(t, dir, c)
 	got, err := r.Get(9001)
-	if err != nil || got.ClientLabel != "" || got.Ctx != 8192 || got.BenchRun != "run-1" || got.Caller != "anonymous" {
+	if err != nil || got.Client != "" || got.Ctx != 8192 || got.BenchRun != "run-1" || got.Caller != "anonymous" {
 		t.Fatalf("older row %+v %v", got, err)
 	}
 }
 
 // A row a crash left running keeps its label when the next start closes it.
-func TestClientLabelStore_RestartKeepsLabel(t *testing.T) {
+func TestClientStore_RestartKeepsLabel(t *testing.T) {
 	dir := t.TempDir()
 	c := &clock{t: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
 	st := Open(Options{Dir: dir, Now: c.now})
 	r := NewRecorder(st)
 	b := begin("a")
-	b.ClientLabel = clLabel
+	b.Client = clName
 	tk := r.Queued(b)
 	c.add(time.Second)
 	tk.Started(Placement{}, nil) // stays running
@@ -123,7 +123,7 @@ func TestClientLabelStore_RestartKeepsLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := r2.Get(tk.ID())
-	if err != nil || got.Status != StatusFailed || got.Reason != ReasonSchedulerRestart || got.ClientLabel != clLabel {
+	if err != nil || got.Status != StatusFailed || got.Reason != ReasonSchedulerRestart || got.Client != clName {
 		t.Fatalf("closed row %+v %v", got, err)
 	}
 }
@@ -131,7 +131,7 @@ func TestClientLabelStore_RestartKeepsLabel(t *testing.T) {
 // Filter.Client keeps the rows whose label starts with it (case-sensitive,
 // every character literal: '_' and '%' are not wildcards), live and stored.
 // Empty means no filter.
-func TestClientLabelStore_FilterByPrefix(t *testing.T) {
+func TestClientStore_FilterByPrefix(t *testing.T) {
 	c := &clock{t: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
 	r, st := recorderT(t, t.TempDir(), c)
 	for _, x := range []struct {
@@ -140,7 +140,7 @@ func TestClientLabelStore_FilterByPrefix(t *testing.T) {
 	}{{"runner/r7/t1", false}, {"runner/r7/t2", true}, {"runner/r70/t1", false}, {"person", false}, {"", false}, {"a_b%c", false}} {
 		c.add(time.Minute)
 		b := begin("a")
-		b.ClientLabel = x.label
+		b.Client = x.label
 		e := done(10, 0, 10)
 		if x.failed {
 			e = End{Status: StatusFailed, Reason: "cut", TokensIn: -1, Reused: -1, TokensOut: -1, PrefillTPS: -1, DecodeTPS: -1}
@@ -148,7 +148,7 @@ func TestClientLabelStore_FilterByPrefix(t *testing.T) {
 		r.Queued(b).Ended(e)
 	}
 	b := begin("a")
-	b.ClientLabel = "runner/r7/t3"
+	b.Client = "runner/r7/t3"
 	r.Queued(b) // live, queued
 	if err := st.Flush(ctxT(t)); err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestClientLabelStore_FilterByPrefix(t *testing.T) {
 		if err != nil || len(p.Requests) != x.want {
 			labels := []string{}
 			for _, row := range p.Requests {
-				labels = append(labels, row.ClientLabel)
+				labels = append(labels, row.Client)
 			}
 			t.Errorf("%+v: %d rows %q, want %d (%v)", x.f, len(p.Requests), labels, x.want, err)
 		}
