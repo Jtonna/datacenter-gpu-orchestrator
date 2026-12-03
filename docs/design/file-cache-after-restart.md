@@ -1,6 +1,6 @@
 # The file-cache view after a scheduler restart (design note)
 
-Status: designed, not built. Written against main `6e0b1da`.
+Status: implemented on this branch. Written against main `6e0b1da`.
 
 ## 0. Summary
 
