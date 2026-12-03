@@ -197,6 +197,8 @@ curl -s -X POST $H/api/load -d '{"model":"gemma","nodes":["node-02","node-03"]}'
 
 `nodes` (ids or names the fleet view holds, in device order) places this one load as `force_nodes` would, without changing the profile: as `force_nodes`, the fit check is skipped and a load that can never fit there is refused. The instance shows `pinned_nodes` in `/api/status` (absent on any other instance) and is not reported stale for them; its next load follows the profile again. Refused with 409 (`already loaded or queued`) while the model is loaded, loading, stopping or queued: unload it first. Refused at once with 409 (`chosen zone unusable`) when a chosen zone is not in the fleet view, lost or offline, excluded, paused (also while an unpause is pending), set aside or outside the pool: a chosen-zones load never waits for such a zone, unlike a configured `force_nodes` profile. Audited as `load` with `nodes`. MCP: `plan_load` and `load_model` take `nodes`.
 
+`POST /api/unload` on a model that is not loaded but waits in the queue withdraws the loads a person queued with `POST /api/load` (the UI, MCP, a script; a benchmark run's loads are its own) and answers 200 `{"msg":"withdrawn","model":…,"withdrawn_queued_loads":N,"cancelled_queued_requests":0,"still_queued":M}`. Queued client requests stay and load the model unless `force` is given, which answers them 503 `unloaded` too. When only client requests or a benchmark run's loads wait and `force` is not given, the answer is 409 `queued`.
+
 ### A run-scoped load (a production profile with a run's settings)
 
 ```sh
