@@ -77,6 +77,7 @@ type hostOverheadRow struct {
 	Cause      string     `json:"cause"`
 	Restored   bool       `json:"restored"`
 	Used       bool       `json:"used"`
+	Why        string     `json:"why,omitempty"`
 	Profiles   []string   `json:"profiles"`
 	// Readings are the last three, newest first: the figure in force is mib
 	// (keep the higher), dated measured_at.
@@ -91,7 +92,7 @@ type hostReadingRow struct {
 
 func hostOverheadJSON(r scheduler.HostOverheadRow) hostOverheadRow {
 	out := hostOverheadRow{Shape: r.Shape, Node: string(r.Node), NodeName: r.NodeName, Devices: r.Devices, MiB: r.MiB, LogHostMiB: r.LogHostMiB,
-		MeasuredBy: r.MeasuredBy, Release: r.Release, LlamaBuild: r.LlamaBuild, Cause: r.Cause, Restored: r.Restored, Used: r.Used,
+		MeasuredBy: r.MeasuredBy, Release: r.Release, LlamaBuild: r.LlamaBuild, Cause: r.Cause, Restored: r.Restored, Used: r.Used, Why: r.Why,
 		Profiles: r.Profiles}
 	if !r.MeasuredAt.IsZero() {
 		at := r.MeasuredAt.UTC()

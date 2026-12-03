@@ -190,6 +190,50 @@ func TestNeedsListsDeviceOverheads(t *testing.T) {
 
 // GET /api/needs has no projection part with node_memory_projection off
 // (the default), and the part's rows have their documented fields.
+// TestNeedsHostOverheadWhyShown checks that a host overhead row with Used false
+// and a non-empty Why field includes "why" in the JSON.
+func TestNeedsHostOverheadWhyShown(t *testing.T) {
+	why := "below host_overhead_mib on a discrete-GPU node: used only while fill_reserve_kib_per_token is on"
+	b, _ := json.Marshal(hostOverheadJSON(scheduler.HostOverheadRow{Shape: "s", Node: "a", NodeName: "ps5-a", Devices: 1, MiB: 600, LogHostMiB: 150,
+		MeasuredBy: "q", Cause: "load", Profiles: []string{"q"}, Used: false, Why: why}))
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	if m["used"] != false {
+		t.Fatalf("expected used=false, got %v", m["used"])
+	}
+	if m["why"] != why {
+		t.Fatalf("expected why=%q, got %v", why, m["why"])
+	}
+}
+
+// TestNeedsHostOverheadWhyOmitted checks that a host overhead row with an
+// empty Why field omits the "why" key from the JSON.
+func TestNeedsHostOverheadWhyOmitted(t *testing.T) {
+	b, _ := json.Marshal(hostOverheadJSON(scheduler.HostOverheadRow{Shape: "s", Node: "a", NodeName: "ps5-a", Devices: 1, MiB: 600, LogHostMiB: 150,
+		MeasuredBy: "q", Cause: "load", Profiles: []string{"q"}, Used: true, Why: ""}))
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	if _, ok := m["why"]; ok {
+		t.Fatalf("expected no why key, got %v", m)
+	}
+}
+
+// TestNeedsDeviceOverheadNoWhy checks that deviceOverheadJSON (which embeds
+// hostOverheadRow) omits "why" when Why is empty.
+func TestNeedsDeviceOverheadNoWhy(t *testing.T) {
+	b, _ := json.Marshal(deviceOverheadJSON(scheduler.HostOverheadRow{Shape: "s", Node: "b", NodeName: "ps5-b", Devices: 2, MiB: 420, LogHostMiB: 310,
+		MeasuredBy: "q", Cause: "load", Profiles: []string{"q"},
+		Readings: []needstore.HostReading{{MiB: 420, At: time.Date(2026, 11, 24, 6, 0, 0, 0, time.UTC), Cause: "load"}},
+		Used:       true, Why: ""}))
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	if _, ok := m["why"]; ok {
+		t.Fatalf("expected no why key in device overhead, got %v", m)
+	}
+}
+
+// GET /api/needs has no projection part with node_memory_projection off
+// (the default), and the part's rows have their documented fields.
 func TestNeedsProjectionOnlyWhenOn(t *testing.T) {
 	e, _, _ := cfgEnv(t)
 	code, got := e.cdo("GET", "/api/needs", "", nil)
