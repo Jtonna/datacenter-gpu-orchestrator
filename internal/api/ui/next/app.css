@@ -1756,6 +1756,7 @@ table.bp-runs td.bp-start .bp-resw{gap:10px}
 .bp-tools .fs{max-width:200px;overflow:hidden;text-overflow:ellipsis}
 /* beside a docked panel: every view tab stays reachable; the tabs take their own line and wrap, the filters go under them */
 .bp-runsp.beside .bp-tools{flex-wrap:wrap}
+.bp-runsp.beside .zpills{flex:1 1 100%}
 .bp-runsp.beside .bp-tools .fs{max-width:130px;flex:0 1 auto}
 /* the run's figures: one line each, never a word a line; the time tile is the widest (board: flex-basis 130px) */
 .bp-kpis{display:flex;flex-wrap:wrap}

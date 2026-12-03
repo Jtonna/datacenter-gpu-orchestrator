@@ -275,25 +275,42 @@ func TestUINextBenchDetailLongTexts(t *testing.T) {
 	}})
 }
 
-// Beside a docked run or report panel (1536 and 1280) every view tab of the
-// Runs page stays reachable: no rule hides a tab or clips the tab row; the
-// row wraps (the Chrome pictures measure it: Bench-Runs__ui-panel-*.png).
+// Beside a docked run or report panel (1536 and 1280) every view pill of the
+// Runs page stays reachable: no rule hides a pill or clips the pill row; the
+// row wraps and, beside a panel, takes its own line (the Chrome pictures
+// measure it: Bench-Runs__ui-panel-*.png).
 func TestUINextBenchViewTabsNotHidden(t *testing.T) {
 	css, err := os.ReadFile(filepath.Join("ui", "next", "app.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range regexp.MustCompile(`(?s)([^{}]*)\{([^{}]*)\}`).FindAllStringSubmatch(string(css), -1) {
-		sel, body := rule[1], strings.ReplaceAll(rule[2], " ", "")
-		if !strings.Contains(sel, "bp-view") {
+	plain := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(string(css), "")
+	wraps, ownLine := false, false
+	for _, rule := range regexp.MustCompile(`(?s)([^{}]*)\{([^{}]*)\}`).FindAllStringSubmatch(plain, -1) {
+		sel, body := strings.TrimSpace(rule[1]), strings.ReplaceAll(rule[2], " ", "")
+		if !strings.Contains(sel, "zpills") && !strings.Contains(sel, ".fc") && !strings.Contains(sel, "bp-view") {
 			continue
 		}
 		if strings.Contains(body, "display:none") || strings.Contains(body, "overflow:hidden") || strings.Contains(body, "visibility:hidden") {
-			t.Errorf("a rule hides or clips the view tabs: %s{%s}", strings.TrimSpace(sel), rule[2])
+			t.Errorf("a rule hides or clips the view pills: %s{%s}", sel, rule[2])
 		}
-		if strings.Contains(sel, "bp-views") && strings.Contains(body, "flex-wrap:nowrap") {
-			t.Errorf("the view tabs may not wrap: %s{%s}", strings.TrimSpace(sel), rule[2])
+		if strings.Contains(sel, "bp-runsp") && strings.Contains(sel, "zpills") {
+			if strings.Contains(body, "flex-wrap:nowrap") {
+				t.Errorf("the view pills may not wrap: %s{%s}", sel, rule[2])
+			}
+			if strings.Contains(body, "flex-wrap:wrap") {
+				wraps = true
+			}
+			if strings.Contains(sel, ".beside") && strings.Contains(body, "flex:11100%") {
+				ownLine = true
+			}
 		}
+	}
+	if !wraps {
+		t.Error("no rule lets the Runs page's view pills wrap (.bp-runsp .zpills{flex-wrap:wrap})")
+	}
+	if !ownLine {
+		t.Error("beside a docked panel the view pills do not take their own line (.bp-runsp.beside .zpills{flex:1 1 100%})")
 	}
 }
 
