@@ -3,6 +3,7 @@ package scheduler
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
@@ -57,6 +58,7 @@ func (c *schedCore) runPasses() {
 
 func (c *schedCore) evalEntry(e *entry) {
 	p := e.prof
+	e.held = heldReason{}
 	if c.shutdown {
 		c.answerEntry(e, err503(ReasonShuttingDown, "the scheduler is shutting down", queueRetryAfter))
 		return
@@ -182,10 +184,23 @@ func (c *schedCore) plan(e *entry) bool {
 	}
 	ev := c.evictables(e.prof, e.clock)
 	if len(ev) == 0 {
+		text, names := c.noEvictableText(e.prof, e.clock)
+		c.noteHeld(e, heldNoEvictable, names, text)
 		return false
 	}
 	res, gate, err := c.evictPlan(e.prof, req, ev) // tight.go
 	if err != nil || gate != "" {
+		var names []string
+		for _, e2 := range ev {
+			names = append(names, e2.Instance)
+		}
+		if err != nil {
+			c.noteHeld(e, heldNoPlan, names, heldPrefix+"it does not fit even with every evictable model unloaded ("+strings.Join(names, ", ")+"): "+err.Error())
+		} else if strings.Contains(gate, "no eviction for a tight fit") {
+			c.noteHeld(e, heldTightFit, res.Victims, heldPrefix+"evicting "+c.victimsWords(res.Victims)+" was refused by the tight-fit rule: "+gate)
+		} else {
+			c.noteHeld(e, heldGate, res.Victims, heldPrefix+"evicting "+c.victimsWords(res.Victims)+" was refused by the reservation gate: "+gate)
+		}
 		return false
 	}
 	// A forced profile whose node was just released waits: the refusal
@@ -195,12 +210,14 @@ func (c *schedCore) plan(e *entry) bool {
 	// defaults nothing refuses a forced placement before its launch, and
 	// it evicts as in 0.1.6.
 	if len(e.prof.ForceNodes) > 0 && c.refusesBeforeEvict(e.prof) && c.anyJustReleased(res.Placement) {
+		c.noteHeld(e, heldJustReleased, res.Victims, heldPrefix+"evicting "+c.victimsWords(res.Victims)+" "+forcedFitWaitText(res.Placement, c))
 		return false
 	}
 	if c.evictWaits(e.prof, res.Placement, res.Victims, e.evictHeld) {
 		if e.evictHeld.IsZero() {
 			e.evictHeld = c.now
 		}
+		c.noteHeld(e, heldAverageStale, res.Victims, heldPrefix+"evicting "+c.victimsWords(res.Victims)+" waits until the average free figure of its zones counts again after a release (at most free_average_window, "+c.cfg.Defaults.FreeAverageWindow.String()+")")
 		return false
 	}
 	// A forced profile that could not fit its nodes even with nothing loaded
@@ -226,6 +243,11 @@ func (c *schedCore) plan(e *entry) bool {
 		return true
 	}
 	if wait {
+		text := heldPrefix + "evicting " + c.victimsWords(res.Victims) + " would not leave room for its conversation memory on the machine that hosts it"
+		if r, ok := c.serverHostRoom(e.prof, res.Victims); ok {
+			text += "; " + r.hostShortWords()
+		}
+		c.noteHeld(e, heldHostMemory, res.Victims, text)
 		return false
 	}
 	c.claimFor(e, res.Placement.Nodes, res.Victims, "")

@@ -759,7 +759,9 @@ func (s *Server) handleUnloadAllText(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, "OK\n")
 }
 
-func (s *Server) unload(w http.ResponseWriter, r *http.Request, model string, force bool) {
+// unloadBench is the forced unload of a benchmark run (X-Bench-Run), as before
+// UnloadOrWithdraw.
+func (s *Server) unloadBench(w http.ResponseWriter, r *http.Request, model string, force bool) {
 	// A benchmark run that ends (cancelled, failed, timed out) force-unloads
 	// what it loaded with X-Bench-Run: a load of its own that still waits in
 	// the queue is withdrawn first, so it cannot start later for nobody.
@@ -777,6 +779,39 @@ func (s *Server) unload(w http.ResponseWriter, r *http.Request, model string, fo
 	case err == nil:
 		s.auditRuntime(r, audit.ActionUnload, model, map[string]any{"force": force})
 		writeJSON(w, http.StatusOK, map[string]any{"msg": "ok", "model": model})
+	case errors.Is(err, scheduler.ErrNotLoaded):
+		writeJSON(w, http.StatusOK, map[string]any{"msg": "not loaded", "model": model})
+	case errors.Is(err, scheduler.ErrBusy):
+		proxy.WriteError(w, http.StatusConflict, err.Error()+" (use force to stop it anyway)", "invalid_request_error", "busy", nil)
+	default:
+		s.writeErr(w, err)
+	}
+}
+
+func (s *Server) unload(w http.ResponseWriter, r *http.Request, model string, force bool) {
+	// A benchmark run that ends (cancelled, failed, timed out) force-unloads
+	// what it loaded with X-Bench-Run: a load of its own that still waits in
+	// the queue is withdrawn first, so it cannot start later for nobody.
+	if run := benchRunHeader(r.Header.Get("X-Bench-Run")); force && run != "" {
+		s.unloadBench(w, r, model, force)
+		return
+	}
+	wd, err := s.sched.UnloadOrWithdraw(r.Context(), model, force)
+	switch {
+	case err == nil && wd.Loads+wd.Requests > 0:
+		s.auditRuntime(r, audit.ActionUnload, model,
+			map[string]any{"force": force, "withdrawn_queued_loads": wd.Loads,
+				"cancelled_queued_requests": wd.Requests, "still_queued": wd.Left})
+		writeJSON(w, http.StatusOK,
+			map[string]any{"msg": "withdrawn", "model": model,
+				"withdrawn_queued_loads":    wd.Loads,
+				"cancelled_queued_requests": wd.Requests,
+				"still_queued":             wd.Left})
+	case err == nil:
+		s.auditRuntime(r, audit.ActionUnload, model, map[string]any{"force": force})
+		writeJSON(w, http.StatusOK, map[string]any{"msg": "ok", "model": model})
+	case errors.Is(err, scheduler.ErrQueued):
+		proxy.WriteError(w, http.StatusConflict, err.Error()+" (use force to answer them 503 unloaded and withdraw the load)", "invalid_request_error", "queued", nil)
 	case errors.Is(err, scheduler.ErrNotLoaded):
 		writeJSON(w, http.StatusOK, map[string]any{"msg": "not loaded", "model": model})
 	case errors.Is(err, scheduler.ErrBusy):
