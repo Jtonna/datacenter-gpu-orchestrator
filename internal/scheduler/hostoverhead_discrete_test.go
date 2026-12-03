@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -116,5 +117,193 @@ func TestHostOverhead_DiscreteAbnormalStoresTheExitReason(t *testing.T) {
 	e, ok := h.c.hostOverheadAt(shapeOf(q), "a", 1)
 	if !ok || e.MiB != 1100 || e.Cause == needstore.CauseLoad {
 		t.Fatalf("expected MiB 1100 non-CauseLoad cause, got %+v", e)
+	}
+}
+
+// TestHostOverhead_DiscreteCycleRowUsedWithReserve: a cycle row of 300 on
+// a discrete node with reserve on is used.
+func TestHostOverhead_DiscreteCycleRowUsedWithReserve(t *testing.T) {
+	h := discreteOH(t)
+	reserveOnSettings(h)
+	h.viewChanged()
+
+	q := h.c.cfg.Profiles["q"]
+	build := h.c.llamaBuild
+	h.c.putHostOverhead(measured(shapeOf(q), "a", 1, 300, h.clk.Now(), build))
+	e := h.c.hostOHs[hostKey{shape: shapeOf(q), node: "a", devices: 1}]
+	e.Cause = HostCauseCycleHigh
+	e.Readings[0].Cause = HostCauseCycleHigh
+
+	r := h.c.dryPlan("q")
+	if r.HostOverheadMiB != 300 || r.HostOverheadSource != HostOverheadMeasured {
+		t.Fatalf("expected 300 %q, got %d %q", HostOverheadMeasured, r.HostOverheadMiB, r.HostOverheadSource)
+	}
+	rows := h.c.hostOverheadRows()
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	if !rows[0].Used || rows[0].Why != "" {
+		t.Fatalf("row Used=%v Why=%q", rows[0].Used, rows[0].Why)
+	}
+}
+
+// TestHostOverhead_DiscreteCycleRowNotUsedWithoutReserve: a cycle row of
+// 300 on a discrete node without reserve is not used.
+func TestHostOverhead_DiscreteCycleRowNotUsedWithoutReserve(t *testing.T) {
+	h := discreteOH(t)
+	// reserve off (the default)
+
+	q := h.c.cfg.Profiles["q"]
+	build := h.c.llamaBuild
+	h.c.putHostOverhead(measured(shapeOf(q), "a", 1, 300, h.clk.Now(), build))
+	e := h.c.hostOHs[hostKey{shape: shapeOf(q), node: "a", devices: 1}]
+	e.Cause = HostCauseCycleHigh
+	e.Readings[0].Cause = HostCauseCycleHigh
+
+	r := h.c.dryPlan("q")
+	if r.HostOverheadMiB != 1024 || r.HostOverheadSource != HostOverheadFromSetting {
+		t.Fatalf("expected 1024 %q, got %d %q", HostOverheadFromSetting, r.HostOverheadMiB, r.HostOverheadSource)
+	}
+	rows := h.c.hostOverheadRows()
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	if rows[0].Used || !strings.Contains(rows[0].Why, "fill_reserve_kib_per_token") {
+		t.Fatalf("row Used=%v Why=%q", rows[0].Used, rows[0].Why)
+	}
+	if r.Memory == nil || len(r.Memory.Nodes) != 1 {
+		t.Fatalf("memory %+v", r.Memory)
+	}
+	if r.Memory.Nodes[0].HostOverheadSource != HostOverheadFromSetting {
+		t.Fatalf("node host overhead source %q", r.Memory.Nodes[0].HostOverheadSource)
+	}
+}
+
+// TestHostOverhead_DiscreteLoadRowNotUsed: a cause "load" row of 300 on a
+// discrete node with reserve on is not used.
+func TestHostOverhead_DiscreteLoadRowNotUsed(t *testing.T) {
+	h := discreteOH(t)
+	reserveOnSettings(h)
+	h.viewChanged()
+
+	q := h.c.cfg.Profiles["q"]
+	build := h.c.llamaBuild
+	h.c.putHostOverhead(measured(shapeOf(q), "a", 1, 300, h.clk.Now(), build))
+	// e.Cause stays "load" (from measured)
+
+	r := h.c.dryPlan("q")
+	if r.HostOverheadMiB != 1024 || r.HostOverheadSource != HostOverheadFromSetting {
+		t.Fatalf("expected 1024 %q, got %d %q", HostOverheadFromSetting, r.HostOverheadMiB, r.HostOverheadSource)
+	}
+	rows := h.c.hostOverheadRows()
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	if rows[0].Used || !strings.Contains(rows[0].Why, "normal cycle") {
+		t.Fatalf("row Used=%v Why=%q", rows[0].Used, rows[0].Why)
+	}
+}
+
+// TestHostOverhead_DiscreteOtherBuildNotUsed: a cycle row of 300 with
+// another llama build on a discrete node with reserve on is not used.
+func TestHostOverhead_DiscreteOtherBuildNotUsed(t *testing.T) {
+	h := discreteOH(t)
+	reserveOnSettings(h)
+	h.viewChanged()
+
+	q := h.c.cfg.Profiles["q"]
+	// Use a different build
+	h.c.putHostOverhead(measured(shapeOf(q), "a", 1, 300, h.clk.Now(), "bbbbbbb2"))
+	e := h.c.hostOHs[hostKey{shape: shapeOf(q), node: "a", devices: 1}]
+	e.Cause = HostCauseCycleHigh
+	e.Readings[0].Cause = HostCauseCycleHigh
+
+	r := h.c.dryPlan("q")
+	if r.HostOverheadMiB != 1024 || r.HostOverheadSource != HostOverheadFromSetting {
+		t.Fatalf("expected 1024 %q, got %d %q", HostOverheadFromSetting, r.HostOverheadMiB, r.HostOverheadSource)
+	}
+	rows := h.c.hostOverheadRows()
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	if rows[0].Used || !strings.Contains(rows[0].Why, "another llama build") {
+		t.Fatalf("row Used=%v Why=%q", rows[0].Used, rows[0].Why)
+	}
+}
+
+// TestHostOverhead_DiscreteRowAboveSettingUsed: a "load" row of 1500
+// (above setting) on a discrete node with reserve off is used.
+func TestHostOverhead_DiscreteRowAboveSettingUsed(t *testing.T) {
+	h := discreteOH(t)
+	// reserve off (the default)
+
+	q := h.c.cfg.Profiles["q"]
+	build := h.c.llamaBuild
+	h.c.putHostOverhead(measured(shapeOf(q), "a", 1, 1500, h.clk.Now(), build))
+	// e.Cause stays "load"
+
+	r := h.c.dryPlan("q")
+	if r.HostOverheadMiB != 1500 || r.HostOverheadSource != HostOverheadMeasured {
+		t.Fatalf("expected 1500 %q, got %d %q", HostOverheadMeasured, r.HostOverheadMiB, r.HostOverheadSource)
+	}
+	rows := h.c.hostOverheadRows()
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	if !rows[0].Used || rows[0].Why != "" {
+		t.Fatalf("row Used=%v Why=%q", rows[0].Used, rows[0].Why)
+	}
+}
+
+// TestHostOverhead_SharedLoadRowStillUsed: a "load" row of 300 on a shared
+// node with reserve off is still used (today's behaviour).
+func TestHostOverhead_SharedLoadRowStillUsed(t *testing.T) {
+	h := ohHarness(t)
+	// reserve off (the default)
+
+	q := h.c.cfg.Profiles["q"]
+	build := h.c.llamaBuild
+	h.c.putHostOverhead(measured(shapeOf(q), "a", 1, 300, h.clk.Now(), build))
+
+	r := h.c.dryPlan("q")
+	if r.HostOverheadMiB != 300 || r.HostOverheadSource != HostOverheadMeasured {
+		t.Fatalf("expected 300 %q, got %d %q", HostOverheadMeasured, r.HostOverheadMiB, r.HostOverheadSource)
+	}
+	rows := h.c.hostOverheadRows()
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	if !rows[0].Used || rows[0].Why != "" {
+		t.Fatalf("row Used=%v Why=%q", rows[0].Used, rows[0].Why)
+	}
+}
+
+// TestHostOverhead_DiscreteSettingOnlyWins: a cycle row of 300 on a
+// discrete node with reserve on, but host_overhead_setting_only, still
+// uses the setting.
+func TestHostOverhead_DiscreteSettingOnlyWins(t *testing.T) {
+	h := discreteOH(t)
+	reserveOnSettings(h)
+	h.viewChanged()
+
+	h.cfg.Defaults.HostOverheadSettingOnly = true
+
+	q := h.c.cfg.Profiles["q"]
+	build := h.c.llamaBuild
+	h.c.putHostOverhead(measured(shapeOf(q), "a", 1, 300, h.clk.Now(), build))
+	e := h.c.hostOHs[hostKey{shape: shapeOf(q), node: "a", devices: 1}]
+	e.Cause = HostCauseCycleHigh
+	e.Readings[0].Cause = HostCauseCycleHigh
+
+	r := h.c.dryPlan("q")
+	if r.HostOverheadMiB != 1024 || r.HostOverheadSource != HostOverheadFromSetting {
+		t.Fatalf("expected 1024 %q, got %d %q", HostOverheadFromSetting, r.HostOverheadMiB, r.HostOverheadSource)
+	}
+	rows := h.c.hostOverheadRows()
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	if rows[0].Used || rows[0].Why != "" {
+		t.Fatalf("row Used=%v Why=%q (discrete check passed, but setting_only blocks)", rows[0].Used, rows[0].Why)
 	}
 }

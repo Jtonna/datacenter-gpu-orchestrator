@@ -131,10 +131,37 @@ func (c *schedCore) discreteHost(id core.NodeID) bool {
 	return ok && !n.SharedMemory
 }
 
+// discreteLowerRefused returns "" when the below-setting measured figure e
+// may be used on a discrete-GPU host node. When c.discreteHost(id) &&
+// e.MiB < setting, it returns the first reason that applies, in this order:
+// wrong cause, wrong build, reserve off. Otherwise it returns "".
+func (c *schedCore) discreteLowerRefused(id core.NodeID, e *hostOH, setting int) string {
+	if !(c.discreteHost(id) && e.MiB < setting) {
+		return ""
+	}
+	if e.Cause != HostCauseCycleHigh {
+		return "below host_overhead_mib on a discrete-GPU node: used only from a normal cycle that served requests"
+	}
+	if !c.buildsAgree(e.LlamaBuild) {
+		return "below host_overhead_mib on a discrete-GPU node: measured on another llama build"
+	}
+	if !c.reserveOn() {
+		return "below host_overhead_mib on a discrete-GPU node: used only while fill_reserve_kib_per_token is on"
+	}
+	return ""
+}
+
 // hostOverheadOf is what hosting p on node id of a placement of devices
 // devices takes: the figure, where it comes from (HostOverheadFromSetting or
 // HostOverheadMeasured) and, for a measured one, the date of the reading in
 // force.
+//
+// On a discrete-GPU host node, a stored figure below host_overhead_mib
+// lowers the plan's charge only when (a) the figure came from a normal cycle
+// (HostCauseCycleHigh), (b) it was measured on the current llama build
+// (buildsAgree), and (c) the fill reserve is on (reserveOn). Otherwise the
+// plan uses host_overhead_mib. Shared-memory nodes and figures at or above
+// the setting behave as before.
 func (c *schedCore) hostOverheadOf(p *core.Profile, id core.NodeID, devices int) (int, string, time.Time) {
 	setting := max(c.cfg.Defaults.HostOverheadMiB, 0)
 	if c.cfg.Defaults.HostOverheadSettingOnly || id == "" {
@@ -149,6 +176,9 @@ func (c *schedCore) hostOverheadOf(p *core.Profile, id core.NodeID, devices int)
 	}
 	if e.restored && !c.buildsAgree(e.LlamaBuild) && e.MiB <= setting {
 		return setting, HostOverheadFromSetting, time.Time{} // another llama build: it only raises the setting
+	}
+	if c.discreteLowerRefused(id, e, setting) != "" {
+		return setting, HostOverheadFromSetting, time.Time{}
 	}
 	return e.MiB, HostOverheadMeasured, e.MeasuredAt
 }
@@ -424,7 +454,10 @@ func numberOf(v any) (int, bool) {
 // HostOverheadRow is one measured host overhead in GET /api/needs. Used
 // says whether plans use it now (not with host_overhead_setting_only, not
 // when it was restored from another llama build and is not above the
-// setting); Profiles are the profiles of its shape.
+// setting, or on a discrete-GPU node with a below-setting figure from the
+// wrong cause, build, or without fill reserve); Profiles are the profiles
+// of its shape. Why explains why a below-setting measured figure is not used;
+// empty when the figure is used or when another rule decides.
 type HostOverheadRow struct {
 	Shape      string
 	Node       core.NodeID
@@ -439,6 +472,7 @@ type HostOverheadRow struct {
 	Cause      string
 	Restored   bool
 	Used       bool
+	Why        string
 	Readings   []needstore.HostReading
 	Profiles   []string
 }
@@ -463,10 +497,11 @@ func (c *schedCore) hostOverheadRows() []HostOverheadRow {
 	setting := max(c.cfg.Defaults.HostOverheadMiB, 0)
 	out := []HostOverheadRow{}
 	for k, e := range c.hostOHs {
+		why := c.discreteLowerRefused(k.node, e, setting)
 		r := HostOverheadRow{Shape: k.shape, Node: k.node, NodeName: c.nodeName(k.node), Devices: k.devices, MiB: e.MiB, LogHostMiB: e.LogHostMiB,
 			MeasuredBy: e.Profile, MeasuredAt: e.MeasuredAt, Release: e.Release, LlamaBuild: e.LlamaBuild, Cause: e.Cause, Restored: e.restored,
-			Used:     !c.cfg.Defaults.HostOverheadSettingOnly && (!e.restored || c.buildsAgree(e.LlamaBuild) || e.MiB > setting),
-			Readings: slices.Clone(e.Readings), Profiles: usersOf(k)}
+			Used:     !c.cfg.Defaults.HostOverheadSettingOnly && (!e.restored || c.buildsAgree(e.LlamaBuild) || e.MiB > setting) && why == "",
+			Readings: slices.Clone(e.Readings), Profiles: usersOf(k), Why: why}
 		if r.Readings == nil {
 			r.Readings = []needstore.HostReading{}
 		}
