@@ -301,6 +301,18 @@ Check after a start: `curl -s $H/api/system | jq .programs`. `served: false` com
 3. Agents of the old release are refused with `agent_too_old` and update themselves. A Docker node exits and waits: run `potluck-agent-setup --docker ...` on it again, which builds the image for the new release.
 4. Check that every node is back: `curl -s $H/api/nodes | jq '.nodes[] | {name, state, release}'`.
 
+### Replace a platform's programs within a release
+
+When the llama source stays the same and only how one platform's programs are built changes (for example GPU code for one more CUDA architecture, from a fork release that rebuilds the same source commit), no new release is needed:
+
+1. Check the new programs print the release's llama build: `./llama-server --version` must name the commit in `release.json` `builds.llama`.
+2. Nothing loaded: `curl -s $H/running`. Copy the platform folder outside the release folder as the way back (for example `programs/<release>-<platform>-prev/`: only the served release's folder is read).
+3. Replace `llama-server` and `rpc-server` in `programs/<release>/<platform>/` and write that folder's `SHA256SUMS` again (above).
+4. Restart the scheduler with the same image (`docker compose up -d --force-recreate potluck`): the release is read only at start. This ends every loaded model.
+5. Check `/api/system` `.programs` and that every node of the platform shows `programs_ready: true` again; those nodes downloaded the new files while idle.
+
+To go back: put the old files and `SHA256SUMS` back and restart again.
+
 ---
 
 ## F. Update or roll back the scheduler

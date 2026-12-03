@@ -2,6 +2,15 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 programs refresh — CUDA programs also for compute capability 7.5
+
+No scheduler image, no agent, no wire, configuration or database change; the release stays 0.1.12 and its llama build stays `81fc5e87f32de8ab7dc3b0eb85d161c889e73db3`.
+
+- **What changes.** The `linux-amd64-cuda` folder of `programs/0.1.12/` gets the `llama-server` and `rpc-server` of fork release `potluck-llama-v0.3.3`: the same source commit as `potluck-llama-v0.3.0`, built with a recipe that compiles GPU code for compute capability 7.5 as well (RTX 20 series; before: 8.6, 8.9 and 12.0 only, so on a 7.5 card `llama-server` stopped at the first kernel with "no kernel image is available for execution on the device"). Their `--version` names the same commit and build number, so the same-build rule, the host program and every stored need are unaffected. The fork's manifest records the recipe commit beside the llama build.
+- **The Vulkan folder is unchanged.** Keep its files as they are: they come from the same source commit.
+- **How nodes get it.** A release is loaded when the scheduler starts, so restart the scheduler (same image) after replacing the files and writing the folder's new `SHA256SUMS`. Every agent registers again; a CUDA node whose held files differ from the new sha256 downloads them while idle (agent contract 5.3); other nodes download nothing. A Docker node needs no new image: its programs live in its data volume, not in the image.
+- **Check:** `curl -s $H/api/system | jq .programs` (served, no error) and, per CUDA node, `programs_ready: true` in `/api/nodes`.
+
 ## Unreleased — Scheduler image: per-node memory projected by llama.cpp (opt-in)
 
 No agent change, no new port, no agent contract change. One new setting, off by default; two new tables; one new history event type. With the setting off nothing in the decisions, the plans, the API output or the stored data changes.
