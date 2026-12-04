@@ -103,7 +103,7 @@ export function comparePage(cd, a, b) {
   if (cd.status === 404) {
     return [
       backLink('Runs', href('benchmarks', ['runs'])),
-      pageHead(la + ' and ' + lb.toLowerCase()),
+      pageHead(la + ' and run ' + b),
       h('section.card', empty('There is no such run', 'One of the two runs may have been removed.')),
     ];
   }
@@ -111,7 +111,7 @@ export function comparePage(cd, a, b) {
   if (cd.err) {
     return [
       backLink('Runs', href('benchmarks', ['runs'])),
-      pageHead(la + ' and ' + lb.toLowerCase()),
+      pageHead(la + ' and run ' + b),
       h('section.card', banner('err', ['The runs could not be compared: ', cd.err])),
     ];
   }
@@ -119,7 +119,7 @@ export function comparePage(cd, a, b) {
   if (cd.got == null) {
     return [
       backLink('Runs', href('benchmarks', ['runs'])),
-      pageHead(la + ' and ' + lb.toLowerCase()),
+      pageHead(la + ' and run ' + b),
       h('section.card', skeleton(6)),
     ];
   }
@@ -134,8 +134,8 @@ export function comparePage(cd, a, b) {
   const diffN = envs.filter(e => e.a != null && e.b != null && String(e.a) !== String(e.b)).length;
   const envHead = ['' , la, lb];
   const envRows = envs.map(e => {
-    const aVal = e.a != null ? e.a : DASH;
-    const bVal = e.b != null ? e.b : DASH;
+    const aVal = e.a != null && e.a !== '' ? e.a : h('span.mut', 'not recorded');
+    const bVal = e.b != null && e.b !== '' ? e.b : h('span.mut', 'not recorded');
     const same_ = !(e.a != null && e.b != null && String(e.a) !== String(e.b));
     return h('tr', { key: e.key, 'data-key': e.key, 'data-diff': same_ ? 'same' : 'diff' },
       h('td', envKeyWord(e)),
@@ -144,8 +144,7 @@ export function comparePage(cd, a, b) {
   });
   const envCount = diffN === 1 ? '1 fact differs' : (diffN ? diffN + ' facts differ' : 'The environment is the same');
   const envCard = h('section.card', { 'aria-label': 'Environment' },
-    h('div.ch', h('h2', 'Environment'), h('span.grow')),
-    h('span.mut', { 'data-diff-count': String(diffN) }, envCount),
+    h('div.ch', h('h2', 'Environment'), h('span.mut', { 'data-diff-count': String(diffN) }, envCount), h('span.grow')),
     h('table.tbl.cmp-tbl', { 'data-compare': 'env' },
       h('thead', h('tr', h('th', ''), h('th', { scope: 'col' }, la), h('th', { scope: 'col' }, lb))),
       h('tbody', envRows)));
@@ -211,15 +210,15 @@ export function comparePage(cd, a, b) {
     const prof = o.profile || '';
     const zn = o.node_count != null ? (o.node_count === 1 ? '1 zone' : num(o.node_count) + ' zones') : '';
     oneSideRows.push(h('div.bl', { 'data-only': 'a', 'data-use': o.use },
-      o.use + ' · ' + prof + (zn ? ' · ' + zn : null),
-      'only in run ' + a));
+      o.use + ' · ' + prof + (zn ? ' · ' + zn : ''),
+      h('span.mut', ' · only in run ' + a)));
   }
   for (const o of onlyB) {
     const prof = o.profile || '';
     const zn = o.node_count != null ? (o.node_count === 1 ? '1 zone' : num(o.node_count) + ' zones') : '';
     oneSideRows.push(h('div.bl', { 'data-only': 'b', 'data-use': o.use },
-      o.use + ' · ' + prof + (zn ? ' · ' + zn : null),
-      'only in run ' + b));
+      o.use + ' · ' + prof + (zn ? ' · ' + zn : ''),
+      h('span.mut', ' · only in run ' + b)));
   }
   const oneSideCard = oneSideRows.length ? h('section.card', { 'aria-label': 'Only in one run' },
     h('h2', 'Only in one run'), oneSideRows) : null;
@@ -228,14 +227,14 @@ export function comparePage(cd, a, b) {
   if (!groups.length && !oneSideCard) {
     return [
       backLink('Runs', href('benchmarks', ['runs'])),
-      pageHead(la + ' and ' + lb.toLowerCase()),
+      pageHead(la + ' and run ' + b),
       envCard, h('section.card', empty('Nothing to compare', '')),
     ];
   }
 
   return [
     backLink('Runs', href('benchmarks', ['runs'])),
-    pageHead(la + ' and ' + lb.toLowerCase()),
+    pageHead(la + ' and run ' + b),
     envCard,
     ...useCards,
     oneSideCard,
@@ -289,19 +288,19 @@ export function compareRunDialog(run) {
     const shown = scored.slice(0, 8);
     const more = scored.length > 8;
 
-    list.replaceChildren(...shown.map(r => {
+    list.replaceChildren(...[...shown.map(r => {
       const same = (sameGroup && r.suite_id === sameGroup) || (sameBenchmark && r.benchmark_id === sameBenchmark);
       const pickLabel = 'Run ' + r.number;
       const parts = [h('span', pickLabel)];
       if (r.suite_name || r.benchmark_id) parts.push(h('span.mut', ' · ' + (r.suite_name || r.benchmark_id)));
-      parts.push(h('span.mut', ' · ' + when(r.started_at || r.queued_at)));
+      parts.push(h('span.mut', ' · ', when(r.started_at || r.queued_at)));
       if (same) {
         const sameLabel = sameGroup ? 'same group' : 'same benchmark';
         parts.push(h('span.mut', ' · ' + sameLabel));
       }
       return h('button.cmp-pick', { type: 'button', 'data-pick': String(r.number), ...(same ? { 'data-same': '' } : {}),
         onclick: () => pick(r) }, ...parts);
-    }), more ? h('span.mut', '+ ' + (scored.length - 8) + ' more: type to narrow') : null, !shown.length ? h('span.mut', 'No other run matches') : null);
+    }), more ? h('span.mut', '+ ' + (scored.length - 8) + ' more: type to narrow') : null, !shown.length ? h('span.mut', 'No other run matches') : null].filter(Boolean));
   }
   async function pick(r) {
     if (closeDlg) closeDlg(undefined);

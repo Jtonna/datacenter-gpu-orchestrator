@@ -29,6 +29,11 @@ func TestBenchCompareOpenFromRun(t *testing.T) {
 			"pageNone":     []string{"div.dlg button.cmp-pick[data-pick='46']", "div.dlg button.cmp-pick[data-pick='45'][data-same]", "div.dlg button.cmp-pick[data-pick='49']"},
 			"fetchedQuery": []string{`^GET /api/bench/runs\?limit=50$`},
 			"hash":         "#/benchmarks/runs/46"},
+		// each pick names its date as a date (a time element), and the list holds no "null"
+		map[string]any{"name": "run panel: the picker's dates and its list", "route": "#/benchmarks/runs/46", "status": st, "width": 1536, "click": open,
+			"pageHas":     []string{"div.dlg button.cmp-pick[data-pick='45'] time[datetime]"},
+			"notOnPage":   []string{"[object"},
+			"notOnPageRe": []string{`\bnull\b`}},
 		map[string]any{"name": "run panel: the search narrows the picker", "route": "#/benchmarks/runs/46", "status": st, "width": 1536,
 			"click":    append(append([]any{}, open...), map[string]any{"type": "div.dlg input[data-cmp-search]", "value": "coding"}),
 			"pageHas":  []string{"div.dlg button.cmp-pick[data-pick='45']"},

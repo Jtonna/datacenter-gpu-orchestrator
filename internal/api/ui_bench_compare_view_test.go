@@ -47,6 +47,7 @@ func benchCompareFetch(t *testing.T) map[string]any {
 	f := benchBoards(t)
 	f["/api/bench/compare"] = map[string]any{"$match": []any{
 		[]any{`a=46&b=45`, benchCompareAnswer()},
+		[]any{`a=run-46&b=run-20261203T054011-42db88`, benchCompareAnswer()},
 		[]any{`a=46&b=99`, map[string]any{"$status": 404, "$body": map[string]any{"error": map[string]any{"message": "not found"}}}},
 		[]any{`a=46&b=46`, map[string]any{"$status": 400, "$body": map[string]any{"error": map[string]any{"message": "a and b must name two different runs"}}}},
 		[]any{`a=46&b=44`, map[string]any{"a": map[string]any{"id": "run-46", "number": 46}, "b": map[string]any{"id": "run-44", "number": 44},
@@ -71,7 +72,8 @@ func TestBenchCompareViewPage(t *testing.T) {
 				"Whole step · Lowest free memory", "on zone-1", "2.0 GB", "not measured",
 				"Context fill · First token", "950 ms",
 				"40.0 s", "44.0 s", "+4.0 s", "+10%",
-				"Only in one run", "fill-context · gemma-4-12b · 2 zones", "only in run 46", "cold-load-qwen · qwen3.5-4b · 1 zone", "only in run 45"},
+				"Only in one run", "fill-context · gemma-4-12b · 2 zones · only in run 46", "cold-load-qwen · qwen3.5-4b · 1 zone · only in run 45",
+				"not recorded"},
 			"order": []string{"Environment", "cold-load-gemma", "cold-response-repeat-qwen", "Whole step · Lowest free memory", "Load · Load time", "Requests · Generation", "Context fill · First token", "Only in one run"},
 			"has": []string{"a.back[href='#/benchmarks/runs']", "div.page-head h1",
 				"table.cmp-tbl[data-compare=env] tr[data-key=scheduler_version][data-diff=diff]", "table.cmp-tbl[data-compare=env] tr[data-key=config_revision][data-diff=same]",
@@ -79,12 +81,20 @@ func TestBenchCompareViewPage(t *testing.T) {
 				"section.card[data-use=cold-response-repeat-qwen] tr[data-metric=lowest_available_mib][data-node=zone-1]",
 				"section.card[data-use=cold-load-gemma] tr[data-metric=load_s]",
 				"table[data-compare=use] td[data-side=a][data-who]", "table[data-compare=use] td[data-side=b][data-who]", "table[data-compare=use] td[data-side=diff][data-who=Difference]",
-				"div.bl[data-only=a][data-use=fill-context]", "div.bl[data-only=b][data-use=cold-load-qwen]"},
+				"div.bl[data-only=a][data-use=fill-context]", "div.bl[data-only=b][data-use=cold-load-qwen]",
+				// the count of differing facts sits in the card's head, in line with the rows
+				"section.card[aria-label=Environment] div.ch span[data-diff-count='2']",
+				"table.cmp-tbl[data-compare=env] td span.mut"},
 			"count": map[string]any{"section.card[data-use]": 2, "section.card[data-use=cold-response-repeat-qwen] tbody tr": 4, "div.bl[data-only]": 2},
 			// plain numbers: no better or worse colour, no metric key in the text, no run panel beside it
 			"none":        []string{".ok-t", ".warn-t", ".err-t", ".b-aside"},
-			"notOnPageRe": []string{`[a-z]{3,}_[a-z]{3,}`},
+			"notOnPageRe": []string{`[a-z]{3,}_[a-z]{3,}`, `\bnull\b`, `\d (zone|zones)only`, `\bzones?only`},
+			"notOnPage":   []string{"[object"},
 			"pageNone":    []string{"aside.side"}},
+		// runs named by id: the heading keeps each id as written
+		map[string]any{"name": "compare: runs by id keep their case", "route": "#/benchmarks/runs/compare/run-46/run-20261203T054011-42db88", "status": st, "width": 1536,
+			"expect": []string{"Run run-46 and run run-20261203T054011-42db88"},
+			"absent": []string{"run-20261203t054011"}},
 		// the phone: the same page; cmp-tbl folds each row into its cells, each
 		// with its label (data-who: "Run 46", "Run 45", "Difference"; app.css's
 		// .cmp-tbl td[data-who]::before), so no CSS of its own is needed
