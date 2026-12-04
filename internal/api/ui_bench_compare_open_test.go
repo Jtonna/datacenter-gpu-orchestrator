@@ -53,8 +53,8 @@ func TestBenchCompareOpenFromGroup(t *testing.T) {
 	open := []any{"aside.side button[data-act=compare-two]"}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": f, "cases": []any{
 		map[string]any{"name": "group panel: Compare two is a button now", "route": "#/benchmarks/all/all-load", "status": st, "width": 1536,
-			"pageHas":  []string{"aside.side button[data-act=compare-two]:not([disabled])"},
-			"pageNone": []string{"aside.side [data-notyet=b10]"}},
+			"pageHas":  []string{"aside.side button[data-act=compare-two]"},
+			"pageNone": []string{"aside.side [data-notyet=b10]", "aside.side button[data-act=compare-two][disabled]"}},
 		map[string]any{"name": "group panel: Compare two opens the picker for the latest run", "route": "#/benchmarks/all/all-load", "status": st, "width": 1536, "click": open,
 			"page":     []string{"Compare run 46 with…", "same group"},
 			"pageHas":  []string{"div.dlg button.cmp-pick[data-pick='41'][data-same]"},
