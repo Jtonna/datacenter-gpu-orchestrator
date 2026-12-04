@@ -173,8 +173,8 @@ func TestAutoHost_SingleNode(t *testing.T) {
 }
 
 // Who opts in: host: node without force_nodes always; a profile that says
-// nothing only with auto_host; host: server never; a forced profile keeps
-// its own rule (its first node with host: node, else the server).
+// nothing only with auto_host (forced to two nodes or more as well);
+// host: server never; a forced host: node profile keeps its first node.
 func TestAutoHost_WhoIsChosenAtLoadTime(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -187,7 +187,8 @@ func TestAutoHost_WhoIsChosenAtLoadTime(t *testing.T) {
 		{"said nothing, auto_host off", false, nil, false, false},
 		{"host: node, auto_host off", false, func(p *core.Profile) { p.HostWord = core.HostNode }, true, true},
 		{"host: server, auto_host on", true, func(p *core.Profile) { p.HostWord = core.HostServer }, false, false},
-		{"forced, said nothing, auto_host on", true, func(p *core.Profile) { p.ForceNodes, p.TensorSplit = []string{"b", "a"}, []int{1, 1} }, false, false},
+		// forced-profile follow-up: chosen among the forced nodes (hostauto_forced_test.go)
+		{"forced, said nothing, auto_host on", true, func(p *core.Profile) { p.ForceNodes, p.TensorSplit = []string{"b", "a"}, []int{1, 1} }, true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := autoHarness(t)

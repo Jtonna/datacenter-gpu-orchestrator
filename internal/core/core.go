@@ -187,7 +187,9 @@ type Profile struct {
 	// HostServer or HostNode. Without force_nodes, HostNode (or "" with the
 	// setting auto_host on) lets the scheduler host the load on one of the
 	// nodes it placed it on, when one can (scheduler hostauto.go); Host
-	// stays "" then, so the profile's need shape is the server's.
+	// stays "" then, so the profile's need shape is the server's. With
+	// force_nodes, "" and auto_host on do the same among the forced nodes
+	// when there are two or more.
 	HostWord string
 	// Description is free text for people (one line, at most 500
 	// characters). It changes nothing in scheduling: a loaded instance is

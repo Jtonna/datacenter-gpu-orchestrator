@@ -46,6 +46,8 @@ func TestProfileHostWord(t *testing.T) {
 		{"    host: node\n", "", core.HostNode},
 		{"    force_nodes: [a, b]\n    host: node\n", core.HostNode, core.HostNode},
 		{"    force_nodes: [a, b]\n    host: server\n", "", core.HostServer},
+		// forced and silent: the scheduler may choose among a, b (auto_host)
+		{"    force_nodes: [a, b]\n", "", ""},
 	} {
 		c := mustParse(t, prof(llama+tt.yaml)+agents)
 		if p := c.Profiles["p"]; p.Host != tt.host || p.HostWord != tt.word {
@@ -67,8 +69,15 @@ func TestAutoHostSetting(t *testing.T) {
 	if !c.Defaults.AutoHost {
 		t.Fatal("auto_host: true not read")
 	}
-	if _, ok := SettingFieldByKey(ScopeSettings, "auto_host"); !ok {
+	if f, ok := SettingFieldByKey(ScopeSettings, "auto_host"); !ok {
 		t.Error("auto_host is not in the schema")
+	} else if !strings.Contains(f.Description, "forced to two nodes or more") {
+		t.Errorf("auto_host describes forced profiles too: %q", f.Description)
+	}
+	// a forced profile that says nothing is valid with auto_host on
+	c = mustParse(t, "defaults: {membership: agents, auto_host: true}\nprofiles:\n  p:\n    model: m.gguf\n    ctx: 4096\n    force_nodes: [a, b]\n    tensor_split: [3, 1]\n")
+	if p := c.Profiles["p"]; p.Host != "" || p.HostWord != "" || len(p.ForceNodes) != 2 {
+		t.Errorf("forced profile %+v", p)
 	}
 }
 

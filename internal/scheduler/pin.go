@@ -46,7 +46,7 @@ func (c *schedCore) prunePins() {
 		if e := c.entries[p.Name]; e != nil && e.prof == p {
 			continue
 		}
-		if in := c.insts[p.Name]; in != nil && in.prof == p {
+		if in := c.insts[p.Name]; in != nil && in.asked() == p {
 			continue
 		}
 		delete(c.pins, p)

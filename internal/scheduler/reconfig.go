@@ -31,12 +31,10 @@ func (c *schedCore) staleProfile(in *inst) bool {
 	if p == nil {
 		return true
 	}
-	a, b := *p, *in.prof
-	if _, ok := c.pins[in.prof]; ok { // pin.go: its nodes were chosen for this load
+	b := *in.asked() // hostauto.go: the profile asked for, not its hosted copy
+	a := *p
+	if _, ok := c.pins[in.asked()]; ok { // pin.go: its nodes were chosen for this load
 		b.ForceNodes, b.TensorSplit = a.ForceNodes, a.TensorSplit
-	}
-	if in.baseProf != nil { // hostauto.go: the host chosen for this load
-		b = *in.baseProf
 	}
 	a.Description, b.Description = "", "" // words for people, not the load
 	a.Stage, b.Stage = "", ""             // marks for people and lists, not the load

@@ -11,7 +11,14 @@ import (
 // A host chosen at load time. A profile without force_nodes whose
 // host word is node, or says nothing while the setting auto_host is on, is
 // placed as any automatic profile: the placer picks the nodes for the
-// server-hosted need. At the start of the load the scheduler then picks one
+// server-hosted need. A profile forced to two nodes or more that says
+// nothing about its host is, with auto_host on, chosen for the same way
+// among its forced nodes (forced-profile follow-up): so a forced split no
+// longer runs a host on the scheduler's machine that holds no layers.
+// host: node with force_nodes keeps its own rule (the first forced node,
+// no fallback), host: server is never chosen for, and a profile forced to
+// one node keeps the scheduler's machine unless it says host: node.
+// At the start of the load the scheduler then picks one
 // of those nodes to host it: a node that can host (its agent offers
 // host_launch, it is not the scheduler's machine) and that keeps its
 // reservation with the host process added (host_overhead_mib, or what was
@@ -25,18 +32,26 @@ import (
 // (memory accounting, expect_mib, the need shape host=node, the learned
 // needs and host overheads it records, the load timeout, leases) is that of
 // a forced host on a node. The configured profile keeps its server shape:
-// the next load is planned as a server-hosted one and chooses again.
+// the next load is planned as a server-hosted one and chooses again. For a
+// forced profile the copy also lists the chosen node first in force_nodes,
+// its tensor_split weight moved with it (and the placement's split the
+// same way), so the copy is exactly a host: node profile forced to the
+// chosen order: the host overhead rows of that node (usesHostRow), the
+// worker order and the split the host launch passes all follow from it.
 
 // autoHost: p's host is chosen at load time (see above).
 func (c *schedCore) autoHost(p *core.Profile) bool {
-	if p == nil || !c.agents || p.Kind != core.KindLlama || len(p.ForceNodes) > 0 || p.Host == core.HostNode {
+	if p == nil || !c.agents || p.Kind != core.KindLlama || p.Host == core.HostNode {
 		return false
 	}
 	switch p.HostWord {
 	case core.HostNode:
-		return true
+		return len(p.ForceNodes) == 0 // with force_nodes: the first one (Host is node)
 	case core.HostServer:
 		return false
+	}
+	if len(p.ForceNodes) == 1 {
+		return false // a single forced node: unchanged (host: node to host there)
 	}
 	return c.cfg.Defaults.AutoHost
 }
@@ -52,11 +67,39 @@ type hostChoice struct {
 	room, overhead int
 }
 
-// hostedCopy is p hosted on a node: the profile an auto-hosted instance runs.
-func hostedCopy(p *core.Profile) *core.Profile {
+// hostedCopy is p hosted on node id: the profile an auto-hosted instance
+// runs. A forced profile's copy lists id first in force_nodes, with its
+// tensor_split weight moved the same way.
+func (c *schedCore) hostedCopy(p *core.Profile, id core.NodeID) *core.Profile {
 	q := *p
 	q.Host = core.HostNode
+	if len(p.ForceNodes) == 0 {
+		return &q
+	}
+	j := slices.IndexFunc(p.ForceNodes, func(f string) bool {
+		if f == string(id) || f == c.nodeName(id) {
+			return true
+		}
+		r, err := c.view.Resolve(f)
+		return err == nil && r == id
+	})
+	q.ForceNodes = toFront(p.ForceNodes, j)
+	if len(p.TensorSplit) == len(p.ForceNodes) {
+		q.TensorSplit = toFront(p.TensorSplit, j)
+	}
 	return &q
+}
+
+// toFront is a copy of s with s[i] moved to the front, the rest in order
+// (s itself when i is out of range).
+func toFront[T any](s []T, i int) []T {
+	if i < 0 || i >= len(s) {
+		return s
+	}
+	out := make([]T, 0, len(s))
+	out = append(out, s[i])
+	out = append(out, s[:i]...)
+	return append(out, s[i+1:]...)
 }
 
 // chooseHost picks the host of an auto-hosted load of p on pl (autoHost).
@@ -79,9 +122,9 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 			return server("the placement uses the scheduler's machine, whose device only its own llama-server can use")
 		}
 	}
-	hp := hostedCopy(p)
 	type cand struct {
 		pl             core.Placement
+		prof           *core.Profile
 		id             core.NodeID
 		room, overhead int
 	}
@@ -96,8 +139,12 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 			}
 		}
 		q := pl
-		q.Nodes = append([]core.PlacedNode{pn}, slices.Delete(slices.Clone(pl.Nodes), i, i+1)...)
+		q.Nodes = toFront(pl.Nodes, i)
+		if len(pl.TensorSplit) == len(pl.Nodes) {
+			q.TensorSplit = toFront(pl.TensorSplit, i) // a forced split: the weight moves with its node
+		}
 		q.Host = pn.ID
+		hp := c.hostedCopy(p, pn.ID)
 		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
 		if !ok {
 			return server("the memory need is not known, so no node's room for the host can be checked")
@@ -107,22 +154,31 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 			nots = append(nots, fmt.Sprintf("%s has no room for the host (short by %d MiB with the host process's %d MiB and the margin)", name, -r.RemainsMiB, r.HostOverheadMiB))
 			continue
 		}
-		cands = append(cands, cand{pl: q, id: pn.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
+		cands = append(cands, cand{pl: q, prof: hp, id: pn.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
 	}
 	// the most room first; the placement's order breaks a tie
 	slices.SortStableFunc(cands, func(a, b cand) int { return b.room - a.room })
 	for _, k := range cands {
 		if gate {
-			if why := c.reserveGate(hp, k.pl, nil); why != "" {
+			if why := c.reserveGate(k.prof, k.pl, nil); why != "" {
 				nots = append(nots, fmt.Sprintf("%s: %s", c.nodeName(k.id), why))
 				continue
 			}
 		}
-		return hostChoice{prof: hp, pl: k.pl, node: k.id, room: k.room, overhead: k.overhead,
+		return hostChoice{prof: k.prof, pl: k.pl, node: k.id, room: k.room, overhead: k.overhead,
 			why: fmt.Sprintf("hosted on %s: it offers host_launch and keeps %d MiB after its share, the host process (%d MiB) and the margin", c.nodeName(k.id), k.room, k.overhead)}
 	}
 	if gate && len(cands) > 0 {
 		c.reserveGate(p, pl, nil) // the gate's mark is the server-hosted placement again (checkGated)
 	}
 	return server("no placed node can host: " + strings.Join(nots, "; "))
+}
+
+// asked is the profile the load of in was asked for: the configured, scoped
+// or pinned profile, not the hosted copy the instance runs (prof).
+func (in *inst) asked() *core.Profile {
+	if in.baseProf != nil {
+		return in.baseProf
+	}
+	return in.prof
 }
