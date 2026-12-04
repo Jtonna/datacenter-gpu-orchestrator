@@ -4,12 +4,12 @@
 # (https://github.com/Jtonna/llama.cpp-for-datacenter-gpu-orchestrator) and
 # installs it as `llama-server-rpc`.
 #
-# Pinned fork commit: a01665d30de2885879a64eae999067ef3ef5fd4b (the fork's loader-fixes branch):
-# parallel RPC tensor upload on upstream 0a7675746 (RPC protocol 10), plus two loader
-# thread-safety fixes (shared file position on the non-mmap path; async upload map lookup
-# on the mmap path). Validated on the cluster on 2026-11-20: output identical to the build
-# before the fixes, same load time. The binary deployed that day (sha256 f3867d70...) was
-# built from a local archive of the same source tree (5462f64be096).
+# Pinned fork commit: de949da2fc655e7956411c4c28a27d7bf8952c7e, the llama build of
+# release 0.1.12 from its Qwen4 programs refresh (the fork's change 6: two upstream
+# commits for the Qwen4 architecture on 81fc5e87f; llama RPC protocol 11.0.0). It must
+# equal builds.llama in the served release.json: the scheduler checks its own
+# llama-server against it at start (agent contract 5.1). Pass LLAMA_COMMIT to build
+# another commit.
 #
 # -DLLAMA_USE_PREBUILT_UI=OFF: the scheduler does not use llama.cpp's web UI, and the
 # download of the prebuilt UI fails the build when the commit does not match "latest".
@@ -36,7 +36,7 @@ RUN if [ -z "$BASE_IMAGE" ]; then echo "BASE_IMAGE is required: pass --build-arg
 
 FROM nvidia/cuda:13.3.1-devel-ubuntu24.04 AS build
 ARG LLAMA_REMOTE=https://github.com/Jtonna/llama.cpp-for-datacenter-gpu-orchestrator.git
-ARG LLAMA_COMMIT=a01665d30de2885879a64eae999067ef3ef5fd4b
+ARG LLAMA_COMMIT=de949da2fc655e7956411c4c28a27d7bf8952c7e
 ARG JOBS=12
 RUN apt-get update && apt-get install -y --no-install-recommends git cmake ninja-build g++ ca-certificates \
     && rm -rf /var/lib/apt/lists/*

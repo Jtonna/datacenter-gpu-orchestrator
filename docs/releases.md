@@ -2,12 +2,24 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 scheduler image and programs refresh — load with automatic placement, Settings groups in the side menu, Qwen4 llama build
+
+The release stays 0.1.12: no agent, wire, setting, table or migration change. A new scheduler image, and the llama programs of the release rebuilt from a newer fork commit that adds the Qwen4 model architecture.
+
+- **A newer llama build** (`de949da2fc655e7956411c4c28a27d7bf8952c7e`): the fork's `potluck` line with two upstream commits for Qwen4 models (fork change 6). The llama RPC protocol stays 11.0.0 and the operation count stays 101, so the consoles keep running `rpc-server` as workers; host and workers of a load must still come from this one build. `builds.llama` in `programs/0.1.12/release.json` and the scheduler's own `llama-server` (its base image, `deploy/rpc-build.Dockerfile`) move to it together. Figures stored from the previous build count as another llama build's (for example a restored host or device overhead may then only raise its setting).
+- **Load a model with automatic placement.** The Zones page's Load dialog gets a "Where" choice: "Any zone" plans and loads with no zones named, so the scheduler places the model as it does for a request; "Only these zones" loads on the ticked zones as before. A "Load a model" button on the Zones page opens the dialog on "Any zone" with a profile picker. Every load still needs the dialog's comment.
+- **Zones list at every width.** The headings stay over their columns: below about 1005 px the 24-hour strip is left out, below about 586 px Temp and Uptime too, so the list never scrolls sideways.
+- **Settings groups in the side menu.** The groups (Timing, Capacity, Safety, Agents, Workers, Runtime, API, Health, Retention, Central logging, Benchmarks, Recovery, Fleet) are entries under Settings in the side menu while the Settings page is open, with the same marks as the page's former list (the "differs from the default" dot, unsaved-edits badge, the count of settings or search hits). The page shows one group full width at a time; on a phone they are in the menu drawer.
+- **Benchmarks settings.** The Benchmarks group under Settings shows what the retention days would trim now and what was trimmed, and Not startable is a list of names with checkboxes; no new route, nothing stored differently.
+<!-- Further bullets of this image go here. -->
+- **How nodes get the programs.** Replace `llama-server` and `rpc-server` in each platform folder of `programs/0.1.12/`, write each folder's new `SHA256SUMS`, set `builds.llama` in `release.json`, and start the new scheduler image. Every agent registers again; a node whose held programs differ from the new sha256 downloads them while idle (agent contract 5.3); no agent update and no new Docker agent image.
+- **Check:** `curl -s $H/api/system | jq .programs` (served, no error), every node `programs_ready: true` in `/api/nodes`, and a model split across consoles loads and answers.
+- **Going back:** the previous scheduler image and the previous programs folder together (the host and the workers must match); nothing stored changes.
+
 ## 0.1.12 scheduler image — the client of each request in the request log
 
 Scheduler image only: no agent, program or wire change. One new column in the request log. Design: [the client of each request](design/request-client-label.md).
 
-- **Benchmarks settings.** The Benchmarks group under Settings shows what the retention days would trim now and what was trimmed, and Not startable is a list of names with checkboxes; no new route, nothing stored differently.
-- **Settings groups in the side menu.** The groups (Timing, Capacity, Safety, Agents, Workers, Runtime, API, Health, Retention, Central logging, Benchmarks, Recovery, Fleet) are entries under Settings in the side menu while the Settings page is open, with the same marks as the page's former list (the "differs from the default" dot, unsaved-edits badge, the count of settings or search hits). The page shows one group full width at a time; on a phone they are in the menu drawer.
 - **What changes.** Each request row names the program that sent it, from what a standard OpenAI-compatible request already carries: the body's `user` field when it is 1 to 64 characters of letters, digits, `.`, `-`, `_`, `:` or `/`; else the first product of the `User-Agent` header, lowercased, with a word version joined (`OpenAI/Python 3.63.0` is `openai-python`, `curl/8.17.0` is `curl`); else nothing. Nothing is added to or removed from what goes to the model server: the body and headers are passed on as before. The name never changes how a request is handled, queued, placed or allowed.
 - **API.** `GET /api/requests` and `GET /api/requests/{id}` carry `"client"` (left out when empty). `GET /api/requests?client=<prefix>` lists the rows whose client starts with the prefix; a prefix that is not a valid name is a 400.
 - **Requests page.** A "Client" column after "Sent by". The name is a link that narrows the page to that client (`#/requests?client=<prefix>`); a name over 16 characters is cut at its end, whole on hover.
