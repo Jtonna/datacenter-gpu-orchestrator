@@ -80,7 +80,7 @@ func TestUINextBenchGroupPage(t *testing.T) {
 				"Smallest that fits", "placed by the scheduler, and all", "context 8,192", "carries on after a failure", "waits until idle", "cold loads",
 				"Runs", "22", "Compare two", "All 22 runs ›", "cold: caches dropped and verified on every load (24 loads)"},
 			"pageHas": []string{"aside.side .bp-run[data-run='46'] button.bp-pin.on[aria-pressed=true]", "aside.side a.bp-all[href='#/benchmarks/runs?suite=all-load']",
-				"aside.side [data-notyet=b7]", "aside.side [data-notyet=b10]", "aside.side a[data-act=edit][href='#/benchmarks/group/all-load/edit']", "aside.side .bp-acts button[data-act=run][data-run-kind=group][data-run-id=all-load]",
+				"aside.side [data-notyet=b7]", "aside.side button[data-act=compare-two]", "aside.side a[data-act=edit][href='#/benchmarks/group/all-load/edit']", "aside.side .bp-acts button[data-act=run][data-run-kind=group][data-run-id=all-load]",
 				"aside.side .bp-entry .bp-opts .bp-notyet[data-notyet=b6]"},
 			"titles":    []string{`Not available yet: a group cannot ask for "the smallest that fits" yet: the placements are auto, all, any N or named zones (benchmarks slice 7: B6)`},
 			"pageCount": map[string]any{"aside.side .bp-run": 5},
