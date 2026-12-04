@@ -13,7 +13,7 @@ export function benchState() {
   return {
     prev: { days: null, got: null, err: '' },
     rem: { asked: false, got: null, err: '' },
-    names: { asked: false, list: null, err: '' },
+    names: { asked: false, groups: null, benchmarks: null, err: '' },
   };
 }
 
@@ -150,4 +150,132 @@ function _renderRemovals(st) {
       rows,
       key: r => r.id,
     }));
+}
+
+// ---- Not startable picker ----
+
+/**
+ * notStartablePicker(st, value, onChange, refresh, key, label)
+ * Renders a checkbox list of benchmark/group names for the bench_not_startable
+ * setting. Reads GET /api/bench/groups and GET /api/bench/benchmarks once per
+ * visit, then draws checkboxes in groups-first order.
+ */
+export function notStartablePicker(st, value, onChange, refresh, key, label) {
+  const chosen = new Set(Array.isArray(value) ? value : []);
+
+  // Ensure GET /api/bench/groups
+  if (!st.names.asked || !st.names.groups) {
+    st.names.asked = true;
+    st.names.groups = null;
+    st.names.benchmarks = null;
+    st.names.err = '';
+    fetch(BASE + '/groups', { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json().catch(() => null) : r.json().catch(() => ({})))
+      .then(body => {
+        if (body && Array.isArray(body.groups)) {
+          st.names.groups = body.groups;
+        } else if (body && Array.isArray(body.suites)) {
+          // older servers: suites
+          st.names.groups = body.suites;
+        }
+        // fetch benchmarks in parallel after groups resolve
+        if (!st.names.benchmarks) {
+          fetch(BASE + '/benchmarks', { credentials: 'same-origin' })
+            .then(r => r.ok ? r.json().catch(() => null) : r.json().catch(() => ({})))
+            .then(body => {
+              if (body && Array.isArray(body.benchmarks)) {
+                st.names.benchmarks = body.benchmarks;
+              }
+              refresh();
+            })
+            .catch(e => { st.names.err = e.message; refresh(); });
+        }
+        refresh();
+      })
+      .catch(e => { st.names.err = e.message; refresh(); });
+  } else if (!st.names.benchmarks) {
+    // groups resolved but not benchmarks yet
+    st.names.benchmarks = null;
+    fetch(BASE + '/benchmarks', { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json().catch(() => null) : r.json().catch(() => ({})))
+      .then(body => {
+        if (body && Array.isArray(body.benchmarks)) {
+          st.names.benchmarks = body.benchmarks;
+        }
+        refresh();
+      })
+      .catch(e => { st.names.err = e.message; refresh(); });
+  }
+
+  const groups = st.names.groups || [];
+  const benchmarks = st.names.benchmarks || [];
+  const groupIds = new Set(groups.map(g => g.id));
+  const benchIds = new Set(benchmarks.map(b => b.id));
+
+  // Build the list: groups, then benchmarks, then any value id that is in neither
+  const list = [];
+  for (const g of groups) {
+    list.push({ id: g.id, name: g.name, type: 'group' });
+  }
+  for (const b of benchmarks) {
+    list.push({ id: b.id, name: b.name, type: 'benchmark' });
+  }
+  // any id in value that doesn't exist yet
+  const seen = new Set([...groupIds, ...benchIds]);
+  for (const id of value) {
+    if (!seen.has(id)) {
+      list.push({ id: id, name: id, type: 'notfound' });
+      seen.add(id);
+    }
+  }
+
+  // Skeleton while loading
+  if (!st.names.groups && !st.names.benchmarks) {
+    return h('div.setp-checks', { 'data-pick-list': '', role: 'group', 'aria-label': label, key: key },
+      skeleton(2));
+  }
+
+  // Error
+  if (st.names.err) {
+    const message = st.names.err;
+    return h('div.setp-checks', { 'data-pick-list': '', role: 'group', 'aria-label': label, key: key },
+      banner('err', ['The benchmarks could not be read: ', message]));
+  }
+
+  // No groups and no benchmarks
+  if (groups.length === 0 && benchmarks.length === 0) {
+    return h('div.setp-checks', { 'data-pick-list': '', role: 'group', 'aria-label': label, key: key },
+      h('p.mut', 'There is no benchmark or group yet.'));
+  }
+
+  // Draw checkboxes
+  const items = list.map(entry => {
+    const isChecked = chosen.has(entry.id);
+    let mutSpan;
+    if (entry.type === 'group') {
+      mutSpan = h('span.mut', ' · group · ', h('span.mono', entry.id));
+    } else if (entry.type === 'benchmark') {
+      mutSpan = h('span.mut', ' · benchmark · ', h('span.mono', entry.id));
+    } else {
+      mutSpan = h('span.mut', ' · not found');
+    }
+    return h('label.check',
+      h('input.cb', { type: 'checkbox', 'data-id': entry.id, checked: isChecked, 'aria-label': entry.name,
+        onclick(e) {
+          if (chosen.has(entry.id)) {
+            chosen.delete(entry.id);
+          } else {
+            chosen.add(entry.id);
+          }
+          const result = [];
+          for (const e2 of list) {
+            if (chosen.has(e2.id)) result.push(e2.id);
+          }
+          onChange(result);
+        } }),
+      h('span', entry.name),
+      mutSpan);
+  });
+
+  return h('div.setp-checks', { 'data-pick-list': '', role: 'group', 'aria-label': label, key: key }, items);
 }

@@ -37,7 +37,7 @@ import { num, plural, parseGoDuration } from '../core/format.js';
 import { loadSchema, same, fieldOfMessage } from '../core/configdata.js';
 import { savedBanner, watchConfig, noticeBanner } from '../core/changes.js';
 import { state, emit } from '../core/store.js';
-import { benchState, benchExtras } from './settings-bench.js';
+import { benchState, benchExtras, notStartablePicker } from './settings-bench.js';
 
 // Unsaved edits survive a visit to another screen: "<scope>.<key>" -> value (null = reset).
 const pending = new Map();
@@ -227,6 +227,7 @@ registerView({
         return h('select.select', { key: 'c-' + id, 'aria-label': name, onchange() { stage(f, this.value); } },
           (f.enum || []).map(o => h('option', { value: o, selected: o === v }, o)));
       }
+      if (f.key === 'bench_not_startable') return notStartablePicker(bx, Array.isArray(v) ? v : [], vals => stage(f, vals), () => view.refresh(), 'c-' + id, name);
       if (f.type === 'list' && f.enum) {
         const chosen = new Set(Array.isArray(v) ? v : []);
         const order = f.enum.length ? f.enum : ACTION_ORDER;
