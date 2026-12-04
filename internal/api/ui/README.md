@@ -86,6 +86,10 @@ next/views/models/trash.js  the models trash (v65): the list's "Deleted models" 
 next/views/settings.js Settings: the groups (Timing, Capacity, Safety, …) are entries under Settings in the
                        side menu (core/shell.js) published as state.settingsGroups; one group in view, one row per
                        setting, the save bar (dry run, the changes, a comment, then PATCH with If-Match)
+next/views/settings-bench.js Benchmarks extras: what the retention days would trim now (GET
+                       /api/bench/removals/preview, once per value of the days, never for 0), the log of trimmed runs
+                       (GET /api/bench/removals), and Not startable chosen by name (GET /api/bench/groups and
+                       /benchmarks); this module writes nothing, the page's save flow does.
 next/views/placement.js Placement preview: the Ask panel (profile, any zone or only these zones) and the
                        result card; POST /api/plan only (a dry run)
 next/views/profiles.js Profiles: one row per profile, generated ones hidden until asked for, the side
