@@ -3,9 +3,10 @@
 // is removed). The owner's complaint was a page that scrolled far
 // with jumbled text; this one shows ONE group of settings at a time:
 //
-//   - the groups (the schema's sections) in a menu at the left of the page,
-//     the section-menu pattern; the address carries the group
-//     (#/settings/<group>) and the search (?q=);
+//   - the groups (the schema's sections) are entries of the side menu
+//     under Settings (core/shell.js), published as state.settingsGroups;
+//     the address carries the group (#/settings/<group>) and the search
+//     (?q=);
 //   - each setting is ONE row: its name and key, a one-line help (the rest
 //     behind "More"), the control that fits its type (switch, number with
 //     its unit, select, short text, a set of checkboxes), the default, a
@@ -31,10 +32,12 @@
 import { h } from '../core/dom.js';
 import { registerView, navigate } from '../core/router.js';
 import * as api from '../core/api.js';
-import { liveView, badge, banner, skeleton, button, toggle, dialog, confirm, toast, searchField, tagInput, fieldLabel, humanize } from '../core/ui.js';
+import { liveView, badge, banner, skeleton, button, table, toggle, dialog, confirm, toast, searchField, tagInput, fieldLabel, humanize } from '../core/ui.js';
 import { num, plural, parseGoDuration } from '../core/format.js';
 import { loadSchema, same, fieldOfMessage } from '../core/configdata.js';
 import { savedBanner, watchConfig, noticeBanner } from '../core/changes.js';
+import { state, emit } from '../core/store.js';
+import { benchState, benchExtras, notStartablePicker } from './settings-bench.js';
 
 // Unsaved edits survive a visit to another screen: "<scope>.<key>" -> value (null = reset).
 const pending = new Map();
@@ -132,6 +135,7 @@ registerView({
     const errors = new Map(); // id -> message (a typed value that does not parse, or the server's refusal)
     const drafts = new Map(); // id -> the text in a number or duration box while it does not parse
     const open = new Set(); // ids whose full help is unfolded
+    const bx = benchState();
 
     const rev = () => (doc ? doc.revision : 0);
     const scopeData = scope => (doc && (scope === 'settings' ? doc.settings : doc[scope])) || {};
@@ -140,6 +144,14 @@ registerView({
     const shown = f => { const id = pid(f); if (pending.has(id)) { const v = pending.get(id); return v === null ? f.default : v; } return savedValue(f); };
     const offDefault = f => !sameValue(f, shown(f), f.default);
     const agents = () => scopeData('settings').membership === 'agents';
+    // bench_retention_days of the group: staged, else saved; 0 when there is none.
+    const retentionDays = g => {
+      const f = g.fields.find(x => x.key === 'bench_retention_days');
+      if (!f) return 0;
+      const v = shown(f);
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? n : 0;
+    };
 
     async function load() {
       try {
@@ -215,6 +227,7 @@ registerView({
         return h('select.select', { key: 'c-' + id, 'aria-label': name, onchange() { stage(f, this.value); } },
           (f.enum || []).map(o => h('option', { value: o, selected: o === v }, o)));
       }
+      if (f.key === 'bench_not_startable') return notStartablePicker(bx, Array.isArray(v) ? v : [], vals => stage(f, vals), () => view.refresh(), 'c-' + id, name);
       if (f.type === 'list' && f.enum) {
         const chosen = new Set(Array.isArray(v) ? v : []);
         const order = f.enum.length ? f.enum : ACTION_ORDER;
@@ -386,24 +399,35 @@ registerView({
       }
     }
 
+    // ---- menu publishing ----
+    let lastPublished = null;
+    function publish(groups, hits) {
+      const list = groups.map(g => {
+        const n = g.unknown ? g.unknown.length : g.fields.length;
+        const changed = g.fields.filter(f => !sameValue(f, savedValue(f), f.default)).length;
+        const pending_ = g.fields.filter(f => pending.has(pid(f))).length;
+        const count = search ? (hits.get(g.id) || 0) : n;
+        return {
+          id: g.id,
+          title: g.title,
+          href: '#/settings/' + encodeURIComponent(g.id),
+          on: !search && g.id === group,
+          dim: search && (hits.get(g.id) || 0) === 0,
+          changed,
+          pending: pending_,
+          count,
+        };
+      });
+      const json = JSON.stringify(list);
+      if (json !== lastPublished) {
+        lastPublished = json;
+        state.settingsGroups = list;
+        emit('menu');
+      }
+    }
+
     // ---- drawing ----
     const setSearch = v => { search = v; navigate('settings', group ? [group] : [], { q: v || null }, true); };
-
-    function menu(groups, hits) {
-      return h('nav.setp-menu', { 'aria-label': 'Setting groups' }, groups.map(g => {
-        const n = g.unknown ? g.unknown.length : g.fields.length;
-        const p = g.fields.filter(f => pending.has(pid(f))).length;
-        const changed = g.fields.filter(f => doc && !sameValue(f, savedValue(f), f.default)).length;
-        const hitN = search ? (hits.get(g.id) || 0) : null;
-        const on = !search && g.id === group;
-        return h('a', { class: 'ni setp-gi' + (on ? ' on' : '') + (search && !hitN ? ' dim' : ''), key: 'g-' + g.id, href: '#/settings/' + encodeURIComponent(g.id), 'aria-current': on ? 'page' : null, 'data-group': g.id,
-          onclick: e => { e.preventDefault(); if (search) searchGen++; search = ''; navigate('settings', [g.id], {}, true); } },
-          h('span.grow', g.title),
-          changed ? h('span.changed', { title: plural(changed, 'setting') + ' differ from the default' }) : null,
-          p ? h('span.nb', { title: plural(p, 'unsaved change') }, num(p)) : null,
-          h('span.setp-n', search ? num(hitN) : num(n)));
-      }));
-    }
 
     function pane(groups) {
       if (search) {
@@ -421,7 +445,8 @@ registerView({
           h('div.row', { style: 'gap:8px 10px' }, h('h2', g.title), unused ? badge('Not used in this mode', 'dash', 'membership is agents') : null,
             g.unknown ? null : h('span.mut.setp-count', plural(g.fields.length, 'setting'))),
           unused ? h('p.mut', unused) : g.blurb ? h('p.mut', g.blurb) : null),
-        g.unknown ? unknownRows(g) : g.fields.map(row));
+        g.unknown ? unknownRows(g) : g.fields.map(row),
+        g.id === 'bench' ? benchExtras(bx, retentionDays(g), () => view.refresh()) : null);
     }
 
     function saveBar() {
@@ -441,6 +466,7 @@ registerView({
       const groups = groupsOf(fields, unknown);
       if (!groups.some(g => g.id === group) && !search) group = groups.length ? groups[0].id : '';
       const hits = new Map(groups.map(g => [g.id, g.fields.filter(f => matches(f, search)).length]));
+      publish(groups, hits);
       return [
         noticeBanner(watch.notice, { onReload: () => { watch.clear(); load(); }, onDismiss: () => { watch.clear(); view.refresh(); } }),
         savedBanner(saved, () => { saved = null; view.refresh(); }),
@@ -454,7 +480,7 @@ registerView({
           h('div.setp-bar',
             searchField(search, v => setSearch(v), 'Search every setting', 'settings-search-' + searchGen, { size: 'lg' }),
             h('span.mut.setp-legend', h('span.changed'), ' differs from the default')),
-          h('div.setp-body', menu(groups, hits), pane(groups)),
+          h('div.setp-body', pane(groups)),
           saveBar()),
       ];
     };
@@ -465,10 +491,10 @@ registerView({
       update(r) {
         group = r.rest[0] || group;
         const q = r.query.q || '';
-        if (q !== search) search = q;
+        if (q !== search) { search = q; searchGen++; }
         view.refresh();
       },
-      unmount() { alive = false; watch.off(); view.unmount(); },
+      unmount() { state.settingsGroups = null; emit('menu'); alive = false; watch.off(); view.unmount(); },
     };
   },
 });

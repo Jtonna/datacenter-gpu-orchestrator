@@ -49,7 +49,7 @@ next/core/shell.js     the design's rail: buttons with titles; Monitor, Zones, M
                        Ask Potluck (a drawer that says it is not built yet), MCP, the System
                        health heart (dot = worst row), the gear Settings (Q69: Profiles, Tiers
                        and zones, Settings, Audit, About, Placement preview, Logs); section menu (collapsible; closed on the Overview, Q9), fleet card,
-                       phone drawer; ?health=open on any page opens the health popup
+                       phone drawer; a page entry may carry sub-entries a page publishes (the Settings groups, state.settingsGroups, as the Benchmarks entries carry state.benchCounts); ?health=open on any page opens the health popup
 next/core/health.js    the health popup (Health board): Zones, Requests (the server's row "runs"), Scheduler, MCP server,
                        Storage, Queue, Alerts, Last 2 hours; rows without data are drawn and
                        marked "waiting for data" (grey ring)
@@ -83,8 +83,13 @@ next/views/models.js   Models: loaded instances, every model file with size and 
 next/views/models/trash.js  the models trash (v65): the list's "Deleted models" row, #/models/deleted
                        (GET /api/models/trash, ?item=<id> panel, Restore), the panel's Delete model
                        (a dry run, the name typed, a comment); nothing removes a file for good
-next/views/settings.js Settings: the group menu, one group in view, one row per setting, the save bar
-                       (dry run, the changes, a comment, then PATCH with If-Match)
+next/views/settings.js Settings: the groups (Timing, Capacity, Safety, …) are entries under Settings in the
+                       side menu (core/shell.js) published as state.settingsGroups; one group in view, one row per
+                       setting, the save bar (dry run, the changes, a comment, then PATCH with If-Match)
+next/views/settings-bench.js Benchmarks extras: what the retention days would trim now (GET
+                       /api/bench/removals/preview, once per value of the days, never for 0), the log of trimmed runs
+                       (GET /api/bench/removals), and Not startable chosen by name (GET /api/bench/groups and
+                       /benchmarks); this module writes nothing, the page's save flow does.
 next/views/placement.js Placement preview: the Ask panel (profile, any zone or only these zones) and the
                        result card; POST /api/plan only (a dry run)
 next/views/profiles.js Profiles: one row per profile, generated ones hidden until asked for, the side

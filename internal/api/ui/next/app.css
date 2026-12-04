@@ -115,6 +115,10 @@ b.mono,a.mono,.mono b,h1 .mono,h2 .mono,h3 .mono,b .mono{font-weight:var(--w-num
 .ni{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border-radius:8px;color:var(--ink-2);font-weight:var(--w-btn);border:0;background:transparent;font-size:var(--fs-body);cursor:pointer;text-align:left}
 .ni:hover{background:var(--hover-bg);color:var(--ink);text-decoration:none}
 .ni.on{background:var(--accent-tint);color:var(--accent-ink)}
+.ni.sub{min-height:32px;padding-left:26px;gap:8px;font-weight:var(--w-body)}
+.ni.sub .sub-n{margin-left:auto;font-family:var(--mono);font-size:12px;font-weight:var(--w-num);color:var(--mut);min-width:18px;text-align:right}
+.ni.sub .nb{margin-left:0}
+.ni.sub.dim{color:var(--quiet)}
 .nd{display:flex;flex-direction:column;gap:1px;padding:8px 10px;border-radius:8px;color:var(--ink-2);font-weight:var(--w-body)}
 .nd b{font-weight:var(--w-strong);display:flex;align-items:center;gap:8px}
 .nd span{font-size:12px;color:var(--mut);font-weight:var(--w-body)}
@@ -1045,6 +1049,10 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .ztools2{height:40px;padding-top:0}
 /* phone width: the count pills, the toolbar and the footer wrap; the page never scrolls sideways */
 @media(max-width:860px){.zpills{flex-wrap:wrap;height:auto;min-height:34px;row-gap:8px}.ztools{flex-wrap:wrap;height:auto;padding:8px 14px}.ztools .zx{flex:1 1 100%;width:auto}.ztools-r{flex-wrap:wrap;margin-left:0}.bulk{flex-wrap:wrap;height:auto;min-height:44px;padding:8px 12px 8px 16px}.key2{flex-wrap:wrap;gap:6px 18px}}
+/* the Zones list never scrolls sideways: the columns that fit, the 24-hour strip goes first, then Temp and Uptime (as beside an open panel) */
+.zfleet{container-type:inline-size}
+@container (max-width:1004px){.fr.v2{grid-template-columns:16px 230px minmax(0,1fr) 110px 64px 64px}.fr.v2>:nth-child(7){display:none}}
+@container (max-width:585px){.fr.v2,.fr.v2n{grid-template-columns:16px minmax(0,1fr) minmax(0,1fr) 110px}.fr.v2>:nth-child(n+5){display:none}.fr .gc{min-width:0;overflow:hidden}}
 .fs2.open{border-color:#28322d}
 .gsw{display:flex;align-items:center;gap:10px;font-weight:var(--w-btn);white-space:nowrap}
 .gsw .switch{width:38px;height:22px;border-radius:11px}
@@ -1103,19 +1111,13 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .side-title .chipt{font-family:inherit;font-size:14px;font-weight:var(--w-body)}
 
 /* ---------- Settings (views/settings.js; no mockup, phase 5: inferred) ----------
-   One panel: a 48 px toolbar (search), the group menu at the left (the
-   section-menu pattern: 36 px items, the current one tinted), one group in
-   view; each setting one row: name, key and one-line help | control |
-   default, restart, reset. The save bar sticks to the foot of the window. */
+   One panel: a 48 px toolbar (search), the groups are entries of the side
+   menu under Settings, one group in view; each setting one row: name, key
+   and one-line help | control | default, restart, reset. The save bar sticks
+   to the foot of the window. */
 .setp{display:flex;flex-direction:column}
 .setp-bar{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;min-height:48px;padding:0 var(--pad-panel);border-bottom:1px solid var(--line)}
 .setp-legend{display:flex;align-items:center;gap:6px;font-size:12px;margin-left:auto}
-.setp-body{display:grid;grid-template-columns:212px minmax(0,1fr);min-height:0}
-.setp-menu{display:flex;flex-direction:column;gap:2px;padding:10px 8px;border-right:1px solid var(--line);background:var(--menu-bg);border-bottom-left-radius:var(--r-panel)}
-.setp-gi{gap:8px}
-.setp-gi .setp-n{font-family:var(--mono);font-size:12px;font-weight:var(--w-num);color:var(--mut);min-width:18px;text-align:right}
-.setp-gi .nb{margin-left:0}
-.setp-gi.dim{color:var(--quiet)}
 .setp-pane{min-width:0;display:flex;flex-direction:column;padding:0 0 8px}
 .setp-head{display:flex;flex-direction:column;gap:4px;padding:14px var(--pad-panel) 10px}
 .setp-head h2{font-size:16px;font-weight:var(--w-head)}
@@ -1153,7 +1155,7 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .setp-chgs{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px}
 .setp-chg .mono{overflow-wrap:anywhere}
 @media(max-width:1100px){.setp-row{grid-template-columns:minmax(0,1fr) minmax(160px,210px);grid-template-areas:"name ctl" "help help" "def def"}.setp-def{flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px 12px;padding-top:0}}
-@media(max-width:860px){.setp-body{grid-template-columns:1fr}.setp-menu{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);border-radius:0}.setp-gi{flex:none}.setp-row{grid-template-columns:1fr;grid-template-areas:"name" "ctl" "help" "def"}}
+@media(max-width:860px){.setp-row{grid-template-columns:1fr;grid-template-areas:"name" "ctl" "help" "def"}}
 
 /* ---------- Placement preview (views/placement.js; no mockup, phase 5: inferred) ----------
    Two panels: Ask (380 wide: the profile picker with its search, the zones)

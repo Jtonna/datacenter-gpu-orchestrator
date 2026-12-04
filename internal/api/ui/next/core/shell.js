@@ -85,7 +85,8 @@ export const NAV = [
   // the gear (Q69): everything that configures Potluck or describes it. The
   // gear opens the section's first page: Settings, the cluster's own
   // settings (the owner's walkthrough, build-92), not Profiles.
-  { id: 'settings', label: 'Settings', icon: I.gear, foot: true, gear: true, pages: [
+  // The sub-entries are the settings groups published by the Settings page.
+  { id: 'settings', label: 'Settings', icon: I.gear, foot: true, gear: true, sub: () => state.settingsGroups, pages: [
     { id: 'settings', label: 'Settings', desc: 'Holds, timeouts, settle time and the other defaults' },
     { id: 'profiles', label: 'Profiles', desc: 'Models, context size and memory need' },
     // under Profiles and out of the way (profiles plan, section 9)
@@ -341,6 +342,18 @@ function menuItem(p, c) {
   return h('a', Object.assign({ class: 'ni' + (on_ ? ' on' : '') }, attrs), p.label, nb);
 }
 
+function subItems(list) {
+  if (!list) return null;
+  return list.map(item => {
+    const { id, title, href, on, dim, changed, pending, count } = item;
+    return h('a', { class: 'ni sub' + (on ? ' on' : '') + (dim ? ' dim' : ''), href, 'aria-current': on ? 'page' : null, 'data-group': id, key: 'sub-' + id, onclick: e => { e.preventDefault(); closeDrawer(); location.hash = href; } },
+      h('span.grow', title),
+      changed ? h('span.changed', { title: plural(changed, 'setting') + ' differ from the default' }) : null,
+      pending ? h('span.nb', { title: plural(pending, 'unsaved change') }, num(pending)) : null,
+      h('span.sub-n', num(count)));
+  });
+}
+
 function menuNode() {
   const s = sectionOf(route) || NAV[0];
   const c = counts();
@@ -348,7 +361,7 @@ function menuNode() {
     h('div.menu-head', { key: 'head' },
       h('div', h('b', s.label), h('span', 'Potluck')),
       h('button.menu-close', { type: 'button', 'aria-label': 'Close menu', title: 'Close menu', onclick: () => setMenuClosed(true) }, icon(I.close))),
-    h('nav', { 'aria-label': s.label + ' pages', key: 'pages', style: 'display:flex;flex-direction:column;gap:4px' }, s.pages.map(p => menuItem(p, c))),
+    h('nav', { 'aria-label': s.label + ' pages', key: 'pages', style: 'display:flex;flex-direction:column;gap:4px' }, s.pages.map(p => [menuItem(p, c), s.sub && pageOn(p, route) ? subItems(s.sub()) : null]).flat()),
     // the foot holds the slots (the Benchmarks run card); no health card: the
     // heart in the rail carries it (the owner's note 2, 25 Nov)
     h('div.menu-foot', { key: 'foot' },
@@ -406,6 +419,6 @@ export function startShell(app) {
     applyMenu();
     closeDrawer(); draw();
   });
-  on(['status', 'conn', 'hello', 'tick', 'events', 'health'], draw);
+  on(['status', 'conn', 'hello', 'tick', 'events', 'health', 'menu'], draw);
   draw();
 }
