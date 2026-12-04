@@ -730,15 +730,58 @@ registerView({
       const nodesNow = () => zones.filter(x => picked.has(x.id)).map(x => x.name);
       let mode = where;
       let plan = null, planErr = '', planFor = '', seq = 0;
-      const title = ids.length ? ['Load ', h('span.mono', model), ' on chosen zones'] : ['Load ', h('span.mono', model)];
+      // When model is null (opened from the page button), we need a profile select
+      let profList = null; // list of profile objects
+      let profErr = '';
+      let profileChosen = false;
+      let chosenProfile = '';
+      const isProfileless = model === null;
+      const title = isProfileless ? 'Load a model' : (ids.length ? ['Load ', h('span.mono', model), ' on chosen zones'] : ['Load ', h('span.mono', model)]);
       const segOpts = [{ id: 'any', label: 'Any zone' }, { id: 'these', label: 'Only these zones' }];
+      // Read profiles if needed (for the profileless case)
+      const ensureProfiles = async () => {
+        if (profList !== null || profErr) return;
+        try { const d = await api.get('/api/profiles'); profList = (d && d.profiles) || []; } catch (e) { profList = []; profErr = (e && e.message) || 'the request failed'; }
+      };
       return dialog({ title, wide: true, body: close => {
         const comment = h('textarea.textarea', { rows: 2, maxlength: 400, 'data-field': 'comment', placeholder: 'Why? It is kept in the audit log.', 'aria-label': 'Comment' });
         const err = h('span.err', { role: 'alert' });
         const go = button('Load', null, 'lg pri', { 'data-go': '' });
         const cancel = button('Cancel', () => close(false), 'lg');
         const verdict = h('div', { 'data-plan': '' });
+        // Profile select for the profileless case
+        let profSection = null;
+        let profSelNode = null;
+        if (isProfileless) {
+          profSelNode = h('select.select', { 'data-field': 'profile', 'aria-label': 'Profile', style: 'flex:1', disabled: true,
+            onchange: e => {
+              chosenProfile = e.target.value;
+              profileChosen = !!chosenProfile;
+              redrawBody();
+            } });
+          profSection = h('div.field', h('label', 'Profile'), profSelNode);
+          // Fill options asynchronously when profiles are ready
+          ensureProfiles().then(() => {
+            const list = profList;
+            if (!list) { profSelNode.replaceChildren(h('option', { value: '' }, 'Reading the profiles…')); return; }
+            const opts = list.filter(x => profileStage(x) !== 'test').map(x => {
+              const s = modelName(x.id), n = profileLabel(x);
+              return h('option', { value: x.id, selected: x.id === chosenProfile }, s && s !== x.id ? `${s} · ${n}` : n);
+            });
+            const children = opts.slice();
+            if (list.some(x => profileStage(x) === 'test')) {
+              children.push(h('optgroup', { label: 'Test profiles' },
+                list.filter(x => profileStage(x) === 'test').map(x => {
+                  const s = modelName(x.id), n = profileLabel(x);
+                  return h('option', { value: x.id, selected: x.id === chosenProfile }, s && s !== x.id ? `${s} · ${n}` : n);
+                })));
+            }
+            profSelNode.replaceChildren(...children);
+            profSelNode.disabled = false;
+          });
+        }
         const goNow = () => {
+          if (isProfileless && !profileChosen) return false;
           const p = plan;
           if (!p) return false;
           if (mode === 'any') return p.action !== 'reject' && p.action !== 'serve' && p.action !== 'wait';
@@ -755,17 +798,25 @@ registerView({
               return z ? z.name : id;
             }};
           }
-          const dis = !goNow();
-          go.disabled = dis; if (dis) go.setAttribute('disabled', ''); else go.removeAttribute('disabled');
-          verdict.replaceChildren(planView(planToShow, planErr, sig || (mode === 'any' ? '*' : ''), anyArg));
+          // When profileless and no profile chosen, show a static message and disable Load
+          if (isProfileless && !profileChosen) {
+            verdict.replaceChildren(h('span.mut', 'Choose a profile first: the plan is read for it.'));
+            go.disabled = true; go.setAttribute('disabled', '');
+          } else {
+            const dis = !goNow();
+            go.disabled = dis; if (dis) go.setAttribute('disabled', ''); else go.removeAttribute('disabled');
+            verdict.replaceChildren(planView(planToShow, planErr, sig || (mode === 'any' ? '*' : ''), anyArg));
+          }
         };
         const askPlan = async () => {
           const my = ++seq;
+          if (isProfileless && !profileChosen) return;
+          const model_ = isProfileless ? chosenProfile : model;
           const nodes = mode === 'these' ? nodesNow() : [];
           plan = null; planErr = ''; planFor = mode === 'any' ? '*' : nodes.join(',');
           draw();
           if (mode === 'these' && !nodes.length) return;
-          try { const p = await planLoad(api, model, nodes); if (my === seq) plan = p; } catch (e) { if (my === seq) planErr = (e && e.message) || 'The plan could not be read.'; }
+          try { const p = await planLoad(api, model_, nodes); if (my === seq) plan = p; } catch (e) { if (my === seq) planErr = (e && e.message) || 'The plan could not be read.'; }
           if (my === seq) draw();
         };
         const pickZone = (name) => {
@@ -785,6 +836,7 @@ registerView({
         go.addEventListener('click', async () => {
           const c = comment.value.trim();
           if (!c) { err.textContent = 'A comment is required.'; comment.focus(); return; }
+          const model_ = isProfileless ? chosenProfile : model;
           if (mode === 'these') {
             const nodes = nodesNow();
             if (!nodes.length) { err.textContent = 'Choose at least one zone.'; return; }
@@ -798,16 +850,20 @@ registerView({
           go.disabled = cancel.disabled = true;
           try {
             const loadNodes = mode === 'any' ? [] : nodesNow();
-            await loadModel(api, model, loadNodes, c);
-            if (mode === 'any') toast(`Loading ${model}: the scheduler picks the zones`, 'ok');
-            else toast(`Loading ${model} on ${loadNodes.join(', ')}`, 'ok');
+            await loadModel(api, model_, loadNodes, c);
+            if (mode === 'any') toast(`Loading ${model_}: the scheduler picks the zones`, 'ok');
+            else toast(`Loading ${model_} on ${loadNodes.join(', ')}`, 'ok');
             close(true); readCounts(); view.refresh();
           } catch (e) { err.textContent = (e && e.message) || 'The request failed.'; cancel.disabled = false; draw(); }
         });
         // The body wrapper: re-drawn when mode changes
         const bodyWrap = h('div.col', { style: 'gap:14px' });
         const redrawBody = () => {
-          const parts = [h('div.seg-wrap', segmented(segOpts, mode, v => { mode = v; askPlan(); redrawBody(); }, 'Where'))];
+          const parts = [];
+          if (isProfileless) parts.push(profSection);
+          // When a profile is chosen (profileless case) or mode changes, ask the plan
+          if (isProfileless && profileChosen && !plan) { askPlan(); }
+          parts.push(h('div.seg-wrap', segmented(segOpts, mode, v => { mode = v; askPlan(); redrawBody(); }, 'Where')));
           if (mode === 'these') {
             parts.push(h('div.field', h('label', 'Zones'), picker,
               h('span.mut', { style: 'font-size:12px' }, 'The load goes on these zones only, for this one load; the profile itself is not changed.')));
@@ -818,9 +874,10 @@ registerView({
             h('div.field', h('label', 'Comment (required)'), comment, err),
             h('div.dlg-foot', cancel, go));
           bodyWrap.replaceChildren(...parts);
+          draw();
         };
         mode = where;
-        askPlan();
+        if (!isProfileless) { askPlan(); }
         redrawBody();
         return bodyWrap;
       } });
@@ -952,17 +1009,22 @@ registerView({
       if (alive && side) side.redraw();
     };
     const offConfig = listen('config', () => { if (profs) readProfiles(); });
+    // profileOptions(profsList, current) -> the option elements for a profile select
+    function profileOptions(profsList, current) {
+      const isGen = x => profileStage(x) === 'test';
+      const label = x => { const s = modelName(x.id), n = profileLabel(x); return s && s !== x.id ? `${s} · ${n}` : n; };
+      const cur_ = current || '';
+      return [h('option', { value: '', selected: !cur_ }, !profsList ? 'Reading the profiles…' : profs.error ? 'The profiles could not be read' : profsList.length ? 'Choose a profile' : 'No profile to load'),
+        profsList ? [profsList.filter(x => !isGen(x)).map(x => h('option', { value: x.id, selected: x.id === cur_ }, label(x))),
+          profsList.some(isGen) ? h('optgroup', { label: 'Test profiles' }, profsList.filter(isGen).map(x => h('option', { value: x.id, selected: x.id === cur_ }, label(x)))) : null] : null];
+    }
     function loadPart(id) {
       if (!profs) { readProfiles(); profs = { list: null }; }
       const list = profs.list;
-      const isGen = x => profileStage(x) === 'test'; // test profiles: their own group, under their shown names
-      const label = x => { const s = modelName(x.id), n = profileLabel(x); return s && s !== x.id ? `${s} · ${n}` : n; };
       const cur_ = loadPick.get(id) || '';
       const sel_ = h('select.select', { 'data-zp': 'profile', 'aria-label': 'Choose a profile', disabled: !list || !list.length, style: 'flex:1',
         onchange: e => { loadPick.set(id, e.target.value); if (side) side.redraw(); } },
-        h('option', { value: '', selected: !cur_ }, !list ? 'Reading the profiles…' : profs.error ? 'The profiles could not be read' : list.length ? 'Choose a profile' : 'No profile to load'),
-        list ? [list.filter(x => !isGen(x)).map(x => h('option', { value: x.id, selected: x.id === cur_ }, label(x))),
-          list.some(isGen) ? h('optgroup', { label: 'Test profiles' }, list.filter(isGen).map(x => h('option', { value: x.id, selected: x.id === cur_ }, label(x)))) : null] : null);
+        ...profileOptions(list, cur_));
       return h('div.gp-acts', { key: 'load' }, sel_,
         button('Load', () => { const p = loadPick.get(id); if (p) askLoad(p, [id]); }, '', { 'data-zp': 'load', disabled: !cur_,
           title: profs.error ? 'The profiles could not be read: ' + profs.error : cur_ ? 'Shows the plan for the zones you choose, then loads' : 'Choose a profile first' }));
@@ -1133,7 +1195,8 @@ registerView({
         `ALL ${num(c.total)} ZONE${c.total === 1 ? '' : 'S'}`),
         pillsHere.map(([id, word, key]) => h('button', { class: 'fc' + (show === id ? ' on' : ''), type: 'button', 'aria-pressed': show === id ? 'true' : 'false', 'data-show': id,
           onclick: () => setQuery({ show: show === id ? '' : id }) }, `${num(c[key] || 0)} ${word}`)),
-        narrow ? null : button([icon('M10 4v12M4 10h12'), 'Create new zone'], () => createZone({ groups: ((groupsDoc && groupsDoc.groups) || []).map(g => g.name) }).then(made => { if (made) readSoon(); }), 'pri', { 'data-act': 'create', style: 'margin-left:auto' }));
+        narrow ? null : button([icon('M10 4v12M4 10h12'), 'Create new zone'], () => createZone({ groups: ((groupsDoc && groupsDoc.groups) || []).map(g => g.name) }).then(made => { if (made) readSoon(); }), 'pri', { 'data-act': 'create', style: 'margin-left:auto' }),
+        narrow ? null : button('Load a model', () => askLoad(null, []), '', { 'data-act': 'load', title: 'Load a model: the scheduler picks the zones, or you choose them' }));
       if (!st) return [pills, h('section.w.zfleet', { 'aria-label': 'Zones' }, skeleton(6))];
 
       // filters
