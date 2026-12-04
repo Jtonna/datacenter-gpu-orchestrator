@@ -180,8 +180,15 @@ type Profile struct {
 	LoadStallTimeout *time.Duration
 	// Host is where the llama-server host process runs: "" on the
 	// scheduler's machine (profile host: server, the default), HostNode on
-	// the first forced node, started there by its agent (phase 6).
+	// the first forced node, started there by its agent (phase 6). Only a
+	// profile with force_nodes carries HostNode here.
 	Host string
+	// HostWord is the profile's host word as written: "" (not said),
+	// HostServer or HostNode. Without force_nodes, HostNode (or "" with the
+	// setting auto_host on) lets the scheduler host the load on one of the
+	// nodes it placed it on, when one can (scheduler hostauto.go); Host
+	// stays "" then, so the profile's need shape is the server's.
+	HostWord string
 	// Description is free text for people (one line, at most 500
 	// characters). It changes nothing in scheduling: a loaded instance is
 	// not stale when only its description changed.

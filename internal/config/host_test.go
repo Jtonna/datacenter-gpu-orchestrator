@@ -22,7 +22,6 @@ func TestProfileHost(t *testing.T) {
 		}
 	}
 	for _, tt := range []struct{ name, yaml, want string }{
-		{"no force_nodes", prof(llama+"    host: node\n") + agents, "requires force_nodes"},
 		{"fleet membership", prof(llama+"    force_nodes: [node-a]\n    host: node\n") + "defaults: {membership: fleet}\n", "requires membership: agents"},
 		{"unknown", prof(llama+"    host: laptop\n") + agents, "unknown value"},
 		{"command", prof("  c:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 100\n    host: node\n") + agents, "only valid with kind: llama"},
@@ -31,6 +30,45 @@ func TestProfileHost(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "host") || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v", tt.name, err)
 		}
+	}
+}
+
+// host: node without force_nodes is valid: the scheduler picks the
+// host among the placed nodes (Host stays empty, HostWord says node);
+// host: server is kept apart from a profile that says nothing, so the
+// auto_host setting applies to the latter only.
+func TestProfileHostWord(t *testing.T) {
+	agents := "defaults: {membership: agents}\n"
+	llama := "  p:\n    model: m.gguf\n    ctx: 4096\n"
+	for _, tt := range []struct{ yaml, host, word string }{
+		{"", "", ""},
+		{"    host: server\n", "", core.HostServer},
+		{"    host: node\n", "", core.HostNode},
+		{"    force_nodes: [a, b]\n    host: node\n", core.HostNode, core.HostNode},
+		{"    force_nodes: [a, b]\n    host: server\n", "", core.HostServer},
+	} {
+		c := mustParse(t, prof(llama+tt.yaml)+agents)
+		if p := c.Profiles["p"]; p.Host != tt.host || p.HostWord != tt.word {
+			t.Errorf("%q: host %q word %q, want %q %q", tt.yaml, p.Host, p.HostWord, tt.host, tt.word)
+		}
+	}
+	// still agents only, also without force_nodes
+	if err := parseErr(prof(llama+"    host: node\n")+"defaults: {membership: fleet}\n", nil); err == nil || !strings.Contains(err.Error(), "requires membership: agents") {
+		t.Errorf("fleet: %v", err)
+	}
+}
+
+func TestAutoHostSetting(t *testing.T) {
+	c := mustParse(t, "profiles: {}\n")
+	if c.Defaults.AutoHost {
+		t.Fatal("auto_host must default to off")
+	}
+	c = mustParse(t, "defaults: {membership: agents, auto_host: true}\nprofiles: {}\n")
+	if !c.Defaults.AutoHost {
+		t.Fatal("auto_host: true not read")
+	}
+	if _, ok := SettingFieldByKey(ScopeSettings, "auto_host"); !ok {
+		t.Error("auto_host is not in the schema")
 	}
 }
 

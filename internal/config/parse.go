@@ -321,8 +321,9 @@ func (r *ProfileSpec) toCore(name string) *core.Profile {
 		LoadStallTimeout: r.LoadStallTimeout.ptr(), Description: r.Description,
 		Stage: r.Stage, DisplayName: r.DisplayName,
 	}
-	if r.Host == core.HostNode {
-		p.Host = core.HostNode // "" and "server": the scheduler's machine, as before
+	p.HostWord = r.Host
+	if r.Host == core.HostNode && len(r.ForceNodes) > 0 {
+		p.Host = core.HostNode // the first forced node hosts; without force_nodes the scheduler picks (HostWord)
 	}
 	if p.Kind == "" {
 		p.Kind = core.KindLlama
@@ -428,6 +429,7 @@ type rawDefaults struct {
 	CountHostMemory           bool     `yaml:"count_host_memory" json:"count_host_memory,omitempty"`
 	NodeMemoryProjection      string   `yaml:"node_memory_projection" json:"node_memory_projection,omitempty"`
 	FitParamsBin              string   `yaml:"fit_params_bin" json:"fit_params_bin,omitempty"`
+	AutoHost                  bool     `yaml:"auto_host" json:"auto_host,omitempty"`
 }
 
 func rawDefaultsFrom(d Defaults) rawDefaults {
@@ -441,7 +443,7 @@ func rawDefaultsFrom(d Defaults) rawDefaults {
 		d.FillReserveKiBPerToken, d.PlacementUsesReserved, d.ReservedDriftWarnMiB, d.MarginMeasuredMiB,
 		d.MarginEstimatedPercent, d.MarginEstimatedMinMiB, d.MarginRefuses, duration(d.FreeAverageWindow),
 		d.HostOverheadMiB, d.HostOverheadSettingOnly, d.HostNoMmap, d.DeviceOverheadSettingOnly, d.PlacementToleranceMiB,
-		d.NodeHostCacheRAMMiB, d.CtxCheckpoints, d.CountHostMemory, d.NodeMemoryProjection, d.FitParamsBin}
+		d.NodeHostCacheRAMMiB, d.CtxCheckpoints, d.CountHostMemory, d.NodeMemoryProjection, d.FitParamsBin, d.AutoHost}
 }
 
 func (r rawDefaults) value() Defaults {
@@ -456,7 +458,7 @@ func (r rawDefaults) value() Defaults {
 		r.FillReserveKiBPerToken, r.PlacementUsesReserved, r.ReservedDriftWarnMiB, r.MarginMeasuredMiB,
 		r.MarginEstimatedPercent, r.MarginEstimatedMinMiB, r.MarginRefuses, time.Duration(r.FreeAverageWindow),
 		r.HostOverheadMiB, r.HostOverheadSettingOnly, r.HostNoMmap, r.DeviceOverheadSettingOnly, r.PlacementToleranceMiB,
-		r.NodeHostCacheRAMMiB, r.CtxCheckpoints, r.CountHostMemory, r.NodeMemoryProjection, r.FitParamsBin}
+		r.NodeHostCacheRAMMiB, r.CtxCheckpoints, r.CountHostMemory, r.NodeMemoryProjection, r.FitParamsBin, r.AutoHost}
 }
 
 type rawRecovery struct {

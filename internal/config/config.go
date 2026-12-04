@@ -348,6 +348,13 @@ type Defaults struct {
 	// FitParamsBin is the llama-fit-params program; read once at start, when
 	// its build is checked against the served llama build.
 	FitParamsBin string
+	// AutoHost lets the scheduler host a load of a profile that does not say
+	// host (no force_nodes) on one of the nodes it placed the load on: a
+	// node whose agent offers host_launch and that has room for the host
+	// overhead besides its share. When none can, the scheduler's machine
+	// hosts, as before. host: server opts a profile out; host: node opts one
+	// in whatever this says. Off by default.
+	AutoHost bool
 }
 
 // Values of defaults.membership. MembershipAgents is the built-in default

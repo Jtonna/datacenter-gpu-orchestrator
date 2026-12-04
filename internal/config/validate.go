@@ -209,11 +209,9 @@ func (c *Config) validateLlama(p *core.Profile, r *ProfileSpec, pf func(field, f
 	switch r.Host {
 	case "", core.HostServer:
 	case core.HostNode:
-		// DESIGN (phase 6): Potluck does not choose a console host by itself
-		// yet; the profile names the nodes and the first one hosts.
-		if len(p.ForceNodes) == 0 {
-			pf("host", "node requires force_nodes; the first forced node is the host")
-		}
+		// With force_nodes the first forced node hosts. Without, the
+		// scheduler picks the host among the nodes it placed the load on,
+		// and hosts on the scheduler's machine when none can.
 		if !c.AgentsMode() {
 			pf("host", "node requires membership: agents")
 		}
