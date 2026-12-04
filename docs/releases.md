@@ -2,7 +2,7 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
-## 0.1.12 scheduler image and programs refresh — load with automatic placement, Settings groups in the side menu, Qwen4 llama build
+## 0.1.12 scheduler image and programs refresh — load with automatic placement, comparing two benchmark runs, Settings groups in the side menu, Qwen4 llama build
 
 The release stays 0.1.12: no agent, wire, setting, table or migration change. A new scheduler image, and the llama programs of the release rebuilt from a newer fork commit that adds the Qwen4 model architecture.
 
@@ -11,7 +11,7 @@ The release stays 0.1.12: no agent, wire, setting, table or migration change. A 
 - **Zones list at every width.** The headings stay over their columns: below about 1005 px the 24-hour strip is left out, below about 586 px Temp and Uptime too, so the list never scrolls sideways.
 - **Settings groups in the side menu.** The groups (Timing, Capacity, Safety, Agents, Workers, Runtime, API, Health, Retention, Central logging, Benchmarks, Recovery, Fleet) are entries under Settings in the side menu while the Settings page is open, with the same marks as the page's former list (the "differs from the default" dot, unsaved-edits badge, the count of settings or search hits). The page shows one group full width at a time; on a phone they are in the menu drawer.
 - **Benchmarks settings.** The Benchmarks group under Settings shows what the retention days would trim now and what was trimmed, and Not startable is a list of names with checkboxes; no new route, nothing stored differently.
-<!-- Further bullets of this image go here. -->
+- **Compare two benchmark runs side by side.** A page `#/benchmarks/runs/compare/<a>/<b>` (A and B are run ids or numbers), opened from the Overview's Compare column or from Compare and Compare two, which open a picker of runs. It shows the two runs' environments (same or differs), then one card per benchmark use with each figure in run A, run B, the difference and the percentage, and the uses measured in only one run. Plain numbers, no judgement. API: `GET /api/bench/compare?a=<run>&b=<run>` (a run by id or number) answers the same comparison. Computed on each request from the recorded runs; nothing stored.
 - **How nodes get the programs.** Replace `llama-server` and `rpc-server` in each platform folder of `programs/0.1.12/`, write each folder's new `SHA256SUMS`, set `builds.llama` in `release.json`, and start the new scheduler image. Every agent registers again; a node whose held programs differ from the new sha256 downloads them while idle (agent contract 5.3); no agent update and no new Docker agent image.
 - **Check:** `curl -s $H/api/system | jq .programs` (served, no error), every node `programs_ready: true` in `/api/nodes`, and a model split across consoles loads and answers.
 - **Going back:** the previous scheduler image and the previous programs folder together (the host and the workers must match); nothing stored changes.

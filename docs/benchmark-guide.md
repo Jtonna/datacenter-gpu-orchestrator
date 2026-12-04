@@ -248,6 +248,7 @@ Every number a step measures is also stored as one row of one shape, so that com
 | Ask | REST | MCP |
 |---|---|---|
 | A run's numbers | `GET /api/bench/runs/<id>/measurements` (`?step=N`, `?metric=load_s,ttft_ms`) | `get_run_measurements` |
+| Two runs side by side | `GET /api/bench/compare?a=<run>&b=<run>` (a run by id or number; the route `#/benchmarks/runs/compare/<a>/<b>`; the environment, each figure of the benchmark uses both ran with A, B, the difference and the percentage, and the uses only one ran) | no MCP tool yet |
 | The history of a metric | `GET /api/bench/measurements?benchmark=<id>&metric=ttft_ms&since=30d` (also `profile`, `model`, `node`, `variant`, `ctx`, `placement`, `kind`, `until`, `limit` up to 10000) | `query_measurements` |
 
 History rows, oldest first, carry their run's `run_state`, `run_kind`, `release` and `config_revision`. The rows are derived from the step results when a step ends; runs stored before this release are mapped once when the scheduler starts, so their history is there too.

@@ -636,23 +636,29 @@ before drawing a field.
   conversation shows per turn prefill, decode, time to first token and reused
   prompt tokens.
 - The benchmark pages (25 Nov; boards Bench-Overview, Bench, Bench-Group,
-  Bench-Runs, Bench-Runs-Group, Bench-Report) are `next/views/benchmarks.js`
+  Bench-Runs, Bench-Runs-Group, Bench-Report, Bench-Compare) are `next/views/benchmarks.js`
   (the routes) and `next/views/bench/`: `common.js` (the lists, the words, the
   greyed "not available yet" mark `notYet(text, WHY.<key>)` with
   `data-notyet=<key>`), `list.js` (the groups and benchmarks, a group's
   panel), `runs.js` (the runs table, a run's panel, a benchmark's report),
   `live.js` (the menu's run card from `state.bench.run`), `results.js` (the
   results per model from `GET /api/bench/results/models`: the Overview table
-  and the Runs page's views `?show=load-times|generation|first-token|memory`).
-  Routes:
+  and the Runs page's views `?show=load-times|generation|first-token|memory`),
+  `views/bench/compare.js` (two runs side by side: the environment, each benchmark use's
+  figure in A, B, the difference and the percentage, and the uses only in one;
+  the runs picker from the Overview's Compare column). Routes:
   `#/benchmarks` (Overview), `#/benchmarks/all[/<group>]`,
   `#/benchmarks/runs[?kind&result&model&suite&page]`,
-  `#/benchmarks/runs/<number>[/<slug or step index>]`. The classic addresses
-  (`suite/<id>`, `benchmark/<id>`, `trends`, `external/...`, `edit/...`) open
-  the new pages. They read `GET /api/bench/groups`, `/benchmarks`, `/runs`
-  (offset, limit, total; kind, result, model, suite), `/runs/<ref>?requests=0`,
-  `/runs/<id>/report?step=N`, `/groups/<id>/expand`, and write only the pin
-  (`PUT`/`DELETE /api/bench/runs/<id>/pin` with a comment) and a group's
+  `#/benchmarks/runs/<number>[/<slug or step index>]`,
+  `#/benchmarks/runs/compare/<a>/<b>` (A and B by id or number). The classic
+  addresses (`suite/<id>`, `benchmark/<id>`, `trends`, `external/...`,
+  `edit/...`) open the new pages. They read `GET /api/bench/groups`,
+  `/benchmarks`, `/runs` (offset, limit, total; kind, result, model, suite),
+  `/runs/<ref>?requests=0`, `/runs/<id>/report?step=N`,
+  `/groups/<id>/expand`, `GET /api/bench/compare?a=&b=` (two runs by id or
+  number, the environments, each benchmark use's figures in A, B, the
+  difference and the percentage, and the uses only in one), and write only the
+  pin (`PUT`/`DELETE /api/bench/runs/<id>/pin` with a comment) and a group's
   duplicate (`POST /api/bench/groups`). Model names come from the catalog's
   REST copy (`needCatalog({live: false})`): these pages show no plans.
 - The classic benchmark pages (aggregates, external results, start-up
