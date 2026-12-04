@@ -78,9 +78,11 @@ func TestUINextBenchWalkthroughRuns(t *testing.T) {
 			"pageSeq": map[string]any{"aside.side .side-label": []string{"Run"}}},
 		map[string]any{"name": "s4: a group's run is headed Group run", "route": "#/benchmarks/runs/52", "status": st,
 			"pageSeq": map[string]any{"aside.side .side-label": []string{"Group run"}}},
-		// s7: Compare's hover says only that it is not built yet and needs a route
-		map[string]any{"name": "s7: Compare's hover", "route": "#/benchmarks/runs/51", "status": st,
-			"titles":    []string{"Not available yet: comparing two runs is not built yet; it needs a server route first"},
+		// s7: Compare had a hover saying it was not built yet; it is built
+		// now (GET /api/bench/compare): a button, and no greyed reason
+		map[string]any{"name": "s7: Compare is a button", "route": "#/benchmarks/runs/51", "status": st,
+			"pageHas":   []string{"aside.side .bp-acts button[data-act=compare]"},
+			"pageNone":  []string{"aside.side [data-notyet=b10]"},
 			"notOnPage": []string{"mockup"}},
 	}})
 }

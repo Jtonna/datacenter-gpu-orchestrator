@@ -34,6 +34,7 @@ import { runDialog } from './bench/run.js';
 import { resultsData, loadResults, latestTable, latestHead } from './bench/results.js';
 import { runsData, loadRuns, runsColumn, runPanel, reportPanel, directLine } from './bench/runs.js';
 import { editorRoute, openEditor } from './bench/edit.js';
+import { compareData, loadCompare, comparePage } from './bench/compare.js';
 import { dur } from '../core/format.js';
 import './bench/live.js';
 
@@ -76,7 +77,14 @@ function overview(ov, res) {
 
 // ---------- the view ----------
 
-const pageOf = r => (r.rest[0] === 'runs' ? 'runs' : ['all', 'suite', 'benchmark', 'edit', 'external', 'trends', 'new', 'group'].includes(r.rest[0]) ? 'all' : 'overview');
+const pageOf = r => {
+  if (r.rest[0] === 'runs') {
+    if (r.rest[1] === 'compare' && r.rest[2] && r.rest[3]) return 'compare';
+    return 'runs';
+  }
+  if (['all', 'suite', 'benchmark', 'edit', 'external', 'trends', 'new', 'group'].includes(r.rest[0])) return 'all';
+  return 'overview';
+};
 
 registerView({
   id: 'benchmarks', title: 'Benchmarks',
@@ -87,6 +95,7 @@ registerView({
     else if (['benchmark', 'edit', 'external', 'trends'].includes(r.rest[0]) && !editorRoute(r)) { navigate('benchmarks', ['all'], {}, true); }
     const ov = { runs: null, total: null, err: '' };
     const rd = runsData();
+    const cd = compareData();
     // the results per model (Overview table, the Runs page's views): read on
     // entry and again when a run ends
     const res = resultsData();
@@ -136,7 +145,7 @@ registerView({
       const sig = runSig();
       if (lastSig != null && sig !== lastSig) {
         rd.key = '';
-        if (pageOf(r) === 'overview') { loadOverview(); readResults(); } else view.refresh();
+        if (pageOf(r) === 'overview') { loadOverview(); readResults(); } else if (pageOf(r) === 'compare') view.refresh(); else view.refresh();
       }
       lastSig = sig;
     });
@@ -147,6 +156,11 @@ registerView({
       if (bench.off) return [h('h1.sr', 'Benchmarks'), h('section.card', empty('Benchmarks are off', bench.off))];
       if (pg === 'overview') return [staleBanner(), overview(ov, res)];
       if (ed) return [h('h1.sr', ed.key === 'start' ? 'New benchmark' : 'Editor'), staleBanner(), h('div.ed-page', ed.el)];
+      if (pg === 'compare') {
+        const a = r.rest[2], b = r.rest[3];
+        loadCompare(cd, a, b).then(ch => { if (ch && alive) view.refresh(); });
+        return comparePage(cd, a, b);
+      }
       if (pg === 'runs') {
         loadRuns(rd, r.query).then(ch => { if (ch && alive) view.refresh(); });
         // the result views' filters (From, Context) choose what the route answers
@@ -171,6 +185,7 @@ registerView({
         const was = pageOf(r);
         r = nr;
         if (pageOf(r) === 'overview' && was !== 'overview') { loadOverview(); readResults(); }
+        if (pageOf(r) === 'compare' && was !== 'compare') { cd.key = ''; }
         if (pageOf(r) === 'runs' && r.query.show && was !== 'runs') readResults();
         if (pageOf(r) === 'all') loadLists();
         syncEditor();

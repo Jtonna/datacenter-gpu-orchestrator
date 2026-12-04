@@ -12,8 +12,8 @@
 //
 // A run's panel ("Group run"): the started time, the release, the cold note;
 // the counts (ran, passed, failed, refused) and the total time; Compare
-// (B10), the pin toggle, Download PDF (B13: the full report's print page
-// instead), Run again (the run dialog, run.js); "Issues · N": each failed or
+// (opens a picker of other runs), the pin toggle, Download PDF (B13: the
+// full report's print page instead), Run again (the run dialog, run.js); "Issues · N": each failed or
 // refused step with its reason, ONCE; "Reports · N": one row per step, opening
 // its report. A run still going (board bench-run/run-cancel #6): the step it
 // is on and what it does, Cancel, the 6 px bar; queued: its place and Cancel;
@@ -42,6 +42,7 @@ import { bench, when, tookS, resultIcon, resultWord, outcomeResult, resultTone, 
 import { pinButton, kindIcon } from './list.js';
 import { runButton, cancelButton, queuePos, ordinal, stepNow, isRecipe } from './run.js';
 import { RESULT_VIEWS, resultsView } from './results.js';
+import { compareRunDialog } from './compare.js';
 
 export const PAGE = 12;
 
@@ -329,7 +330,8 @@ export function runPanel(ref, q, onClose) {
     // a run still going: its Cancel is the banner's, beside the step it stops (board bench-run/run-cancel #6;
     // the review of 26 Nov: one Cancel in one panel), and it has no Run again
     controls: () => h('div.bp-acts',
-      notYet(h('span.btn.sm', 'Compare'), WHY.b10), ps.run ? pinButton(ps.run, () => p.redraw()) : null,
+      ps.run && !ACTIVE.includes(ps.run.state) ? h('button.btn.sm', { type: 'button', 'data-act': 'compare', onclick: () => compareRunDialog(ps.run) }, 'Compare') : null,
+      ps.run ? pinButton(ps.run, () => p.redraw()) : null,
       notYet(h('span.btn.sm', 'Download PDF'), WHY.b13), ps.run ? againButton(ps.run, 'btn sm pri') : null, ps.run ? runLogs(ps.run) : null),
     body, onClose });
   p.key = 'run:' + ref;

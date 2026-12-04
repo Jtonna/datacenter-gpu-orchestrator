@@ -23,6 +23,7 @@ func (s *Server) modelRoutes(m *http.ServeMux) {
 	g := s.benchGuard
 	m.HandleFunc("POST /api/bench/benchmarks/{id}/run", g(s.runBenchmark))
 	m.HandleFunc("GET /api/bench/runs/{id}/measurements", g(s.runMeasurements))
+	m.HandleFunc("GET /api/bench/compare", g(s.compareRuns))
 	m.HandleFunc("GET /api/bench/measurements", g(s.queryMeasurements))
 	m.HandleFunc("GET /api/bench/metrics", g(s.listMetrics))
 	m.HandleFunc("GET /api/bench/results/models", g(s.resultsByModel))
