@@ -320,7 +320,6 @@ export const WHY = {
   coding: 'the Coding figures need task scores per model and a default scorer, which no route serves yet (benchmarks slice 4: B5 Coding, B15)',
   b6: 'a group cannot ask for "the smallest that fits" yet: the placements are auto, all, any N or named zones (benchmarks slice 7: B6)',
   b7: 'a group has no "cold loads" option yet; a benchmark asks for a cold load in its own load step (benchmarks slice 7: B7)',
-  b10: 'comparing two runs is not built yet; it needs a server route first (benchmarks slice 5: B10)',
   b11: 'what stopped a run (a machine dropping out) is not read from the history yet (benchmarks slice 5: B11)',
   b13: 'one-click PDF is not served yet: open the full report and print it (benchmarks slice 5: B13)',
   recipe: 'a recipe asks for its inputs (model, placement, context) before it runs, and that dialog has no mockup yet (benchmarks slice 6 drew the run dialog without inputs)',

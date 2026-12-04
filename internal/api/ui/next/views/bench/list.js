@@ -11,8 +11,8 @@
 // The group's panel: label "Group", the title, Run group, Edit, Duplicate;
 // "Contains · N runs" (the expand count) with each entry (the benchmark's
 // title × the matrix) and its options; "Runs · N" (B1 total) with Compare
-// two and up to five runs (icon, date, dots, duration, the cold note, the pin
-// toggle) and "All N runs ›".
+// two (opens a picker of the group's runs) and up to five runs (icon, date,
+// dots, duration, the cold note, the pin toggle) and "All N runs ›".
 //
 // Run, Run group and Cancel open the run and cancel dialogs (run.js, board
 // bench-run/run-cancel); an entry the setting bench_not_startable keeps from
@@ -23,7 +23,7 @@
 //
 // Not available yet (drawn, greyed, the reason on hover; p15 plan): Run on a
 // recipe (its inputs dialog has no mockup), "Smallest that fits" (B6),
-// "cold loads" (B7), Compare two (B10), the drop-out note (B11).
+// "cold loads" (B7), the drop-out note (B11).
 
 import { h } from '../../core/dom.js';
 import { href, navigate } from '../../core/router.js';
@@ -35,6 +35,7 @@ import { bench, groupById, benchmarkById, groupTitle, benchTitle, activeRun, gro
   when, tookS, resultIcon, outcomeResult, resultTone, dots, coldNote, notYet, WHY, placementWords, modelName } from './common.js';
 import { runButton, cancelButton, notStartable, isRecipe, queuedCount } from './run.js';
 import { duplicateGroup, editLink } from './edit.js';
+import { compareRunDialog } from './compare.js';
 
 const GRID = 'M3 3h6v6H3zM11 3h6v6h-6zM3 11h6v6H3zM11 11h6v6h-6z';
 const LINES = 'M4 5h12M4 10h12M4 15h8';
@@ -154,6 +155,18 @@ export function listColumn(r, q, setQ, narrow) {
 
 // ---------- a group's panel ----------
 
+const ACTIVE = ['queued', 'running', 'paused'];
+
+// compareTwoButton(runs): "Compare two" button for the group panel.
+// With 2+ finished runs: opens compareRunDialog with the first (latest); otherwise disabled.
+function compareTwoButton(runs) {
+  const finished = (runs || []).filter(r => !ACTIVE.includes(r.state || ''));
+  if (finished.length < 2) {
+    return h('button.btn.sm', { type: 'button', 'data-act': 'compare-two', disabled: '', title: 'A group needs two finished runs to compare' }, 'Compare two');
+  }
+  return h('button.btn.sm', { type: 'button', 'data-act': 'compare-two', onclick: () => compareRunDialog(finished[0]) }, 'Compare two');
+}
+
 function entryRow(g, e, i, expand) {
   let title, sub;
   if (e.kind === 'group') {
@@ -236,7 +249,7 @@ export function groupPanel(id, onClose) {
       h('h3.bp-h', 'Contains', count != null ? [' · ', h('span.mut', plural(count, 'run'))] : null),
       ps.expand && ps.expand.error ? h('div.banner.err', { role: 'alert' }, ps.expand.error) : null,
       h('div.bp-entries', items.map((e, i) => entryRow(g, e, i))),
-      h('div.bp-h.row', h('h3.bp-h', 'Runs', total != null ? [' · ', h('span.mut', num(total))] : null), h('span.grow'), notYet(h('span.btn.sm', 'Compare two'), WHY.b10)),
+      h('div.bp-h.row', h('h3.bp-h', 'Runs', total != null ? [' · ', h('span.mut', num(total))] : null), h('span.grow'), compareTwoButton(ps.runs)),
       ps.err ? h('div.banner.err', { role: 'alert' }, ps.err) : null,
       ps.runs == null ? skeleton(3) : ps.runs.length ? h('div.bp-runs', { role: 'list', 'aria-label': 'Runs of this group' }, ps.runs.map(runRow))
         : h('p.mut', 'This group has not run yet.'),

@@ -3,12 +3,18 @@
 // as the environment (table.cmp-tbl, same or differs), one card per benchmark
 // use (each figure in run A, run B and the difference), and the uses that are
 // only in one run.
+//
+// compareRunDialog(run): opens a dialog to pick another run to compare with
+// (search; runs of the same group or benchmark first). Picking one navigates
+// to #/benchmarks/runs/compare/<a>/<b>.
 
 import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';
+import { navigate } from '../../core/router.js';
 import * as api from '../../core/api.js';
-import { empty, skeleton, banner, backLink, pageHead } from '../../core/ui.js';
+import { empty, skeleton, banner, backLink, pageHead, dialog } from '../../core/ui.js';
 import { num, mib, gb, dur, DASH } from '../../core/format.js';
+import { when } from './common.js';
 
 const V = {
   load_s: 'Load time', load_bytes: 'Bytes sent', load_mb_s: 'Load rate',
@@ -234,4 +240,90 @@ export function comparePage(cd, a, b) {
     ...useCards,
     oneSideCard,
   ];
+}
+
+// compare run picker (used by runs.js and list.js)
+
+const ACTIVE = ['queued', 'running', 'paused'];
+
+// compareRunDialog(run): opens a dialog that picks another run to compare.
+export function compareRunDialog(run) {
+  const n = run.number;
+  let q = '', runs = null, err = '', seq = 0;
+  let closeDlg = null;
+  const list = h('div.cmp-picks', { 'data-cmp-picks': '' });
+  const search = h('input.input', { type: 'search', placeholder: 'Search runs: number or name', 'aria-label': 'Run to compare with', 'data-cmp-search': '',
+    oninput: ev => { q = ev.target.value; drawList(); } });
+  function pickable(r) {
+    return r.number !== n && !ACTIVE.includes(r.state || '');
+  }
+  function drawList() {
+    const s = (q || '').trim().toLowerCase();
+    const sameGroup = run.suite_id;
+    const sameBenchmark = !sameGroup && run.benchmark_id;
+
+    if (!runs) {
+      list.replaceChildren(skeleton(4));
+      return;
+    }
+    if (err) {
+      list.replaceChildren(banner('err', err));
+      return;
+    }
+
+    const scored = runs.filter(pickable).map((r, i) => {
+      let score = 3;
+      if (sameGroup && r.suite_id === sameGroup) score = 0;
+      else if (sameBenchmark && r.benchmark_id === sameBenchmark) score = 1;
+      else if (sameGroup) score = 2;
+      // search filter
+      if (s) {
+        const numStr = String(r.number);
+        const name = (r.suite_name || r.benchmark_id || r.id || '').toLowerCase();
+        const matches = numStr.includes(s) || name.includes(s);
+        if (!matches) return null;
+      }
+      return [score, i, r];
+    }).filter(Boolean).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(r => r[2]);
+
+    const shown = scored.slice(0, 8);
+    const more = scored.length > 8;
+
+    list.replaceChildren(...shown.map(r => {
+      const same = (sameGroup && r.suite_id === sameGroup) || (sameBenchmark && r.benchmark_id === sameBenchmark);
+      const pickLabel = 'Run ' + r.number;
+      const parts = [h('span', pickLabel)];
+      if (r.suite_name || r.benchmark_id) parts.push(h('span.mut', ' · ' + (r.suite_name || r.benchmark_id)));
+      parts.push(h('span.mut', ' · ' + when(r.started_at || r.queued_at)));
+      if (same) {
+        const sameLabel = sameGroup ? 'same group' : 'same benchmark';
+        parts.push(h('span.mut', ' · ' + sameLabel));
+      }
+      return h('button.cmp-pick', { type: 'button', 'data-pick': String(r.number), ...(same ? { 'data-same': '' } : {}),
+        onclick: () => pick(r) }, ...parts);
+    }), more ? h('span.mut', '+ ' + (scored.length - 8) + ' more: type to narrow') : null, !shown.length ? h('span.mut', 'No other run matches') : null);
+  }
+  async function pick(r) {
+    if (closeDlg) closeDlg(undefined);
+    navigate('benchmarks', ['runs', 'compare', String(n), String(r.number)]);
+  }
+  (async () => {
+    const mySeq = ++seq;
+    try {
+      const data = await api.get('/api/bench/runs', { limit: 50 });
+      if (mySeq !== seq) return;
+      runs = data.runs || [];
+      err = '';
+      drawList();
+    } catch (e) {
+      if (mySeq !== seq) return;
+      err = e.message || String(e);
+      runs = [];
+      drawList();
+    }
+  })();
+
+  return dialog({ title: 'Compare run ' + n + ' with…', wide: true,
+    body: close => { closeDlg = close; return h('div.col', { style: 'gap:12px', 'data-dlg': 'compare' }, search, list); },
+    actions: [{ label: 'Close', value: undefined }] });
 }
