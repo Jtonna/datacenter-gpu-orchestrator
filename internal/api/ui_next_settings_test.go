@@ -30,16 +30,20 @@ func TestUINextSettings(t *testing.T) {
 	fetch := fixtureAnswers(t, []string{"--config", "normal"}, settingsPaths...)
 	row := func(key string) string { return "div.setp-row[data-key=" + key + "]" }
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
-		// the first group: timing, and nothing of another group
+		// the first group: timing, and nothing of another group; the groups
+		// are entries of the side menu under Settings (W7, ui_settings_menu_test.go)
 		map[string]any{"name": "settings: the first group", "route": "#/settings",
-			"expect": []string{"Timing", "TTL", "ttl", "Default 5m", "Capacity", "Safety", "Recovery", "Fleet"},
-			"has":    []string{row("ttl") + " span.changed", "a.setp-gi[aria-current=page][data-group=timing]", row("queue_timeout"), "button[data-reset=ttl]"},
-			"none":   []string{row("max_pool"), row("forced_fit_check"), "div.setp-save", "div.page-head"}, "absent": designSamples},
+			"expect":  []string{"Timing", "TTL", "ttl", "Default 5m"},
+			"page":    []string{"Capacity", "Safety", "Recovery", "Fleet"},
+			"has":     []string{row("ttl") + " span.changed", row("queue_timeout"), "button[data-reset=ttl]"},
+			"pageHas": []string{".menu a.ni.sub[aria-current=page][data-group=timing]"},
+			"none":    []string{row("max_pool"), row("forced_fit_check"), "div.setp-save", "div.page-head"}, "absent": designSamples},
 		// one group by address; every control type of it
 		map[string]any{"name": "settings: safety", "route": "#/settings/safety",
-			"expect": []string{"Safety", "Forced fit check", "Default off", "More", "split_skew_margin"},
-			"has":    []string{row("forced_fit_check") + " select.select", row("placement_uses_reserved") + " button.switch[aria-checked=true]", row("load_memory_floor_mib") + " div.unit", "a.setp-gi[aria-current=page][data-group=safety]"},
-			"none":   []string{row("ttl")}},
+			"expect":  []string{"Safety", "Forced fit check", "Default off", "More", "split_skew_margin"},
+			"has":     []string{row("forced_fit_check") + " select.select", row("placement_uses_reserved") + " button.switch[aria-checked=true]", row("load_memory_floor_mib") + " div.unit"},
+			"pageHas": []string{".menu a.ni.sub[aria-current=page][data-group=safety]"},
+			"none":    []string{row("ttl")}},
 		// a long help unfolds, with the risk of loosening it
 		map[string]any{"name": "settings: a long help", "route": "#/settings/safety", "click": []string{row("forced_fit_check") + " button.setp-more"},
 			"expect": []string{"Less", "If you loosen it: "}},
