@@ -115,6 +115,10 @@ b.mono,a.mono,.mono b,h1 .mono,h2 .mono,h3 .mono,b .mono{font-weight:var(--w-num
 .ni{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border-radius:8px;color:var(--ink-2);font-weight:var(--w-btn);border:0;background:transparent;font-size:var(--fs-body);cursor:pointer;text-align:left}
 .ni:hover{background:var(--hover-bg);color:var(--ink);text-decoration:none}
 .ni.on{background:var(--accent-tint);color:var(--accent-ink)}
+.ni.sub{min-height:32px;padding-left:26px;gap:8px;font-weight:var(--w-body)}
+.ni.sub .sub-n{margin-left:auto;font-family:var(--mono);font-size:12px;font-weight:var(--w-num);color:var(--mut);min-width:18px;text-align:right}
+.ni.sub .nb{margin-left:0}
+.ni.sub.dim{color:var(--quiet)}
 .nd{display:flex;flex-direction:column;gap:1px;padding:8px 10px;border-radius:8px;color:var(--ink-2);font-weight:var(--w-body)}
 .nd b{font-weight:var(--w-strong);display:flex;align-items:center;gap:8px}
 .nd span{font-size:12px;color:var(--mut);font-weight:var(--w-body)}

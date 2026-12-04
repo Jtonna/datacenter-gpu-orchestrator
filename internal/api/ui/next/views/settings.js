@@ -35,6 +35,7 @@ import { liveView, badge, banner, skeleton, button, toggle, dialog, confirm, toa
 import { num, plural, parseGoDuration } from '../core/format.js';
 import { loadSchema, same, fieldOfMessage } from '../core/configdata.js';
 import { savedBanner, watchConfig, noticeBanner } from '../core/changes.js';
+import { state, emit } from '../core/store.js';
 
 // Unsaved edits survive a visit to another screen: "<scope>.<key>" -> value (null = reset).
 const pending = new Map();
@@ -386,6 +387,33 @@ registerView({
       }
     }
 
+    // ---- menu publishing ----
+    let lastPublished = null;
+    function publish(groups, hits) {
+      const list = groups.map(g => {
+        const n = g.unknown ? g.unknown.length : g.fields.length;
+        const changed = g.fields.filter(f => !sameValue(f, savedValue(f), f.default)).length;
+        const pending_ = g.fields.filter(f => pending.has(pid(f))).length;
+        const count = search ? (hits.get(g.id) || 0) : n;
+        return {
+          id: g.id,
+          title: g.title,
+          href: '#/settings/' + encodeURIComponent(g.id),
+          on: !search && g.id === group,
+          dim: search && (hits.get(g.id) || 0) === 0,
+          changed,
+          pending: pending_,
+          count,
+        };
+      });
+      const json = JSON.stringify(list);
+      if (json !== lastPublished) {
+        lastPublished = json;
+        state.settingsGroups = list;
+        emit('menu');
+      }
+    }
+
     // ---- drawing ----
     const setSearch = v => { search = v; navigate('settings', group ? [group] : [], { q: v || null }, true); };
 
@@ -441,6 +469,7 @@ registerView({
       const groups = groupsOf(fields, unknown);
       if (!groups.some(g => g.id === group) && !search) group = groups.length ? groups[0].id : '';
       const hits = new Map(groups.map(g => [g.id, g.fields.filter(f => matches(f, search)).length]));
+      publish(groups, hits);
       return [
         noticeBanner(watch.notice, { onReload: () => { watch.clear(); load(); }, onDismiss: () => { watch.clear(); view.refresh(); } }),
         savedBanner(saved, () => { saved = null; view.refresh(); }),
@@ -465,10 +494,10 @@ registerView({
       update(r) {
         group = r.rest[0] || group;
         const q = r.query.q || '';
-        if (q !== search) search = q;
+        if (q !== search) { search = q; searchGen++; }
         view.refresh();
       },
-      unmount() { alive = false; watch.off(); view.unmount(); },
+      unmount() { state.settingsGroups = null; emit('menu'); alive = false; watch.off(); view.unmount(); },
     };
   },
 });
