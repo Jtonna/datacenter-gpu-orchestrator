@@ -32,11 +32,12 @@
 import { h } from '../core/dom.js';
 import { registerView, navigate } from '../core/router.js';
 import * as api from '../core/api.js';
-import { liveView, badge, banner, skeleton, button, toggle, dialog, confirm, toast, searchField, tagInput, fieldLabel, humanize } from '../core/ui.js';
+import { liveView, badge, banner, skeleton, button, table, toggle, dialog, confirm, toast, searchField, tagInput, fieldLabel, humanize } from '../core/ui.js';
 import { num, plural, parseGoDuration } from '../core/format.js';
 import { loadSchema, same, fieldOfMessage } from '../core/configdata.js';
 import { savedBanner, watchConfig, noticeBanner } from '../core/changes.js';
 import { state, emit } from '../core/store.js';
+import { benchState, benchExtras } from './settings-bench.js';
 
 // Unsaved edits survive a visit to another screen: "<scope>.<key>" -> value (null = reset).
 const pending = new Map();
@@ -134,6 +135,7 @@ registerView({
     const errors = new Map(); // id -> message (a typed value that does not parse, or the server's refusal)
     const drafts = new Map(); // id -> the text in a number or duration box while it does not parse
     const open = new Set(); // ids whose full help is unfolded
+    const bx = benchState();
 
     const rev = () => (doc ? doc.revision : 0);
     const scopeData = scope => (doc && (scope === 'settings' ? doc.settings : doc[scope])) || {};
@@ -142,6 +144,14 @@ registerView({
     const shown = f => { const id = pid(f); if (pending.has(id)) { const v = pending.get(id); return v === null ? f.default : v; } return savedValue(f); };
     const offDefault = f => !sameValue(f, shown(f), f.default);
     const agents = () => scopeData('settings').membership === 'agents';
+    // bench_retention_days of the group: staged, else saved; 0 when there is none.
+    const retentionDays = g => {
+      const f = g.fields.find(x => x.key === 'bench_retention_days');
+      if (!f) return 0;
+      const v = shown(f);
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? n : 0;
+    };
 
     async function load() {
       try {
@@ -434,7 +444,8 @@ registerView({
           h('div.row', { style: 'gap:8px 10px' }, h('h2', g.title), unused ? badge('Not used in this mode', 'dash', 'membership is agents') : null,
             g.unknown ? null : h('span.mut.setp-count', plural(g.fields.length, 'setting'))),
           unused ? h('p.mut', unused) : g.blurb ? h('p.mut', g.blurb) : null),
-        g.unknown ? unknownRows(g) : g.fields.map(row));
+        g.unknown ? unknownRows(g) : g.fields.map(row),
+        g.id === 'bench' ? benchExtras(bx, retentionDays(g), () => view.refresh()) : null);
     }
 
     function saveBar() {
