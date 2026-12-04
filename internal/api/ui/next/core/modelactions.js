@@ -7,8 +7,8 @@
 // is no setting that switches them off. No other UI file names these routes
 // (TestUIModelActionsInOneModule).
 //
-//   POST /api/plan {model, nodes}     the plan for a load on those zones (changes nothing)
-//   POST /api/load {model, nodes}     load on those zones (202), 409 / 400 with the server's sentence
+//   POST /api/plan {model, nodes}     the plan for a load on those zones (changes nothing; an empty nodes list lets the scheduler pick the zones, as it does for a request)
+//   POST /api/load {model, nodes}     load on those zones (202), 409 / 400 with the server's sentence (empty nodes lets the scheduler pick the zones)
 //   POST /api/models/drain/<model>    admit nothing new, unload once the requests in flight end
 //   POST /api/models/undrain/<model>  take the drain back: it admits again
 //   POST /api/unload {model, force, comment}: without force a model that is

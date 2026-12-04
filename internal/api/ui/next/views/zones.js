@@ -37,7 +37,7 @@ import { h } from '../core/dom.js';
 import { registerView, navigate, href } from '../core/router.js';
 import { state, on, listen } from '../core/store.js';
 import * as api from '../core/api.js';
-import { liveView, zoneStatus, sidePanel, skeleton, badge, empty, button, facts, dialog, toast, availStrip, availClass, availState, availLevel, dropButton, onDropChange, roleShare, runModel, profileLabel, profileStage } from '../core/ui.js';
+import { liveView, zoneStatus, sidePanel, skeleton, badge, empty, button, facts, dialog, toast, availStrip, availClass, availState, availLevel, dropButton, onDropChange, roleShare, runModel, profileLabel, profileStage, segmented } from '../core/ui.js';
 import { pager } from '../core/pager.js';
 import { num, gb, gbNum, plural, durShort, dateTime, agoText, clock, DASH } from '../core/format.js';
 import { viewNodes } from '../core/status.js';
@@ -218,8 +218,9 @@ const pinnedOf = inst => (inst && Array.isArray(inst.pinned_nodes) ? inst.pinned
 // modelName(profile) -> the design's short name ("gemma-4-27b:32k"), else the profile id
 const modelName = profile => runModel({ profile }) || profile;
 
-// planView(plan, err, sig): the plan for a load on chosen zones, in words:
+// planView(plan, err, sig, any): the plan for a load on chosen zones, in words:
 // its verdict (the server's sentence for a refusal) and its memory line.
+// any is given only in 'any' mode; it carries nameOf(id) -> the zone's name.
 const VERDICT = {
   start: ['Starts now', 'ready', 'The chosen zones can take it: the load starts at once.'],
   serve: ['Already loaded', 'ready', 'It is loaded already.'],
@@ -229,10 +230,17 @@ const VERDICT = {
   backoff: ['Held back', 'aside', 'Its last load failed: it is held back for now.'],
   reject: ['Refused', 'fail', ''],
 };
-function planView(plan, err, sig) {
+const ANY_VERDICT = {
+  start: 'It fits: the load starts at once.',
+  serve: 'It is loaded already.',
+  wait: 'No zone can take it now: the load waits in the queue.',
+  evict: 'A model is unloaded first to make room.',
+  queue: 'No zone can take it now: the load waits in the queue.',
+};
+function planView(plan, err, sig, any) {
   if (!sig) return h('span.mut', 'Choose at least one zone: the plan is read for the zones you choose.');
   if (err) return h('div.box.warn', { 'data-verdict': 'error' }, h('div.pt', h('span', h('b', 'The plan was refused: '), err)));
-  if (!plan) return h('span.mut', { 'data-verdict': '' }, 'Asking the scheduler for its plan…');
+  if (!plan) return h('span.mut', { 'data-verdict': '' }, any ? 'Asking the scheduler for its plan…' : 'Asking the scheduler for its plan…');
   const [label, kind, text] = VERDICT[plan.action] || [String(plan.action || 'Not known'), 'n', ''];
   const need = plan.fit_need_mib || plan.need_mib || 0;
   const place = plan.placement || [];
@@ -240,17 +248,23 @@ function planView(plan, err, sig) {
   const victims = (plan.victims || []).map(v => v.profile).filter(Boolean);
   const mem = [];
   if (need) mem.push(h('span', { title: num(need) + ' MiB' }, 'Needs ', h('b', gb(need))));
-  if (place.length) mem.push(h('span', { title: place.map(n => `${n.id}: ${num(n.budget_mib || 0)} MiB usable`).join('; ') }, 'usable on the chosen zones ', h('b', gb(usable))));
+  if (any && place.length) {
+    mem.push(h('span', { title: place.map(n => `${n.id}: ${num(n.budget_mib || 0)} MiB usable`).join('; ') }, 'usable on the zones it picks ', h('b', gb(usable))));
+  } else if (place.length) {
+    mem.push(h('span', { title: place.map(n => `${n.id}: ${num(n.budget_mib || 0)} MiB usable`).join('; ') }, 'usable on the chosen zones ', h('b', gb(usable))));
+  }
   if (plan.required_mib) mem.push(h('span', { title: num(plan.required_mib) + ' MiB' }, 'it would need ', h('b', gb(plan.required_mib)), ' with the margins'));
   const reason = plan.reason ? String(plan.reason) : '';
+  const anyText = any && ANY_VERDICT[plan.action] ? ANY_VERDICT[plan.action] : text;
   return h('div.col', { style: 'gap:8px', 'data-verdict': plan.action || '' },
     h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, badge(label, kind),
       plan.tight_fit ? badge('Tight fit', 'n', 'It fits only without its safety margin; it starts anyway.') : null,
-      h('span', plan.action === 'reject' ? reason || 'The scheduler refuses this load.' : text)),
+      h('span', plan.action === 'reject' ? reason || 'The scheduler refuses this load.' : anyText)),
     victims.length ? h('div.hit', h('i.a'), h('span', 'It unloads ', h('span.mono', victims.join(', ')), ' first.')) : null,
     plan.action !== 'reject' && reason ? h('div.hit', h('i'), h('span', { title: reason }, plan.action === 'queue' ? 'Why it waits: ' : '', reason)) : null,
     mem.length ? h('div.mut', { 'data-memory': '' }, mem.map((x, i) => [i ? ' · ' : '', x])) : null,
-    plan.warning ? h('div.box.warn', h('div.pt', h('span', String(plan.warning)))) : null);
+    plan.warning ? h('div.box.warn', h('div.pt', h('span', String(plan.warning)))) : null,
+    any && place.length ? h('div.mut', { 'data-places': '' }, 'It goes on ' + place.map(n => any.nameOf(n.id)).join(', ') + '.') : null);
 }
 
 // The node actions on a selection: a pause on each zone, or the opposite.
@@ -704,63 +718,111 @@ registerView({
     // memory line; only then Load (loadModel, the same body). The zone
     // picker lists every zone; one that takes a model only when named (the
     // laptop, no_auto_nodes) carries its "Named only" badge.
+    // In 'any' mode the plan uses nodes: [] so the scheduler picks the zones.
     function askLoad(model, ids) {
       const st = state.status || {};
       const zones = viewNodes(st).filter(n => n.state !== 'removed' && (agentOf(st, n) || {}).zone_state !== 'removed')
         .map(n => ({ n, id: n.id, name: n.hostname || (agentOf(st, n) || {}).name || n.id, z: zoneOf(st, n) }))
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      // 'these' when ids is not empty, 'any' when it is empty
+      const where = ids.length ? 'these' : 'any';
       const picked = new Set(ids.filter(id => zones.some(x => x.id === id)));
       const nodesNow = () => zones.filter(x => picked.has(x.id)).map(x => x.name);
+      let mode = where;
       let plan = null, planErr = '', planFor = '', seq = 0;
-      return dialog({ title: ['Load ', h('span.mono', model), ' on chosen zones'], wide: true, body: close => {
+      const title = ids.length ? ['Load ', h('span.mono', model), ' on chosen zones'] : ['Load ', h('span.mono', model)];
+      const segOpts = [{ id: 'any', label: 'Any zone' }, { id: 'these', label: 'Only these zones' }];
+      return dialog({ title, wide: true, body: close => {
         const comment = h('textarea.textarea', { rows: 2, maxlength: 400, 'data-field': 'comment', placeholder: 'Why? It is kept in the audit log.', 'aria-label': 'Comment' });
         const err = h('span.err', { role: 'alert' });
-        const go = button('Load', null, 'lg pri', { 'data-go': '', disabled: true });
+        const go = button('Load', null, 'lg pri', { 'data-go': '' });
         const cancel = button('Cancel', () => close(false), 'lg');
         const verdict = h('div', { 'data-plan': '' });
+        const goNow = () => {
+          const p = plan;
+          if (!p) return false;
+          if (mode === 'any') return p.action !== 'reject' && p.action !== 'serve' && p.action !== 'wait';
+          const sig = nodesNow().join(',');
+          return planFor === sig && p.action !== 'reject' && sig;
+        };
         const draw = () => {
           const sig = nodesNow().join(',');
-          go.disabled = !(plan && planFor === sig && plan.action !== 'reject' && sig);
-          verdict.replaceChildren(planView(plan && planFor === sig ? plan : null, planErr, sig));
+          const planToShow = mode === 'these' ? (planFor === sig ? plan : null) : (planFor === '*' ? plan : null);
+          let anyArg = null;
+          if (mode === 'any' && planToShow) {
+            anyArg = { nameOf: id => {
+              const z = zones.find(x => x.id === id || x.name === id);
+              return z ? z.name : id;
+            }};
+          }
+          const dis = !goNow();
+          go.disabled = dis; if (dis) go.setAttribute('disabled', ''); else go.removeAttribute('disabled');
+          verdict.replaceChildren(planView(planToShow, planErr, sig || (mode === 'any' ? '*' : ''), anyArg));
         };
-        const check = async () => {
-          const nodes = nodesNow(), sig = nodes.join(','), my = ++seq;
-          plan = null; planErr = ''; planFor = sig;
+        const askPlan = async () => {
+          const my = ++seq;
+          const nodes = mode === 'these' ? nodesNow() : [];
+          plan = null; planErr = ''; planFor = mode === 'any' ? '*' : nodes.join(',');
           draw();
-          if (!nodes.length) return;
+          if (mode === 'these' && !nodes.length) return;
           try { const p = await planLoad(api, model, nodes); if (my === seq) plan = p; } catch (e) { if (my === seq) planErr = (e && e.message) || 'The plan could not be read.'; }
           if (my === seq) draw();
+        };
+        const pickZone = (name) => {
+          const z = zones.find(x => x.name === name);
+          if (!z) return;
+          if (picked.has(z.id)) picked.delete(z.id);
+          else picked.add(z.id);
+          if (mode === 'these') askPlan();
         };
         const picker = h('div.addz', { 'data-picker': '' }, zones.map(x => {
           const named = x.n.auto === false;
           return h('label.addrow', { 'data-pick-row': x.name },
-            h('input', { type: 'checkbox', class: 'cb', 'data-pick': x.name, checked: picked.has(x.id), onclick: () => { if (picked.has(x.id)) picked.delete(x.id); else picked.add(x.id); check(); } }),
+            h('input', { type: 'checkbox', class: 'cb', 'data-pick': x.name, checked: picked.has(x.id), onclick: () => { pickZone(x.name); } }),
             h('span.mono', x.name),
             h('span.mut', x.z.label, named ? [' ', badge('Named only', 'n', 'It takes a model only when a profile or a load names it (no_auto_nodes); naming it here does.')] : null));
         }));
         go.addEventListener('click', async () => {
           const c = comment.value.trim();
-          if (!c) { err.textContent = 'A comment is required. Say why, in a few words.'; comment.focus(); return; }
-          const nodes = nodesNow();
-          if (!nodes.length) { err.textContent = 'Choose at least one zone.'; return; }
-          // the plan for exactly these zones first; a refused plan loads nothing
-          if (!plan || planFor !== nodes.join(',')) { err.textContent = 'Wait for the plan of these zones.'; return; }
-          if (plan.action === 'reject') { err.textContent = 'The plan refuses this load: nothing is sent.'; return; }
+          if (!c) { err.textContent = 'A comment is required.'; comment.focus(); return; }
+          if (mode === 'these') {
+            const nodes = nodesNow();
+            if (!nodes.length) { err.textContent = 'Choose at least one zone.'; return; }
+            if (!plan || planFor !== nodes.join(',')) { err.textContent = 'Wait for the plan of these zones.'; return; }
+            if (plan.action === 'reject') { err.textContent = 'The plan refuses this load: nothing is sent.'; return; }
+          } else {
+            if (!plan || planFor !== '*') { err.textContent = 'Wait for the plan.'; return; }
+            if (plan.action === 'reject' || plan.action === 'serve' || plan.action === 'wait') { err.textContent = 'Nothing to load: the plan would do nothing.'; return; }
+          }
           err.textContent = '';
           go.disabled = cancel.disabled = true;
           try {
-            await loadModel(api, model, nodes, c);
-            toast(`Loading ${model} on ${nodes.join(', ')}`, 'ok');
+            const loadNodes = mode === 'any' ? [] : nodesNow();
+            await loadModel(api, model, loadNodes, c);
+            if (mode === 'any') toast(`Loading ${model}: the scheduler picks the zones`, 'ok');
+            else toast(`Loading ${model} on ${loadNodes.join(', ')}`, 'ok');
             close(true); readCounts(); view.refresh();
           } catch (e) { err.textContent = (e && e.message) || 'The request failed.'; cancel.disabled = false; draw(); }
         });
-        check();
-        return h('div.col', { style: 'gap:14px' },
-          h('div.field', h('label', 'Zones'), picker,
-            h('span.mut', { style: 'font-size:12px' }, 'The load goes on these zones only, for this one load; the profile itself is not changed.')),
-          verdict,
-          h('div.field', h('label', 'Comment (required)'), comment, err),
-          h('div.dlg-foot', cancel, go));
+        // The body wrapper: re-drawn when mode changes
+        const bodyWrap = h('div.col', { style: 'gap:14px' });
+        const redrawBody = () => {
+          const parts = [h('div.seg-wrap', segmented(segOpts, mode, v => { mode = v; askPlan(); redrawBody(); }, 'Where'))];
+          if (mode === 'these') {
+            parts.push(h('div.field', h('label', 'Zones'), picker,
+              h('span.mut', { style: 'font-size:12px' }, 'The load goes on these zones only, for this one load; the profile itself is not changed.')));
+          } else if (mode === 'any') {
+            parts.push(h('span.mut', { style: 'font-size:12px' }, 'The scheduler picks the zones, as it does for a request; the profile itself is not changed.'));
+          }
+          parts.push(verdict,
+            h('div.field', h('label', 'Comment (required)'), comment, err),
+            h('div.dlg-foot', cancel, go));
+          bodyWrap.replaceChildren(...parts);
+        };
+        mode = where;
+        askPlan();
+        redrawBody();
+        return bodyWrap;
       } });
     }
 
