@@ -109,6 +109,12 @@ type inst struct {
 	tight     []PlanMemoryNode
 	iid       uint64
 	prof      *core.Profile
+	// baseProf is the profile the load was asked for when prof is its copy
+	// hosted on a node (hostauto.go); nil otherwise. hostAuto is the host
+	// choice in words (which node hosts and why, or why the scheduler's
+	// machine does); "" when the profile's host is not chosen at load time.
+	baseProf  *core.Profile
+	hostAuto  string
 	state     instState
 	phase     phase
 	placement core.Placement

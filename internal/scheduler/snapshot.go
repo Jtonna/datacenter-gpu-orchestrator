@@ -308,6 +308,14 @@ func (c *schedCore) dryPlanOf(profile string, p *core.Profile) (r PlanReport) {
 			r.ReloadFromCache = c.reloadPlan(p, *placed, r.LoadMode)
 		}
 		if p != nil {
+			p, placed := p, placed
+			if c.autoHost(p) { // hostauto.go: the host this load would choose, never moving the gate's mark
+				r.HostAuto, r.HostChoice = true, "chosen at load time among the placed nodes"
+				if placed != nil && len(placed.Nodes) > 0 {
+					ch := c.chooseHost(p, *placed, false)
+					p, placed, r.HostChoice = ch.prof, &ch.pl, ch.why
+				}
+			}
 			r.Memory = c.planMemory(p, placed, r.Victims) // reserve.go
 			if r.Memory != nil && r.Memory.TightFit && (r.Action == PlanStart || r.Action == PlanEvict) {
 				r.TightFit = true // tight.go

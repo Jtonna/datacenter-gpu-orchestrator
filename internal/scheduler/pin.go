@@ -23,6 +23,9 @@ func pinCopy(p *core.Profile, nodes []string) *core.Profile {
 	if len(cp.TensorSplit) != len(nodes) {
 		cp.TensorSplit = nil
 	}
+	if cp.HostWord == core.HostNode {
+		cp.Host = core.HostNode // as force_nodes with host: node: the first chosen node hosts
+	}
 	return &cp
 }
 

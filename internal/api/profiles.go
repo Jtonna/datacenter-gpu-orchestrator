@@ -183,6 +183,9 @@ func hostEntry(e map[string]any, rep scheduler.PlanReport, names map[string]stri
 		// hostmem.go): checkpoints and prompt cache, counted or only shown
 		e["host_memory"] = jsonView(*rep.HostMemory)
 	}
+	if rep.HostAuto { // the host is chosen at load time among the placed nodes
+		e["host_auto"], e["host_choice"] = true, rep.HostChoice
+	}
 	if rep.Host != core.HostNode {
 		return
 	}

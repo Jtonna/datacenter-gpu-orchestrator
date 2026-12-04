@@ -298,7 +298,10 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 		default:
 			// The split skew margin as the fit rules apply it: one rounding
 			// over need x fraction x (1 + skew).
-			r.Margin = int(math.Ceil(float64(need)*fracs[i]*(1+skew)-1e-6)) + devs[i] - share
+			// The host process (r.Host, in share) is not split, so it is
+			// no part of the skew: left in, it made the margin negative by
+			// the overhead and cancelled it in remains_mib (auto-host build fix).
+			r.Margin = max(int(math.Ceil(float64(need)*fracs[i]*(1+skew)-1e-6))+devs[i]-(share-r.Host), 0)
 			r.MarginRule = fmt.Sprintf("split_skew_margin %g", skew)
 		}
 		out[i] = r

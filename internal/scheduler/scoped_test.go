@@ -261,7 +261,7 @@ func TestScoped_BadBodies(t *testing.T) {
 		{ScopedLoad{Model: "m", Scope: "s", KVQuant: ptrStr("q8_0")}, "requires flash_attn"},
 		{ScopedLoad{Model: "m", Scope: "s", KVQuant: ptrStr("q5")}, "unknown value"},
 		{ScopedLoad{Model: "m", Scope: "s", Host: ptrStr("moon")}, "unknown value"},
-		{ScopedLoad{Model: "m", Scope: "s", Host: ptrStr("node")}, "requires zones"},
+		{ScopedLoad{Model: "m", Scope: "s", Host: ptrStr("node")}, "membership: agents"}, // without zones the host is chosen at load time (agents only)
 		{ScopedLoad{Model: "m", Scope: "s", Host: ptrStr("node"), Nodes: []string{"a"}}, "membership: agents"},
 	}
 	for _, c := range cases {

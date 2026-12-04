@@ -115,3 +115,88 @@ func TestAgentHostOnNode(t *testing.T) {
 		t.Fatal("the host port is still open after the unload")
 	}
 }
+
+// TestAgentAutoHostOnNode is the host chosen at load time, end to
+// end: auto_host on and a profile that says nothing about its host and has
+// no force_nodes, too large for one console, so it is split over both. The
+// console whose agent offers host_launch hosts it; the other is its worker;
+// nothing is hosted on the scheduler's machine.
+func TestAgentAutoHostOnNode(t *testing.T) {
+	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
+	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
+		Llama: "a01665d30de2885879a64eae999067ef3ef5fd4b",
+		Folders: map[string]map[string][]byte{
+			"agent":              {"potluck-agent-linux-amd64": []byte("agent")},
+			"linux-amd64-vulkan": {"llama-server": []byte("llama-server"), "rpc-server": []byte("rpc-server")},
+		}})
+	c := startCluster(t, options{
+		defaults: "  membership: agents\n  auto_host: true\n",
+		args:     []string{"--programs-dir", programs},
+		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
+			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort)},
+		profiles: `  split:
+    model: split.gguf
+    ctx: 4096
+    needs_mib: 16000
+`,
+	})
+	rpc := agenttest.Install(t, t.TempDir(), "rpc-server")
+	var agents []*fakeagent.Agent
+	for i, name := range []string{"ps5-a", "ps5-b"} {
+		a := &fakeagent.Agent{ID: "02:00:00:00:00:0" + strconv.Itoa(i+1), Name: name, Addr: "127.0.0." + strconv.Itoa(i+2),
+			AgentPort: agentPort, WorkerPort: workerPort, Potluck: c.url, RPCServer: rpc, MemAvail: 14000,
+			GPUs:    []agentproto.GPU{{Vendor: "amd", Integrated: true}},
+			Devices: []agentproto.Device{{Name: "Vulkan0", Backend: "vulkan", TotalMiB: 14336, FreeMiB: 14000, SharesSystemMemory: true}}}
+		if i == 1 { // only ps5-b can host, so the choice is not simply the first node
+			a.Capabilities, a.HostPort = []string{agentproto.CapHostLaunch}, fakeagent.AutoPort
+		}
+		if err := a.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(a.Close)
+		agents = append(agents, a)
+	}
+	c.waitFor("both agents in the pool", 10*time.Second, func() bool {
+		st := c.jsonGet("/api/status")
+		n := 0
+		for _, nd := range st["view"].(map[string]any)["nodes"].([]any) {
+			if ag, ok := nd.(map[string]any)["agent"].(map[string]any); ok && ag["state"] == "active" && nd.(map[string]any)["free_mib"].(float64) > 0 {
+				n++
+			}
+		}
+		return n == 2
+	})
+
+	status, body := c.chat("split", false)
+	if status != 200 {
+		t.Fatalf("chat: %d %s", status, body)
+	}
+	worker, host := agents[0], agents[1]
+	hl, wl := host.Launches(), worker.Launches()
+	if len(hl) != 1 || hl[0].Role != agentproto.RoleHost || hl[0].Host == nil || len(wl) != 1 || wl[0].Role != agentproto.RoleWorker {
+		t.Fatalf("host %+v worker %+v", hl, wl)
+	}
+	if w := hl[0].Host.Workers; len(w) != 1 || w[0] != net.JoinHostPort(worker.Addr, strconv.Itoa(workerPort)) {
+		t.Fatalf("workers %v", w)
+	}
+	if hl[0].Host.ExpectMiB <= 0 || len(hl[0].Host.TensorSplit) != 2 {
+		t.Fatalf("host launch %+v", hl[0].Host)
+	}
+	for _, s := range c.starts() {
+		if s.Mode == "serve" {
+			t.Fatalf("a host child ran on the scheduler's machine: %v", s.Argv)
+		}
+	}
+	if status, body := c.post("/api/unload", `{"model":"split"}`); status != 200 {
+		t.Fatalf("unload: %d %s", status, body)
+	}
+	c.waitFor("both launches stopped", 15*time.Second, func() bool {
+		for _, a := range agents {
+			st := a.LaunchState()
+			if st.State != agentproto.StateExited || st.Exit == nil || st.Exit.Reason != agentproto.ExitStopped {
+				return false
+			}
+		}
+		return true
+	})
+}

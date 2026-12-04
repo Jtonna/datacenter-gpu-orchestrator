@@ -569,6 +569,13 @@ type PlanReport struct {
 	HostOverheadSource     string    `view:"omitempty"`
 	HostOverheadMeasuredAt time.Time `view:"omitempty"`
 	HostProblem            string
+	// HostAuto: the host is chosen at load time among the placed nodes
+	// (hostauto.go: host: node without force_nodes, or auto_host). Host
+	// and HostNode are then the choice for this plan's placement, and
+	// HostChoice says it in words (which node and why, or why the
+	// scheduler's machine hosts).
+	HostAuto   bool   `view:"omitempty"`
+	HostChoice string `view:"omitempty"`
 	// HostMemory is the host process's own memory where it is hosted
 	// (hostmem.go): in the host node's reservation when Counted, never
 	// placed on the scheduler's machine, where HostMemoryNote says so.

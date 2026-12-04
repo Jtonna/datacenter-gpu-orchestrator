@@ -26,10 +26,22 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 	if c.insts[p.Name] != nil {
 		panic(fmt.Sprintf("scheduler: second instance for %s", p.Name))
 	}
+	base := p
+	var autoWhy string
+	if c.autoHost(p) { // hostauto.go: the host is chosen among the placed nodes now
+		ch := c.chooseHost(p, pl, true)
+		p, pl, autoWhy = ch.prof, ch.pl, ch.why
+	}
 	pl.Host = hostOf(p, pl) // hostnode.go: "" unless the profile has host: node
 	in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phPreflight, placement: pl,
 		created: c.now, waiters: waiters, entryCreated: e.created, entrySeq: e.seq, entryClock: e.clock,
-		gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error])}
+		gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error]), hostAuto: autoWhy}
+	if p != base {
+		in.baseProf = base // the configured (or scoped) profile; in.prof is its hosted copy
+	}
+	if autoWhy != "" {
+		c.log.Info("host chosen", "profile", p.Name, "host", string(pl.Host), "why", autoWhy)
+	}
 	for _, w := range waiters {
 		if w.benchRun != "" {
 			in.benchRun = w.benchRun
@@ -214,7 +226,11 @@ func (c *schedCore) requeue(in *inst, ws []*waiter) {
 	}
 	e := c.entries[in.prof.Name]
 	if e == nil {
-		e = &entry{prof: in.prof, seq: in.entrySeq, created: in.entryCreated, clock: in.entryClock}
+		prof := in.prof
+		if in.baseProf != nil {
+			prof = in.baseProf // hostauto.go: the host is chosen again at the next start
+		}
+		e = &entry{prof: prof, seq: in.entrySeq, created: in.entryCreated, clock: in.entryClock}
 		c.entries[in.prof.Name] = e
 	}
 	e.waiters = append(e.waiters, ws...)

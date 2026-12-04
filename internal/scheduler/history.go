@@ -104,6 +104,13 @@ func (c *schedCore) historyLoadStarted(in *inst) {
 	if v := c.cacheVerdict(in); len(v) > 0 {
 		data["cache_verdict"] = v
 	}
+	if in.hostAuto != "" { // hostauto.go: the host chosen at load time and why
+		host := c.serverName()
+		if in.placement.Host != "" {
+			host = c.nodeName(in.placement.Host)
+		}
+		data["host_choice"] = map[string]any{"on_node": in.placement.Host != "", "host": host, "why": in.hostAuto}
+	}
 	c.recordInst(in, history.TLoadStarted, history.Info,
 		fmt.Sprintf("Loading %s onto %s.", in.prof.Name, joinNames(c.placementNames(in))), data)
 	c.sampleLoadMemory(in, "load_start")

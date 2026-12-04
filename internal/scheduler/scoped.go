@@ -166,17 +166,20 @@ func scopedProfile(cfg *config.Config, p *core.Profile, r ScopedLoad) (*core.Pro
 	if r.Host != nil {
 		switch *r.Host {
 		case "", core.HostServer:
-			cp.Host = ""
+			cp.Host, cp.HostWord = "", *r.Host
 		case core.HostNode:
-			cp.Host = core.HostNode
+			cp.HostWord = core.HostNode
+			// with zones the first one hosts; without, the host is chosen
+			// among the placed nodes at load time (hostauto.go)
+			cp.Host = ""
+			if len(cp.ForceNodes) > 0 {
+				cp.Host = core.HostNode
+			}
 		default:
 			return nil, badScoped("host: unknown value %q (want server or node)", *r.Host)
 		}
 	}
-	if cp.Host == core.HostNode {
-		if len(cp.ForceNodes) == 0 {
-			return nil, badScoped("host node requires zones (nodes); the first one hosts")
-		}
+	if cp.Host == core.HostNode || cp.HostWord == core.HostNode {
 		if !cfg.AgentsMode() {
 			return nil, badScoped("host node requires membership: agents")
 		}
@@ -297,7 +300,7 @@ func (c *schedCore) pruneScoped() {
 		if e := c.entries[name]; e != nil && e.prof == p {
 			continue
 		}
-		if in := c.insts[name]; in != nil && in.prof == p {
+		if in := c.insts[name]; in != nil && (in.prof == p || in.baseProf == p) {
 			continue
 		}
 		delete(c.scoped, name)
