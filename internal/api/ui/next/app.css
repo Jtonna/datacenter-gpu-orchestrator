@@ -1111,19 +1111,13 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .side-title .chipt{font-family:inherit;font-size:14px;font-weight:var(--w-body)}
 
 /* ---------- Settings (views/settings.js; no mockup, phase 5: inferred) ----------
-   One panel: a 48 px toolbar (search), the group menu at the left (the
-   section-menu pattern: 36 px items, the current one tinted), one group in
-   view; each setting one row: name, key and one-line help | control |
-   default, restart, reset. The save bar sticks to the foot of the window. */
+   One panel: a 48 px toolbar (search), the groups are entries of the side
+   menu under Settings, one group in view; each setting one row: name, key
+   and one-line help | control | default, restart, reset. The save bar sticks
+   to the foot of the window. */
 .setp{display:flex;flex-direction:column}
 .setp-bar{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;min-height:48px;padding:0 var(--pad-panel);border-bottom:1px solid var(--line)}
 .setp-legend{display:flex;align-items:center;gap:6px;font-size:12px;margin-left:auto}
-.setp-body{display:grid;grid-template-columns:212px minmax(0,1fr);min-height:0}
-.setp-menu{display:flex;flex-direction:column;gap:2px;padding:10px 8px;border-right:1px solid var(--line);background:var(--menu-bg);border-bottom-left-radius:var(--r-panel)}
-.setp-gi{gap:8px}
-.setp-gi .setp-n{font-family:var(--mono);font-size:12px;font-weight:var(--w-num);color:var(--mut);min-width:18px;text-align:right}
-.setp-gi .nb{margin-left:0}
-.setp-gi.dim{color:var(--quiet)}
 .setp-pane{min-width:0;display:flex;flex-direction:column;padding:0 0 8px}
 .setp-head{display:flex;flex-direction:column;gap:4px;padding:14px var(--pad-panel) 10px}
 .setp-head h2{font-size:16px;font-weight:var(--w-head)}
@@ -1161,7 +1155,7 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .setp-chgs{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px}
 .setp-chg .mono{overflow-wrap:anywhere}
 @media(max-width:1100px){.setp-row{grid-template-columns:minmax(0,1fr) minmax(160px,210px);grid-template-areas:"name ctl" "help help" "def def"}.setp-def{flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px 12px;padding-top:0}}
-@media(max-width:860px){.setp-body{grid-template-columns:1fr}.setp-menu{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);border-radius:0}.setp-gi{flex:none}.setp-row{grid-template-columns:1fr;grid-template-areas:"name" "ctl" "help" "def"}}
+@media(max-width:860px){.setp-row{grid-template-columns:1fr;grid-template-areas:"name" "ctl" "help" "def"}}
 
 /* ---------- Placement preview (views/placement.js; no mockup, phase 5: inferred) ----------
    Two panels: Ask (380 wide: the profile picker with its search, the zones)

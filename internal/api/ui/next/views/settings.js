@@ -3,9 +3,10 @@
 // is removed). The owner's complaint was a page that scrolled far
 // with jumbled text; this one shows ONE group of settings at a time:
 //
-//   - the groups (the schema's sections) in a menu at the left of the page,
-//     the section-menu pattern; the address carries the group
-//     (#/settings/<group>) and the search (?q=);
+//   - the groups (the schema's sections) are entries of the side menu
+//     under Settings (core/shell.js), published as state.settingsGroups;
+//     the address carries the group (#/settings/<group>) and the search
+//     (?q=);
 //   - each setting is ONE row: its name and key, a one-line help (the rest
 //     behind "More"), the control that fits its type (switch, number with
 //     its unit, select, short text, a set of checkboxes), the default, a
@@ -417,22 +418,6 @@ registerView({
     // ---- drawing ----
     const setSearch = v => { search = v; navigate('settings', group ? [group] : [], { q: v || null }, true); };
 
-    function menu(groups, hits) {
-      return h('nav.setp-menu', { 'aria-label': 'Setting groups' }, groups.map(g => {
-        const n = g.unknown ? g.unknown.length : g.fields.length;
-        const p = g.fields.filter(f => pending.has(pid(f))).length;
-        const changed = g.fields.filter(f => doc && !sameValue(f, savedValue(f), f.default)).length;
-        const hitN = search ? (hits.get(g.id) || 0) : null;
-        const on = !search && g.id === group;
-        return h('a', { class: 'ni setp-gi' + (on ? ' on' : '') + (search && !hitN ? ' dim' : ''), key: 'g-' + g.id, href: '#/settings/' + encodeURIComponent(g.id), 'aria-current': on ? 'page' : null, 'data-group': g.id,
-          onclick: e => { e.preventDefault(); if (search) searchGen++; search = ''; navigate('settings', [g.id], {}, true); } },
-          h('span.grow', g.title),
-          changed ? h('span.changed', { title: plural(changed, 'setting') + ' differ from the default' }) : null,
-          p ? h('span.nb', { title: plural(p, 'unsaved change') }, num(p)) : null,
-          h('span.setp-n', search ? num(hitN) : num(n)));
-      }));
-    }
-
     function pane(groups) {
       if (search) {
         const found = groups.filter(g => !g.unknown).map(g => ({ g, fs: g.fields.filter(f => matches(f, search)) })).filter(x => x.fs.length);
@@ -483,7 +468,7 @@ registerView({
           h('div.setp-bar',
             searchField(search, v => setSearch(v), 'Search every setting', 'settings-search-' + searchGen, { size: 'lg' }),
             h('span.mut.setp-legend', h('span.changed'), ' differs from the default')),
-          h('div.setp-body', menu(groups, hits), pane(groups)),
+          h('div.setp-body', pane(groups)),
           saveBar()),
       ];
     };
