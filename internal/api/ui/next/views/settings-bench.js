@@ -6,8 +6,16 @@
 import { h } from '../core/dom.js';
 import { table, empty, banner, skeleton } from '../core/ui.js';
 import { ago, plural, gb, num } from '../core/format.js';
+import * as api from '../core/api.js';
 
 const BASE = '/api/bench';
+
+// getJSON reads through the REST helper; an error answer gives its body (or
+// {}), as a plain read did, so the callers below keep their checks.
+const getJSON = path => api.get(path).catch(e => {
+  if (e instanceof api.ApiError && e.status) return e.body && typeof e.body === 'object' ? e.body : {};
+  throw e;
+});
 
 export function benchState() {
   return {
@@ -26,8 +34,7 @@ export function benchExtras(st, days, refresh) {
     st.prev.got = null;
     st.prev.err = '';
     if (days > 0) {
-      fetch(BASE + '/removals/preview?days=' + encodeURIComponent(days), { credentials: 'same-origin' })
-        .then(r => r.ok ? r.json().catch(() => null) : r.json().catch(() => ({})))
+      getJSON(BASE + '/removals/preview?days=' + encodeURIComponent(days))
         .then(body => {
           if (body && body.would_trim !== undefined) { st.prev.got = body; } else { st.prev.err = 'bad'; }
           refresh();
@@ -41,8 +48,7 @@ export function benchExtras(st, days, refresh) {
     st.rem.asked = true;
     st.rem.got = null;
     st.rem.err = '';
-    fetch(BASE + '/removals?limit=50', { credentials: 'same-origin' })
-      .then(r => r.ok ? r.json().catch(() => null) : r.json().catch(() => ({})))
+    getJSON(BASE + '/removals?limit=50')
       .then(body => {
         if (body && Array.isArray(body.removals)) { st.rem.got = body.removals; } else { st.rem.err = 'bad'; }
         refresh();
@@ -169,8 +175,7 @@ export function notStartablePicker(st, value, onChange, refresh, key, label) {
     st.names.groups = null;
     st.names.benchmarks = null;
     st.names.err = '';
-    fetch(BASE + '/groups', { credentials: 'same-origin' })
-      .then(r => r.ok ? r.json().catch(() => null) : r.json().catch(() => ({})))
+    getJSON(BASE + '/groups')
       .then(body => {
         if (body && Array.isArray(body.groups)) {
           st.names.groups = body.groups;
@@ -180,8 +185,7 @@ export function notStartablePicker(st, value, onChange, refresh, key, label) {
         }
         // fetch benchmarks in parallel after groups resolve
         if (!st.names.benchmarks) {
-          fetch(BASE + '/benchmarks', { credentials: 'same-origin' })
-            .then(r => r.ok ? r.json().catch(() => null) : r.json().catch(() => ({})))
+          getJSON(BASE + '/benchmarks')
             .then(body => {
               if (body && Array.isArray(body.benchmarks)) {
                 st.names.benchmarks = body.benchmarks;
@@ -196,8 +200,7 @@ export function notStartablePicker(st, value, onChange, refresh, key, label) {
   } else if (!st.names.benchmarks) {
     // groups resolved but not benchmarks yet
     st.names.benchmarks = null;
-    fetch(BASE + '/benchmarks', { credentials: 'same-origin' })
-      .then(r => r.ok ? r.json().catch(() => null) : r.json().catch(() => ({})))
+    getJSON(BASE + '/benchmarks')
       .then(body => {
         if (body && Array.isArray(body.benchmarks)) {
           st.names.benchmarks = body.benchmarks;
