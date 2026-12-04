@@ -62,7 +62,7 @@ var routeScopes = map[string]access.Scope{
 	"GET /api/bench/groups": access.Observe, "GET /api/bench/groups/{id}": access.Observe, "GET /api/bench/groups/{id}/expand": access.Observe,
 	"GET /api/bench/measurements": access.Observe, "GET /api/bench/results/models": access.Observe, "GET /api/bench/metrics": access.Observe, "GET /api/bench/profiles": access.Observe,
 	"GET /api/bench/removals": access.Observe, "GET /api/bench/removals/preview": access.Observe, "GET /api/bench/runs": access.Observe,
-	"GET /api/bench/runs/{id}": access.Observe, "GET /api/bench/runs/{id}/export": access.Observe, "GET /api/bench/runs/{id}/measurements": access.Observe,
+	"GET /api/bench/runs/{id}": access.Observe, "GET /api/bench/runs/{id}/export": access.Observe, "GET /api/bench/runs/{id}/measurements": access.Observe, "GET /api/bench/compare": access.Observe,
 	"GET /api/bench/runs/{id}/report": access.Observe, "GET /api/bench/runs/{id}/scores": access.Observe,
 	"GET /api/bench/runs/{id}/steps/{step}/transcript": access.Observe, "GET /api/bench/runs/{id}/tasks": access.Observe,
 	"GET /api/bench/runs/{id}/tasks/{result}": access.Observe, "GET /api/bench/runs/{id}/transcripts": access.Observe,
