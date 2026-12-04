@@ -256,13 +256,13 @@ export function notStartablePicker(st, value, onChange, refresh, key, label) {
     const isChecked = chosen.has(entry.id);
     let mutSpan;
     if (entry.type === 'group') {
-      mutSpan = h('span.mut', ' · group · ', h('span.mono', entry.id));
+      mutSpan = h('span.mut.pick-id', 'group · ', h('span.mono', entry.id));
     } else if (entry.type === 'benchmark') {
-      mutSpan = h('span.mut', ' · benchmark · ', h('span.mono', entry.id));
+      mutSpan = h('span.mut.pick-id', 'benchmark · ', h('span.mono', entry.id));
     } else {
-      mutSpan = h('span.mut', ' · not found');
+      mutSpan = h('span.mut.pick-id', 'not found');
     }
-    return h('label.check',
+    return h('label.check.pick-item',
       h('input.cb', { type: 'checkbox', 'data-id': entry.id, checked: isChecked, 'aria-label': entry.name,
         onclick(e) {
           if (chosen.has(entry.id)) {
@@ -276,9 +276,8 @@ export function notStartablePicker(st, value, onChange, refresh, key, label) {
           }
           onChange(result);
         } }),
-      h('span', entry.name),
-      mutSpan);
+      h('span.pick-txt', h('span.pick-name', entry.name), mutSpan));
   });
 
-  return h('div.setp-checks', { 'data-pick-list': '', role: 'group', 'aria-label': label, key: key }, items);
+  return h('div.setp-checks.pick-grid', { 'data-pick-list': '', role: 'group', 'aria-label': label, key: key }, items);
 }

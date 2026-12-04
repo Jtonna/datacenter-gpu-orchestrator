@@ -257,6 +257,10 @@ registerView({
         placeholder: f.default ? String(f.default) : 'not set', oninput() { stage(f, this.value); } });
     }
 
+    // A setting whose control is a long list takes the full row width below
+    // its label instead of the narrow value column.
+    const WIDE = new Set(['bench_not_startable']);
+
     function row(f) {
       const id = pid(f);
       const help = f.description || '';
@@ -265,7 +269,7 @@ registerView({
       const unfolded = open.has(id);
       const differs = offDefault(f);
       const edited = pending.has(id);
-      return h('div', { class: 'setp-row' + (edited ? ' edited' : '') + (errors.has(id) ? ' bad' : ''), key: 'r-' + id, 'data-key': f.key, 'data-scope': f.scope },
+      return h('div', { class: 'setp-row' + (WIDE.has(f.key) ? ' wide' : '') + (edited ? ' edited' : '') + (errors.has(id) ? ' bad' : ''), key: 'r-' + id, 'data-key': f.key, 'data-scope': f.scope },
         h('div.setp-name',
           h('div.setp-title',
             differs ? h('span.changed', { title: 'Differs from the default (' + valueText(f, f.default) + ')', 'aria-label': 'Differs from the default' }) : null,

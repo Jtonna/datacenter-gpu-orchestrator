@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The Settings group "Benchmarks" (#/settings/bench, views/settings.js with
 // views/settings-bench.js): below its rows, what the retention setting
@@ -101,7 +104,8 @@ func TestSettingsBenchNotStartablePicker(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": f, "cases": []any{
 		map[string]any{"name": "bench settings: not startable by name", "route": "#/settings/bench", "width": 1536,
 			"expect": []string{"All models: load", "group", "Cold load", "benchmark", "Fill the context", "gone-one", "not found"},
-			"has": []string{row + " div.setp-checks[data-pick-list] input.cb[data-id=all-load]", row + " input.cb[data-id=cold-load]",
+			"has": []string{row + ".wide div.setp-checks.pick-grid[data-pick-list] input.cb[data-id=all-load]", row + " input.cb[data-id=cold-load]",
+				row + " label.pick-item span.pick-name", row + " label.pick-item span.pick-id.mut span.mono",
 				row + " input.cb[data-id=fill-context]", row + " input.cb[data-id=gone-one]"},
 			"count": map[string]any{row + " input.cb": 4},
 			"none":  []string{row + " div.tags"},
@@ -130,5 +134,33 @@ func TestSettingsBenchNotStartableSaves(t *testing.T) {
 			"none":  []string{"div.setp-save", row + ".edited"}},
 	} {
 		uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": f, "cases": []any{c}})
+	}
+}
+
+// The list takes the full row width below its label (not the narrow value
+// column) and lays its checkboxes out as a grid that is one column on a
+// phone; below 1100 px the row is one column. Checked on the rules, since the
+// page itself needs the stored setting the fixture server does not have.
+func TestSettingsBenchNotStartableWide(t *testing.T) {
+	css := uiText(t, uiNextDir+"app.css")
+	narrow := `@media(max-width:860px){.setp-row{grid-template-columns:1fr;grid-template-areas:"name" "ctl" "help" "def"}}`
+	i := strings.Index(css, narrow)
+	if i < 0 {
+		t.Fatalf("app.css: the setting row's phone rule changed: %s", narrow)
+	}
+	for _, rule := range []string{
+		`.setp-row.wide{grid-template-columns:minmax(0,1fr) minmax(130px,170px);grid-template-areas:"name def" "help def" "ctl ctl"}`,
+		`.pick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:8px 18px}`,
+		`@media(max-width:1100px){.setp-row.wide{grid-template-columns:minmax(0,1fr);grid-template-areas:"name" "help" "def" "ctl"}}`,
+	} {
+		j := strings.Index(css, rule)
+		if j < 0 {
+			t.Errorf("app.css lacks %s", rule)
+		} else if j < i {
+			t.Errorf("app.css: %s must come after the setting row's own rules, so it wins over them", rule)
+		}
+	}
+	if !strings.Contains(uiText(t, uiNextDir+"views/settings.js"), "new Set(['bench_not_startable'])") {
+		t.Error("views/settings.js: bench_not_startable is no longer a full-width row")
 	}
 }
