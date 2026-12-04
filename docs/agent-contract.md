@@ -619,7 +619,7 @@ Added in release 0.1.9 (phase 6). Additive and versioned:
 
 - An agent that can run a host launch says so with the capability word `host_launch` (4.2). Potluck sends `role: "host"` only to such an agent. An agent that does not send the word is never asked: the load fails on Potluck's side with `host_not_capable` before anything is launched. (A 0.1.9 Potluck refuses older agents with `agent_too_old` anyway, and they update, 5.4; the rule covers a `push` node and an agent built without the word.) A `push` node never advertises it (the host reads the model from the node's model folder).
 - Every new field is optional. A 0.1.9 agent takes a host request in the 0.1.6 form (no `expect_mib`, no `rpc_file_load`, no `api_key`) as before: `strict_file_load` decides `LLAMA_RPC_FILE_LOAD`, no memory test, no key.
-- Potluck chooses a node to host only when a profile asks for it (`host: node`, which needs `force_nodes`): the first forced node hosts. It never picks a host by itself.
+- Potluck asks a node to host in two cases. A profile with `host: node` and `force_nodes`: the first forced node hosts, and the load fails when it cannot. A profile without `force_nodes` that says `host: node`, or says nothing about its host while the setting `auto_host` is on: Potluck places it as usual, then picks the host among the placed nodes when the load starts, a node that advertises `host_launch`, is not Potluck's own machine and keeps its reservation with the host process added (the one with the most room left); that node becomes the first device. When none can, Potluck's own machine hosts, as before, and the load's `loadStarted` record says why (`host_choice`). `host: server` always hosts on Potluck's machine. Nothing on the wire changes: a chosen host gets the same host launch as a forced one.
 
 New fields of the `host` object:
 
@@ -1077,6 +1077,7 @@ History only: this section adds nothing to the contract. Code comments cite thes
 | Cold load | The `capabilities` list in registration and `file_cache_evict`; `POST /cache/evict` (drop one model file from the node's page cache, with counts before and after). Additive: an agent without it is never asked. | 4.2, 6.13 |
 | Busy file | `/run/potluck/busy` while a launch exists, for other software on the node, and `busy`, `launches`, `busy_since` in `GET /status`. Additive. | 6.9, 6.14 |
 | Host on node | Phase 6: the capability `host_launch`; `host.expect_mib`, `host.rpc_file_load`, `host.api_key` (key file, `--api-key-file`); the host names its own device first; read progress from `rchar`; Potluck sends a host launch only to an agent that advertises it, never picks a host by itself, and stops a console-hosted model at a restart. Additive. | 3, 4.2, 6.2, 6.15 |
+| Host chosen at load time | Potluck side only (a 0.1.12 scheduler image): a profile without `force_nodes` with `host: node`, or with no host word while `auto_host` is on, is hosted on one of its placed nodes that can host and has room, else on Potluck's machine. The agent sees an ordinary host launch. | 6.15 |
 
 | Release | What it carries |
 |---|---|
