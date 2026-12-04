@@ -104,6 +104,30 @@ func TestBenchCompareViewPage(t *testing.T) {
 	}})
 }
 
+// The "Only in one run" card: the heading sits in the card's div.ch (like the
+// Environment card's), and each row's whole line is one span that stays
+// together on the left, with the " · only in run N" inside it.
+func TestBenchCompareOnlyInOneRunLayout(t *testing.T) {
+	f := benchCompareFetch(t)
+	st := f["/api/status"]
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": f, "cases": []any{
+		map[string]any{"name": "compare: the Only in one run card's layout",
+			"route": "#/benchmarks/runs/compare/46/45", "status": st, "width": 1536,
+			"expect": []string{"Only in one run", "fill-context · gemma-4-12b · 2 zones · only in run 46",
+				"cold-load-qwen · qwen3.5-4b · 1 zone · only in run 45"},
+			// the heading is in the card's div.ch
+			"has": []string{
+				"div.ch h2",
+				"div.bl[data-only] span.mut",
+			},
+			"count": map[string]any{
+				"div.ch h2":         2, // the Environment card and the Only in one run card
+				"div.bl[data-only]": 2,
+			},
+		},
+	}})
+}
+
 // What the page says when the comparison cannot be drawn: an unknown run,
 // a refused pair, two runs with nothing measured.
 func TestBenchCompareViewErrors(t *testing.T) {

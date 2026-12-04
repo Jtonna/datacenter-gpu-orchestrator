@@ -210,18 +210,18 @@ export function comparePage(cd, a, b) {
     const prof = o.profile || '';
     const zn = o.node_count != null ? (o.node_count === 1 ? '1 zone' : num(o.node_count) + ' zones') : '';
     oneSideRows.push(h('div.bl', { 'data-only': 'a', 'data-use': o.use },
-      o.use + ' · ' + prof + (zn ? ' · ' + zn : ''),
-      h('span.mut', ' · only in run ' + a)));
+      h('span', o.use + ' · ' + prof + (zn ? ' · ' + zn : ''),
+        h('span.mut', ' · only in run ' + a))));
   }
   for (const o of onlyB) {
     const prof = o.profile || '';
     const zn = o.node_count != null ? (o.node_count === 1 ? '1 zone' : num(o.node_count) + ' zones') : '';
     oneSideRows.push(h('div.bl', { 'data-only': 'b', 'data-use': o.use },
-      o.use + ' · ' + prof + (zn ? ' · ' + zn : ''),
-      h('span.mut', ' · only in run ' + b)));
+      h('span', o.use + ' · ' + prof + (zn ? ' · ' + zn : ''),
+        h('span.mut', ' · only in run ' + b))));
   }
   const oneSideCard = oneSideRows.length ? h('section.card', { 'aria-label': 'Only in one run' },
-    h('h2', 'Only in one run'), oneSideRows) : null;
+    h('div.ch', h('h2', 'Only in one run')), oneSideRows) : null;
 
   // -- Nothing to compare --
   if (!groups.length && !oneSideCard) {
