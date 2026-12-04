@@ -57,6 +57,9 @@ import (
 const (
 	HostOverheadFromSetting = "setting"  // host_overhead_mib
 	HostOverheadMeasured    = "measured" // measured on that node for that shape and device count
+	// HostOverheadWithInput: host_overhead_mib plus the model's input layer,
+	// on a shared-memory node not measured yet (hostinput.go).
+	HostOverheadWithInput = "setting_plus_input_layer"
 	// HostCauseCycleHigh: the cause of a reading that is the highest of a
 	// normal cycle on a discrete-GPU host node.
 	HostCauseCycleHigh = "normal_cycle_high"
@@ -161,26 +164,35 @@ func (c *schedCore) discreteLowerRefused(id core.NodeID, e *hostOH, setting int)
 // (HostCauseCycleHigh), (b) it was measured on the current llama build
 // (buildsAgree), and (c) the fill reserve is on (reserveOn). Otherwise the
 // plan uses host_overhead_mib. Shared-memory nodes and figures at or above
-// the setting behave as before.
+// the setting behave as before. With no usable reading on the node, a
+// shared-memory node is charged hostOverheadUnmeasured (the input layer).
 func (c *schedCore) hostOverheadOf(p *core.Profile, id core.NodeID, devices int) (int, string, time.Time) {
 	setting := max(c.cfg.Defaults.HostOverheadMiB, 0)
 	if c.cfg.Defaults.HostOverheadSettingOnly || id == "" {
 		return setting, HostOverheadFromSetting, time.Time{}
 	}
 	e, ok := c.hostOverheadAt(shapeOf(p), id, devices)
-	if !ok {
-		return setting, HostOverheadFromSetting, time.Time{}
-	}
-	if c.otherModelFile(p, e) {
-		return setting, HostOverheadFromSetting, time.Time{}
+	if !ok || c.otherModelFile(p, e) {
+		return c.hostOverheadUnmeasured(p, id, setting)
 	}
 	if e.restored && !c.buildsAgree(e.LlamaBuild) && e.MiB <= setting {
-		return setting, HostOverheadFromSetting, time.Time{} // another llama build: it only raises the setting
+		return c.hostOverheadUnmeasured(p, id, setting) // another llama build: it only raises the setting
 	}
 	if c.discreteLowerRefused(id, e, setting) != "" {
 		return setting, HostOverheadFromSetting, time.Time{}
 	}
 	return e.MiB, HostOverheadMeasured, e.MeasuredAt
+}
+
+// hostOverheadUnmeasured is the host overhead of p on node id with no
+// usable reading there (a reading counts on its own node only). A
+// discrete-GPU node: the setting. A shared-memory node: the setting plus
+// the model's input layer (hostinput.go).
+func (c *schedCore) hostOverheadUnmeasured(p *core.Profile, id core.NodeID, setting int) (int, string, time.Time) {
+	if in := c.hostInputOn(p, id); in > 0 {
+		return setting + in, HostOverheadWithInput, time.Time{}
+	}
+	return setting, HostOverheadFromSetting, time.Time{}
 }
 
 // otherModelFile: e was measured on a model file of another size than p's.

@@ -1,5 +1,6 @@
 // Package ggufgen writes tiny, valid GGUF headers for tests, so no binary
-// fixtures are committed. The files hold metadata only (no tensors).
+// fixtures are committed. The files hold metadata, and tensors only when
+// Spec.Tensors lists some (zero bytes of the given sizes).
 package ggufgen
 
 import (
@@ -38,6 +39,15 @@ type Spec struct {
 	// SharedKVLayers is <arch>.attention.shared_kv_layers; KeyLengthSWA and
 	// ValueLengthSWA <arch>.attention.key_length_swa / value_length_swa.
 	SharedKVLayers, KeyLengthSWA, ValueLengthSWA uint32
+	// Tensors, when set, are written after the metadata (tensor infos, then
+	// zero data at 32-byte aligned offsets), each Bytes long.
+	Tensors []Tensor
+}
+
+// Tensor is one tensor of a written file.
+type Tensor struct {
+	Name  string
+	Bytes uint64
 }
 
 const (
@@ -123,11 +133,29 @@ func Bytes(s Spec) []byte {
 	var b bytes.Buffer
 	b.WriteString("GGUF")
 	b.Write(u32(3))
-	b.Write(u64(0))
+	b.Write(u64(uint64(len(s.Tensors))))
 	b.Write(u64(uint64(len(kvs))))
 	for _, kv := range kvs {
 		b.Write(kv)
 	}
+	if len(s.Tensors) == 0 {
+		return b.Bytes()
+	}
+	const align = 32
+	pad := func(n uint64) uint64 { return (n + align - 1) / align * align }
+	var off uint64
+	for _, t := range s.Tensors {
+		b.Write(str(t.Name))
+		b.Write(u32(1))       // one dimension
+		b.Write(u64(t.Bytes)) // of that many elements
+		b.Write(u32(24))      // GGML_TYPE_I8: one byte each
+		b.Write(u64(off))
+		off = pad(off + t.Bytes)
+	}
+	for uint64(b.Len())%align != 0 {
+		b.WriteByte(0)
+	}
+	b.Write(make([]byte, off))
 	return b.Bytes()
 }
 

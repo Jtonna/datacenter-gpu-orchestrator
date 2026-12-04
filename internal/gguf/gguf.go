@@ -282,7 +282,11 @@ func (p *parser) skipArrayBody(et uint32, n uint64, depth int) error {
 // Read parses a GGUF header and metadata from r. It stops after the last
 // metadata entry and does not touch tensor info or data.
 func Read(r io.Reader) (*Meta, error) {
-	p := &parser{r: bufio.NewReaderSize(r, 64<<10)}
+	return readMeta(&parser{r: bufio.NewReaderSize(r, 64<<10)})
+}
+
+// readMeta is Read on p; p is left at the first tensor info.
+func readMeta(p *parser) (*Meta, error) {
 	var magic [4]byte
 	if _, err := io.ReadFull(p.r, magic[:]); err != nil {
 		return nil, eof(err)

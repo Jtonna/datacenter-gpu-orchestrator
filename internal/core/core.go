@@ -232,4 +232,10 @@ type Placement struct {
 	// Host is the node that runs the host process (phase 6); it is Nodes[0].
 	// Empty: the scheduler's machine, as before.
 	Host NodeID
+	// HostReserveMiB is what the host process takes on the host node besides
+	// its device share (a host chosen at load time: its host overhead). A
+	// split derived from the nodes' budgets (or steady split weights) weighs
+	// the host node at its weight less this, so its layers and the host
+	// process fit together; an explicit tensor split is kept as written.
+	HostReserveMiB int
 }

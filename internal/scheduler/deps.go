@@ -123,7 +123,9 @@ type ConfigNeeds struct {
 	mu    sync.Mutex
 	cache map[string]NeedInfo
 	metas map[string]metaEntry // GGUF headers by path, kept across configuration writes
-	reads int                  // headers read (tests)
+	// inputs: input-layer sizes by path (hostinput.go)
+	inputs map[string]tensorEntry
+	reads  int // headers read (tests)
 }
 
 // metaEntry is a GGUF header read, valid while the file keeps its size and

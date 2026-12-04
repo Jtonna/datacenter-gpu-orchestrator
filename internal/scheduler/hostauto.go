@@ -145,13 +145,22 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 		}
 		q.Host = pn.ID
 		hp := c.hostedCopy(p, pn.ID)
+		if len(q.TensorSplit) == 0 && len(hp.TensorSplit) == 0 {
+			// a split from the budgets: the host weighs its room after the
+			// host process, so its layers and the process fit together
+			q.HostReserveMiB = c.hostOverhead(hp, q, pn.ID)
+		}
 		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
 		if !ok {
 			return server("the memory need is not known, so no node's room for the host can be checked")
 		}
 		r := rows[0]
 		if r.RemainsMiB < 0 {
-			nots = append(nots, fmt.Sprintf("%s has no room for the host (short by %d MiB with the host process's %d MiB and the margin)", name, -r.RemainsMiB, r.HostOverheadMiB))
+			nots = append(nots, fmt.Sprintf("%s has no room for the host (short by %d MiB with the host process's %d MiB (%s) and the margin)", name, -r.RemainsMiB, r.HostOverheadMiB, r.HostOverheadSource))
+			continue
+		}
+		if w, short := shortWorker(rows[1:]); short > 0 {
+			nots = append(nots, fmt.Sprintf("%s as host leaves %s short by %d MiB (its share grows when the host's shrinks for the host process's %d MiB (%s))", name, w, short, r.HostOverheadMiB, r.HostOverheadSource))
 			continue
 		}
 		cands = append(cands, cand{pl: q, prof: hp, id: pn.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
@@ -181,4 +190,15 @@ func (in *inst) asked() *core.Profile {
 		return in.baseProf
 	}
 	return in.prof
+}
+
+// shortWorker is the first row that does not keep remains_mib >= 0, and by
+// how much; "", 0 when every one does.
+func shortWorker(rows []PlanMemoryNode) (string, int) {
+	for _, r := range rows {
+		if r.RemainsMiB < 0 {
+			return r.Node, -r.RemainsMiB
+		}
+	}
+	return "", 0
 }

@@ -236,6 +236,7 @@ func splitWeights(p core.Profile, pl core.Placement) ([]int, error) {
 		for i, node := range pl.Nodes {
 			w[i] = node.SplitMiB
 		}
+		hostReserved(pl, w)
 	default:
 		w = make([]int, n)
 		for i, node := range pl.Nodes {
@@ -243,6 +244,7 @@ func splitWeights(p core.Profile, pl core.Placement) ([]int, error) {
 			// can be zero or negative; weigh such a node at the minimum.
 			w[i] = max(node.BudgetMiB, 1)
 		}
+		hostReserved(pl, w)
 	}
 	if len(w) != n {
 		return nil, fmt.Errorf("instance: tensor split has %d values for %d nodes", len(w), n)
@@ -258,6 +260,15 @@ func splitWeights(p core.Profile, pl core.Placement) ([]int, error) {
 		return nil, errors.New("instance: tensor split has no positive value")
 	}
 	return append([]int(nil), w...), nil
+}
+
+// hostReserved weighs the host node (Nodes[0] when pl.Host is set) at its
+// weight less pl.HostReserveMiB, at least 1: what the host process takes
+// there is not room for layers (core.Placement.HostReserveMiB).
+func hostReserved(pl core.Placement, w []int) {
+	if pl.HostReserveMiB > 0 && pl.Host != "" && len(pl.Nodes) > 1 && pl.Nodes[0].ID == pl.Host {
+		w[0] = max(w[0]-pl.HostReserveMiB, 1)
+	}
 }
 
 // ExpandCommand replaces ${PORT} in cmd and splits it into argv using
