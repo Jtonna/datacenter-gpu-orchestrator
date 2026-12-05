@@ -313,7 +313,7 @@ func (c *schedCore) dryPlanOf(profile string, p *core.Profile) (r PlanReport) {
 				r.HostAuto, r.HostChoice = true, "chosen at load time among the placed nodes"
 				if placed != nil && len(placed.Nodes) > 0 {
 					ch := c.chooseHost(p, *placed, false)
-					p, placed, r.HostChoice = ch.prof, &ch.pl, ch.why
+					p, placed, r.HostChoice = ch.prof, &ch.pl, c.hostChoiceWhy(ch)
 				}
 			}
 			r.Memory = c.planMemory(p, placed, r.Victims) // reserve.go

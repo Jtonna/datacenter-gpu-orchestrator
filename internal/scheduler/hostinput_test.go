@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -18,6 +19,15 @@ type inputNeeds struct {
 }
 
 func (n inputNeeds) HostInputMiB(p *core.Profile) (int, error) { return n.mib[p.Model], nil }
+
+// errSizer is a HostInputSizer that cannot read the input layer of any
+// model (the C2 bug's cause: a shard that cannot be read).
+type errSizer struct {
+	NeedProvider
+	err error
+}
+
+func (e errSizer) HostInputMiB(p *core.Profile) (int, error) { return 0, e.err }
 
 // c2Console is a console of the C2 canary (2026-12-04): 14,947 MiB, about
 // 13.6 GB available, 1,024 MiB headroom.
@@ -156,6 +166,55 @@ func hostedCopy3(p *core.Profile) *core.Profile {
 	q := *p
 	q.Host = core.HostNode
 	return &q
+}
+
+// A sizer that cannot read the input layer must never plan a host as if
+// the layer were free: the node is treated as unable to host, the choice
+// falls back to the scheduler's machine, and host_choice names the error
+// (the C2 canary, 2026-12-04: the console was charged only
+// host_overhead_mib and the load ran it out of memory).
+func TestHostInput_UnreadableInputLayerNeverHosts(t *testing.T) {
+	h := c2Harness(t, 0)
+	boom := errors.New("shard 2 cannot be read")
+	h.c.needs = errSizer{NeedProvider: h.c.needs, err: boom}
+	h.viewChanged()
+	r := h.c.dryPlan("qwen4-35b")
+	if !r.HostAuto || r.Host != core.HostServer || r.HostNode != "" || !strings.Contains(r.HostChoice, boom.Error()) {
+		t.Fatalf("plan %+v", r)
+	}
+	w := h.request("qwen4-35b")
+	in := h.c.insts["qwen4-35b"]
+	if in == nil || in.placement.Host != "" || in.baseProf != nil || !strings.Contains(in.hostAuto, boom.Error()) {
+		t.Fatalf("server-hosted, why: %+v", in)
+	}
+	// the unreadable consoles drop out of the host choice only: all three
+	// stay placed, as the workers of the server-hosted load
+	if len(in.placement.Nodes) != 3 {
+		t.Fatalf("placement %+v", in.placement.Nodes)
+	}
+	if l := h.lastLaunch(); len(l.spec.Workers) != 3 {
+		t.Fatalf("worker launch %+v", l.spec.Workers)
+	}
+	h.workersUpAll() // the load begins; its loadStarted record carries the host choice
+	hc := h.hostChoiceOf()
+	if hc["on_node"] != false || !strings.Contains(hc["why"].(string), boom.Error()) {
+		t.Fatalf("host_choice %+v", hc)
+	}
+	h.healthy("qwen4-35b")
+	h.release(h.granted(w))
+}
+
+// The error is logged once per model path, not at every call that needs
+// the figure (the plan reads it several times per step).
+func TestHostInput_UnreadableIsLoggedOncePerModel(t *testing.T) {
+	h := c2Harness(t, 0)
+	h.c.needs = errSizer{NeedProvider: h.c.needs, err: errors.New("shard 2 cannot be read")}
+	h.viewChanged()
+	_ = h.c.dryPlan("qwen4-35b")
+	_ = h.c.dryPlan("qwen4-35b")
+	if n := len(h.logs.find("model input layer cannot be read", "profile", "qwen4-35b")); n != 1 {
+		t.Fatalf("logged %d times, want once per model path", n)
+	}
 }
 
 // ConfigNeeds reads the input layer from the model's GGUF tensor list,

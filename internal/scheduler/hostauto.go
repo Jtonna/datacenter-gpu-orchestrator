@@ -62,6 +62,10 @@ type hostChoice struct {
 	pl   core.Placement // the placement: the host first and pl.Host set, or as given
 	node core.NodeID    // the host; "" for the scheduler's machine
 	why  string         // in words: which node hosts and why, or why none could
+	// inputErr is the error that kept a shared-memory node from hosting: the
+	// model's input layer could not be read (hostinput.go), so its figure is
+	// not known and no figure would be a charge.
+	inputErr error
 	// room is what remains on the host node after its share, the host
 	// process and the margin (MiB); overhead is the host process's figure.
 	room, overhead int
@@ -122,14 +126,45 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 			return server("the placement uses the scheduler's machine, whose device only its own llama-server can use")
 		}
 	}
-	type cand struct {
-		pl             core.Placement
-		prof           *core.Profile
-		id             core.NodeID
-		room, overhead int
+	cands, nots, why, inputErr := c.hostCands(p, pl)
+	if why != "" {
+		return server(why)
 	}
-	var cands []cand
-	var nots []string
+	out.inputErr = inputErr
+	// the most room first; the placement's order breaks a tie
+	slices.SortStableFunc(cands, func(a, b hostCand) int { return b.room - a.room })
+	for _, k := range cands {
+		if gate {
+			if why := c.reserveGate(k.prof, k.pl, nil); why != "" {
+				nots = append(nots, fmt.Sprintf("%s: %s", c.nodeName(k.id), why))
+				continue
+			}
+		}
+		return hostChoice{prof: k.prof, pl: k.pl, node: k.id, room: k.room, overhead: k.overhead,
+			why: fmt.Sprintf("hosted on %s: it offers host_launch and keeps %d MiB after its share, the host process (%d MiB) and the margin", c.nodeName(k.id), k.room, k.overhead)}
+	}
+	if gate && len(cands) > 0 {
+		c.reserveGate(p, pl, nil) // the gate's mark is the server-hosted placement again (checkGated)
+	}
+	return server("no placed node can host: " + strings.Join(nots, "; "))
+}
+
+// hostCand is one placed node that can host p, with the placement it would
+// run on (the node first) and the hosted copy's room figures.
+type hostCand struct {
+	pl             core.Placement
+	prof           *core.Profile
+	id             core.NodeID
+	room, overhead int
+}
+
+// hostCands evaluates every placed node of pl as a host candidate of p.
+// nots collects why a node cannot host (the server-hosted fallback names
+// them); inputErr is the first input-layer read error that kept a node from
+// hosting (hostinput.go); why is non-empty when the question cannot be
+// answered at all (the memory need is not known) and the placement must
+// fall back to the scheduler's machine.
+func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostCand, nots []string, why string, inputErr error) {
 	for i, pn := range pl.Nodes {
 		name := c.nodeName(pn.ID)
 		if g, ok := c.view.(HostGate); ok {
@@ -137,6 +172,15 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 				nots = append(nots, fmt.Sprintf("%s cannot host (%s)", name, why))
 				continue
 			}
+		}
+		if w, err := c.inputHostErr(p, pn.ID); err != nil {
+			// the model's input layer cannot be read: a shared-memory node is
+			// not chosen as its host, and the server-hosted fallback names it
+			nots = append(nots, fmt.Sprintf("%s cannot host (%s)", name, w))
+			if inputErr == nil {
+				inputErr = err
+			}
+			continue
 		}
 		q := pl
 		q.Nodes = toFront(pl.Nodes, i)
@@ -152,7 +196,7 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 		}
 		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
 		if !ok {
-			return server("the memory need is not known, so no node's room for the host can be checked")
+			return nil, nil, "the memory need is not known, so no node's room for the host can be checked", inputErr
 		}
 		r := rows[0]
 		if r.RemainsMiB < 0 {
@@ -163,24 +207,41 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 			nots = append(nots, fmt.Sprintf("%s as host leaves %s short by %d MiB (its share grows when the host's shrinks for the host process's %d MiB (%s))", name, w, short, r.HostOverheadMiB, r.HostOverheadSource))
 			continue
 		}
-		cands = append(cands, cand{pl: q, prof: hp, id: pn.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
+		cands = append(cands, hostCand{pl: q, prof: hp, id: pn.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
 	}
-	// the most room first; the placement's order breaks a tie
-	slices.SortStableFunc(cands, func(a, b cand) int { return b.room - a.room })
-	for _, k := range cands {
-		if gate {
-			if why := c.reserveGate(k.prof, k.pl, nil); why != "" {
-				nots = append(nots, fmt.Sprintf("%s: %s", c.nodeName(k.id), why))
-				continue
-			}
-		}
-		return hostChoice{prof: k.prof, pl: k.pl, node: k.id, room: k.room, overhead: k.overhead,
-			why: fmt.Sprintf("hosted on %s: it offers host_launch and keeps %d MiB after its share, the host process (%d MiB) and the margin", c.nodeName(k.id), k.room, k.overhead)}
+	return cands, nots, "", inputErr
+}
+
+// hostChoiceWhy is ch.why in words, naming the input-layer error when a
+// node was kept from hosting because its input layer could not be read.
+func (c *schedCore) hostChoiceWhy(ch hostChoice) string {
+	if ch.inputErr == nil {
+		return ch.why
 	}
-	if gate && len(cands) > 0 {
-		c.reserveGate(p, pl, nil) // the gate's mark is the server-hosted placement again (checkGated)
+	return ch.why + " (input layer unreadable: " + ch.inputErr.Error() + ")"
+}
+
+// inputHostErr is why node id cannot host p because its input layer could
+// not be read, or "", nil when the question does not apply (no sizer, a
+// discrete-GPU node) or the layer is readable. The figure decides whether a
+// shared-memory node can host; a read that fails leaves no figure, and no
+// figure must not read as a free input layer (hostinput.go, the C2 canary).
+func (c *schedCore) inputHostErr(p *core.Profile, id core.NodeID) (string, error) {
+	n, ok := c.raw[id]
+	if !ok || !n.SharedMemory {
+		return "", nil
 	}
-	return server("no placed node can host: " + strings.Join(nots, "; "))
+	s, ok := c.needs.(HostInputSizer)
+	if !ok {
+		return "", nil
+	}
+	// The failure is logged once per model path however many nodes and plans
+	// ask (noteInputErr dedupes it).
+	if _, err := s.HostInputMiB(p); err != nil {
+		c.noteInputErr(p, err)
+		return fmt.Sprintf("input layer unreadable: %v", err), err
+	}
+	return "", nil
 }
 
 // asked is the profile the load of in was asked for: the configured, scoped

@@ -57,6 +57,89 @@ func TestReadTensorsAndHostInput(t *testing.T) {
 	}
 }
 
+// A split model whose second shard holds tensors that are not in a block
+// (no "blk." prefix) and are not the output layer (qwen4's shard 2 holds
+// the per-layer token tables): both shards read, the input layer sums
+// them; a shard that cannot be read is an error, never a silent 0.
+func TestReadTensorsSplitShardsWithNonBlockTensors(t *testing.T) {
+	dir := t.TempDir()
+	p1, p2 := filepath.Join(dir, "X-00001-of-00002.gguf"), filepath.Join(dir, "X-00002-of-00002.gguf")
+	if err := ggufgen.Write(p1, ggufgen.Spec{Tensors: []ggufgen.Tensor{
+		{Name: "token_embd.weight", Bytes: 1000},
+		{Name: "blk.0.attn_q.weight", Bytes: 64},
+		{Name: "output_norm.weight", Bytes: 32},
+		{Name: "output.weight", Bytes: 900}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ggufgen.Write(p2, ggufgen.Spec{Tensors: []ggufgen.Tensor{
+		{Name: "per_layer_token_embd.weight", Bytes: 5000},
+		{Name: "blk.1.attn_q.weight", Bytes: 64}}}); err != nil {
+		t.Fatal(err)
+	}
+	// shard 2 alone: read, non-block tensors counted
+	ts, err := gguf.ReadTensors(p2)
+	if err != nil || len(ts) != 2 {
+		t.Fatalf("%+v %v", ts, err)
+	}
+	if n := gguf.HostInputBytes(ts); n != 5024 {
+		t.Fatalf("shard 2 input %d, want 5024 (the n-gram tables)", n)
+	}
+	// both shards, summed over ShardPaths
+	var total int64
+	for _, f := range gguf.ShardPaths(p1) {
+		ts, err := gguf.ReadTensors(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += gguf.HostInputBytes(ts)
+	}
+	if total != 1024+5024 {
+		t.Fatalf("sum %d, want %d", total, 1024+5024)
+	}
+	// an unreadable second shard is an error, not 0: the sum over
+	// ShardPaths of the real files stops at the first shard that cannot be
+	// read, never a silent 0.
+	b, err := os.ReadFile(p2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p2, b[:len(b)/2], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	total, err = func() (int64, error) {
+		var total int64
+		for _, f := range gguf.ShardPaths(p1) {
+			ts, err := gguf.ReadTensors(f)
+			if err != nil {
+				return 0, err
+			}
+			total += gguf.HostInputBytes(ts)
+		}
+		return total, nil
+	}()
+	if err == nil {
+		t.Fatalf("sum %d with an unreadable shard: want an error", total)
+	}
+	os.Remove(p2)
+	if _, err := gguf.ReadTensors(p2); err == nil {
+		t.Fatal("missing shard: want an error")
+	}
+}
+
+// A shard with zero tensors (a header only) reads as an empty list: no
+// error, no input-layer bytes.
+func TestReadTensorsZeroTensorShard(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "X-00002-of-00002.gguf")
+	if err := ggufgen.Write(p, ggufgen.Spec{}); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := gguf.ReadTensors(p)
+	if err != nil || len(ts) != 0 || gguf.HostInputBytes(ts) != 0 {
+		t.Fatalf("%+v %v", ts, err)
+	}
+}
+
 func TestShardPaths(t *testing.T) {
 	d := filepath.Join("models", "q")
 	got := gguf.ShardPaths(filepath.Join(d, "Qwen4-35B-00001-of-00002.gguf"))

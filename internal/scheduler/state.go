@@ -475,6 +475,9 @@ type schedCore struct {
 	seenReconnect time.Time
 	excludedSeen  map[core.NodeID]bool // excluded nodes already logged
 	steady        map[core.NodeID]int  // stable.go: each node's live budget held still
+	// inputErrs: model paths whose input-layer read failed once already
+	// (hostinput.go: the error is logged once per path).
+	inputErrs map[string]bool
 	// noPreferStored drops, among equal consoles, the preference for those
 	// with stored figures of the shape (stable.go); only tests set it, to
 	// compare with the order before.

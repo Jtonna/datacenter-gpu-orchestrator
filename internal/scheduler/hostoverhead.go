@@ -63,6 +63,9 @@ const (
 	// HostCauseCycleHigh: the cause of a reading that is the highest of a
 	// normal cycle on a discrete-GPU host node.
 	HostCauseCycleHigh = "normal_cycle_high"
+	// HostOverheadInputUnreadable: the model's input layer could not be
+	// read, so a shared-memory node is not chosen as its host (hostinput.go).
+	HostOverheadInputUnreadable = "input_layer_unreadable"
 )
 
 // HostOverheadStore keeps the measured host overheads (needstore.Store).
@@ -187,10 +190,17 @@ func (c *schedCore) hostOverheadOf(p *core.Profile, id core.NodeID, devices int)
 // hostOverheadUnmeasured is the host overhead of p on node id with no
 // usable reading there (a reading counts on its own node only). A
 // discrete-GPU node: the setting. A shared-memory node: the setting plus
-// the model's input layer (hostinput.go).
+// the model's input layer (hostinput.go); when the input layer cannot be
+// read the source says so, and chooseHost treats that node as unable to
+// host (hostauto.go).
 func (c *schedCore) hostOverheadUnmeasured(p *core.Profile, id core.NodeID, setting int) (int, string, time.Time) {
-	if in := c.hostInputOn(p, id); in > 0 {
+	in, readable := c.hostInputOn(p, id)
+	if readable && in > 0 {
 		return setting + in, HostOverheadWithInput, time.Time{}
+	}
+	if !readable && c.inputUnreadableOn(p, id) {
+		// the input layer could not be read: never a free one (hostinput.go)
+		return setting, HostOverheadInputUnreadable, time.Time{}
 	}
 	return setting, HostOverheadFromSetting, time.Time{}
 }

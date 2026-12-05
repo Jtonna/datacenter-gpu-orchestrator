@@ -30,7 +30,7 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 	var autoWhy string
 	if c.autoHost(p) { // hostauto.go: the host is chosen among the placed nodes now
 		ch := c.chooseHost(p, pl, true)
-		p, pl, autoWhy = ch.prof, ch.pl, ch.why
+		p, pl, autoWhy = ch.prof, ch.pl, c.hostChoiceWhy(ch)
 	}
 	pl.Host = hostOf(p, pl) // hostnode.go: "" unless the profile has host: node
 	in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phPreflight, placement: pl,
