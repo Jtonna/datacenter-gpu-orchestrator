@@ -130,8 +130,9 @@ func TestAgentAutoHostOnNode(t *testing.T) {
 			"linux-amd64-vulkan": {"llama-server": []byte("llama-server"), "rpc-server": []byte("rpc-server")},
 		}})
 	c := startCluster(t, options{
-		defaults: "  membership: agents\n  auto_host: true\n",
-		args:     []string{"--programs-dir", programs},
+		ggufModels: true,
+		defaults:   "  membership: agents\n  auto_host: true\n",
+		args:       []string{"--programs-dir", programs},
 		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
 			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort)},
 		profiles: `  split:
@@ -216,8 +217,9 @@ func TestAgentAutoHostForcedOnNode(t *testing.T) {
 			"linux-amd64-vulkan": {"llama-server": []byte("llama-server"), "rpc-server": []byte("rpc-server")},
 		}})
 	c := startCluster(t, options{
-		defaults: "  membership: agents\n  auto_host: true\n",
-		args:     []string{"--programs-dir", programs},
+		ggufModels: true,
+		defaults:   "  membership: agents\n  auto_host: true\n",
+		args:       []string{"--programs-dir", programs},
 		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
 			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort)},
 		profiles: `  forced:
