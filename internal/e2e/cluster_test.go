@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/fakefleet"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/harness"
 )
 
@@ -73,14 +74,11 @@ type options struct {
 	defaults string            // extra lines under "defaults:", each indented two spaces and ending in a newline
 	topLevel string            // extra top-level YAML (say a recovery: block), ending in a newline
 	args     []string          // extra scheduler flags (say --programs-dir)
-	// ggufModels writes each model as a valid GGUF with no tensors (input
+	// ggufModels writes each model as a small valid GGUF (ggufgen, no tensors) (input
 	// layer 0 MiB) instead of junk bytes: a console host needs a readable
 	// input layer (scheduler/hostinput.go).
 	ggufModels bool
 }
-
-// emptyGGUF is a GGUF v3 header with no tensors and no metadata.
-var emptyGGUF = []byte{'G', 'G', 'U', 'F', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 
 // cluster is a running llm-scheduler with its fakes.
 type cluster struct {
@@ -111,7 +109,7 @@ func startCluster(t *testing.T, o options) *cluster {
 	for _, m := range modelRe.FindAllStringSubmatch(o.profiles, -1) {
 		body := []byte("not a real model")
 		if o.ggufModels {
-			body = emptyGGUF
+			body = ggufgen.Bytes(ggufgen.Spec{}) // general.architecture set: the reader needs it
 		}
 		if err := os.WriteFile(filepath.Join(models, m[1]), body, 0o644); err != nil {
 			t.Fatal(err)
