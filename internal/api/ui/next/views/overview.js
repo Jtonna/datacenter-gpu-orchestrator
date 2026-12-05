@@ -40,7 +40,7 @@ import { h } from '../core/dom.js';
 import { registerView, navigate, href } from '../core/router.js';
 import { state, on } from '../core/store.js';
 import * as api from '../core/api.js';
-import { roleShare, runMachines, liveView, spanStepper, button, chips, dropButton, onDropChange, zoneStatus, colourKey, availStrip, availClass, availState, availLevel, tokensChart, tokensLegend,
+import { roleShare, runMachines, hostingOf, hostingWords, liveView, spanStepper, button, chips, dropButton, onDropChange, zoneStatus, colourKey, availStrip, availClass, availState, availLevel, tokensChart, tokensLegend,
   runsTable, runLegend, tickRuns, groupClass, dialog, toggle, skeleton } from '../core/ui.js';
 import { num, gb, gbNum, dur, clock, dateTime, DASH } from '../core/format.js';
 import { onCatalog, needCatalog } from '../core/catalog.js';
@@ -132,6 +132,15 @@ export function zoneOf(st, n, i) {
   const inst = m ? m.inst : n.holder ? (st.instances || []).find(x => x.profile === n.holder) : null;
   const q = (st.quarantines || []).find(x => x.node === n.id);
   const nowMs = Date.now();
+  // a zone that hosts (llama-server runs there) is Hosting, whatever keeps
+  // it from being a worker; down still comes first (core/ui.js hostingOf)
+  const ho = hostingOf(st, n);
+  if (ho && n.online && !(n.health && n.health.state === 'hung') && !q && !(n.quarantined && n.quarantined !== '0001-01-01T00:00:00Z')) {
+    const w = hostingWords(ho);
+    const why = n.excluded || a.excluded ? 'not a worker (exclude_nodes)' : a.paused ? 'not accepting models' : '';
+    return Object.assign(base, { group: 'use', square: ho.loading ? 'load' : 'use4', label: 'Hosting', rank: 2, title: w.title,
+      doing: h('span', { 'data-hosting': '' }, mono(w.models), [w.memory, w.work, why].filter(Boolean).map(t => h('span.mut', ' · ' + t))) });
+  }
   if (n.excluded || a.excluded) {
     const at = tms(a.excluded_at);
     return Object.assign(base, { group: 'off', square: 'off', label: 'Off', rank: 4,

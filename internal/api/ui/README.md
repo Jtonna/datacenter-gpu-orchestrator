@@ -104,7 +104,13 @@ messages delivered after the draw), `page` and `notOnPage` (texts anywhere on th
 dialogs included), `links` (`{text, path}`).
 
 Words of the new shell: a zone is one node; Off = excluded, "Not accepting"
-= paused, Set aside = quarantined. Nothing is drawn without data behind it,
+= paused, Set aside = quarantined, Hosting = llama-server of a loaded or
+loading model runs there (the scheduler's own machine for `host: server`, a
+zone for `host: node`; `hostingOf` in `next/core/ui.js`, the `hosting`
+zone fact on the server). A zone that hosts reads Hosting with the models,
+the host memory their load logs showed and its worker share if any, even
+when exclude_nodes or a pause keeps it from being a worker: "Switched off"
+only for a zone that neither works nor hosts. Nothing is drawn without data behind it,
 no control may reboot or restart a machine (`TestUINoRebootOrRestartControl`;
 the Zones pages draw Reboot disabled, with the reason), and a model is
 loaded, drained or unloaded only through `next/core/modelactions.js` behind

@@ -590,3 +590,43 @@ func TestClassify_LostWinsOverExcludedAndPaused(t *testing.T) {
 		}
 	}
 }
+
+// A machine that hosts a loaded or loading model (llama-server runs there:
+// the scheduler's own machine for host: server, the console for host:
+// node) is not switched off, even when exclude_nodes or a pause keeps it
+// from being a worker (the owner, 5 Dec: the scheduler's machine hosted two models and
+// the page said "Switched off"). Switched off stays for a machine that
+// neither works nor hosts.
+func TestClassify_AHostIsInUseNotSwitchedOff(t *testing.T) {
+	facts := []pool.NodeFacts{
+		{ID: "zone-a", Name: "zone-a", State: pool.StateActive},
+		{ID: "zone-host", Name: "zone-host", State: pool.StateActive, Paused: true},
+		{ID: "zone-off", Name: "zone-off", State: pool.StateActive, Excluded: true},
+	}
+	st := &scheduler.Status{
+		Instances: []scheduler.InstanceStatus{
+			{Profile: "warm", State: "starting", Host: scheduler.HostServer, Parallel: 1}, // the ready one it also hosts wins
+			{Profile: "big", State: "ready", Host: scheduler.HostServer, InFlight: 1, Parallel: 2, Nodes: []scheduler.PlacedNodeStatus{{ID: "zone-a", Role: scheduler.RoleHelper}}},
+			{Profile: "console", State: "starting", Host: scheduler.HostOnNode, HostNode: "zone-host", Parallel: 1},
+		},
+		View: scheduler.ViewStatus{Nodes: []scheduler.NodeStatus{
+			{ID: "sched-host", Hostname: "sched-host", Local: true, Online: true, Excluded: true},
+		}},
+	}
+	want := map[string]struct {
+		state State
+		busy  float64
+	}{"sched-host": {InUse, .5}, "zone-host": {Loading, 0}, "zone-a": {InUse, .5}, "zone-off": {Off, 0}}
+	for _, s := range Classify(st, facts) {
+		if w := want[s.Name]; s.State != w.state || s.Busy != w.busy {
+			t.Errorf("%s: %s busy %v, want %+v", s.Name, s.State, s.Busy, w)
+		}
+	}
+	// nothing hosted there: the excluded scheduler machine is switched off again
+	st.Instances = st.Instances[2:]
+	for _, s := range Classify(st, facts) {
+		if s.Name == "sched-host" && s.State != Off {
+			t.Errorf("the scheduler machine hosting nothing: %s, want off", s.State)
+		}
+	}
+}

@@ -56,13 +56,20 @@ type Sample struct {
 //
 //	off       removed
 //	lost      membership state lost or left (even when paused or excluded)
-//	off       paused or excluded (exclude_nodes)
+//	off       paused or excluded (exclude_nodes), unless it hosts a model
 //	lost      offline in the scheduler's view
 //	set_aside quarantined now (the scheduler's view)
 //	loading   placed for an instance that is starting
 //	in_use    placed for an instance that is ready, draining or stopping;
 //	          busy = in flight / parallel (0 while stopping)
 //	free      anything else
+//
+// A machine hosts a model when that instance's llama-server runs there: the
+// scheduler's own machine (the local view node) for host: server, the
+// console HostNode names for host: node. A host is loading or in use as a
+// worker is, by the instance it hosts when it holds no part of another;
+// exclude_nodes or a pause keeps it from being a worker, not from hosting,
+// so it is switched off only when it neither works nor hosts.
 //
 // It deliberately reads membership state, not the nodeLost event, which
 // fires only for a node that held an instance.
@@ -89,6 +96,7 @@ func Classify(st *scheduler.Status, facts []pool.NodeFacts) []Sample {
 		n.fact, n.name = f, f.Name
 	}
 	placed := map[core.NodeID]*scheduler.InstanceStatus{}
+	hosted := map[core.NodeID]*scheduler.InstanceStatus{}
 	if st != nil {
 		for i := range st.View.Nodes {
 			v := &st.View.Nodes[i]
@@ -102,6 +110,13 @@ func Classify(st *scheduler.Status, facts []pool.NodeFacts) []Sample {
 			in := &st.Instances[i]
 			for _, m := range in.Nodes {
 				placed[m.ID] = in
+			}
+		}
+		for i := range st.Instances {
+			// a host is loading only while every model it hosts loads
+			in := &st.Instances[i]
+			if h := HostOf(st, in); h != "" && (hosted[h] == nil || hosted[h].State == "starting") {
+				hosted[h] = in
 			}
 		}
 	}
@@ -121,6 +136,9 @@ func Classify(st *scheduler.Status, facts []pool.NodeFacts) []Sample {
 			s.Reachable = v.Online
 		}
 		in := placed[core.NodeID(id)]
+		if in == nil {
+			in = hosted[core.NodeID(id)]
+		}
 		if in == nil && v != nil && v.Holder != "" && st != nil {
 			for i := range st.Instances {
 				if st.Instances[i].Profile == v.Holder {
@@ -133,7 +151,7 @@ func Classify(st *scheduler.Status, facts []pool.NodeFacts) []Sample {
 			s.State = Off
 		case f != nil && (f.State == pool.StateLost || f.State == pool.StateLeft):
 			s.State = Lost // whatever a pause or exclude_nodes says: the node list calls it lost
-		case f != nil && (f.Paused || f.Excluded), v != nil && v.Excluded:
+		case hosted[core.NodeID(id)] == nil && (f != nil && (f.Paused || f.Excluded) || v != nil && v.Excluded):
 			s.State = Off
 		case v != nil && !v.Online, f == nil && v == nil:
 			s.State = Lost
@@ -150,4 +168,22 @@ func Classify(st *scheduler.Status, facts []pool.NodeFacts) []Sample {
 		out = append(out, s)
 	}
 	return out
+}
+
+// HostOf is the machine an instance's llama-server runs on: HostNode for
+// host: node, the scheduler's own machine (the local view node) for host:
+// server; "" for a command profile, or host: server with no local node in
+// the view.
+func HostOf(st *scheduler.Status, in *scheduler.InstanceStatus) core.NodeID {
+	switch in.Host {
+	case scheduler.HostOnNode:
+		return in.HostNode
+	case scheduler.HostServer:
+		for _, v := range st.View.Nodes {
+			if v.Local {
+				return v.ID
+			}
+		}
+	}
+	return ""
 }

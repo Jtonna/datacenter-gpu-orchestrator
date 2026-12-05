@@ -61,6 +61,11 @@ func TestUILayoutNoOverlap(t *testing.T) {
 		map[string]any{"base": base2, "name": "profile-panel-narrow", "route": panel, "widths": []int{390, 1280}, "js": layoutJSPanel},
 		map[string]any{"base": base2, "name": "compare-narrow", "route": panel, "widths": []int{390, 1280}, "js": layoutJSCompare},
 		map[string]any{"base": base2, "name": "test-profiles-button-faces", "route": "#/test-profiles", "widths": []int{1536}, "js": layoutJSFaces},
+		// 5 Dec: a zone that hosts reads "Hosting · <models> · <host memory> ·
+		// also a worker: N%" (the fixture's ps5-01 and ps5-03 host on their
+		// console); the longer status stays in its cell on both zone lists
+		map[string]any{"base": base2, "name": "zones-hosting", "route": "#/zones", "rows": []string{"div.fr[data-zone]"}, "minRows": 8},
+		map[string]any{"base": base2, "name": "overview-hosting", "route": "#/overview", "rows": []string{"div.zr[data-zone]"}, "minRows": 6},
 	)
 	b, _ := json.Marshal(cases)
 	list := filepath.Join(t.TempDir(), "cases.json")

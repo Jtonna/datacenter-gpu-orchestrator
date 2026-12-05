@@ -909,6 +909,50 @@ export function runMachines(nodes) {
   return (nodes || []).map(n => [n.name || n.id, roleShare(n.role, n.share)].filter(Boolean).join(' ')).join(', ');
 }
 
+// hostingOf(st, n) -> what zone n hosts now, or null: the loaded or loading
+// models whose llama-server runs there (host: server on the scheduler's own
+// machine, the view node with local; host: node on the zone host_node
+// names), by profile, each with the host-side memory its load log showed
+// (host_memory, MiB; 0 until it shows them), their sum, whether every one is
+// still loading, the checkpoints and prompt cache note of that machine
+// (server_host_memory or node_host_memory: "up to N MiB"), and its worker
+// part: each instance it holds a share of. A zone that hosts is not
+// switched off, even when exclude_nodes or a pause keeps it from being a
+// worker (the owner, 5 Dec).
+export function hostingOf(st, n) {
+  if (!st || !n) return null;
+  const here = i => (i.host === 'node' ? i.host_node === n.id : i.host === 'server' && n.local === true);
+  const mibOf = i => (i.host_memory || []).reduce((s, b) => s + (typeof b.total_mib === 'number' ? b.total_mib : 0), 0);
+  const progOf = i => (i.load && i.load.progress != null ? i.load.progress : i.load_progress != null ? i.load_progress : null);
+  const models = (st.instances || []).filter(here).map(i => ({ profile: i.profile, state: i.state, mib: mibOf(i), progress: i.state === 'starting' ? progOf(i) : null }))
+    .sort((a, b) => (a.profile < b.profile ? -1 : a.profile > b.profile ? 1 : 0));
+  if (!models.length) return null;
+  const term = n.local === true ? st.server_host_memory : (st.node_host_memory || []).find(x => x.node === n.id);
+  const works = [];
+  for (const i of st.instances || []) {
+    const m = (i.nodes || []).find(x => x.id === n.id);
+    if (m && typeof m.share === 'number' && m.share > 0) works.push({ profile: i.profile, share: m.share });
+  }
+  return { models, mib: models.reduce((s, m) => s + m.mib, 0), loading: models.every(m => m.state === 'starting'), note: (term && term.note) || '', works };
+}
+
+// hostingWords(ho, name) -> {models, memory, work, title}: a hosting zone in
+// words: "qwen4-35b, gemma (56% loaded)", "12.1 GB in RAM" ('' while no
+// load log shows it), "also a worker: 40%" (its share of the model it hosts;
+// "40% of gemma" of another; '' when it holds no share),
+// and the hover: each model's host memory and the checkpoints note. name(p)
+// is the page's model name of a profile.
+export function hostingWords(ho, name = p => p) {
+  const models = ho.models.map(m => name(m.profile) + (m.state !== 'starting' ? '' : m.progress != null ? ` (${num(m.progress * 100)}% loaded)` : ' (loading)')).join(', ');
+  const memory = ho.mib > 0 ? gb(ho.mib) + ' in RAM' : '';
+  // its share of the one model it hosts reads "40%"; of any other, "40% of name"
+  const one = ho.models.length === 1 ? ho.models[0].profile : null;
+  const work = ho.works.length ? 'also a worker: ' + ho.works.map(w => `${Math.round(w.share * 100)}%` + (w.profile === one ? '' : ' of ' + name(w.profile))).join(', ') : '';
+  const title = 'Hosts ' + ho.models.map(m => m.profile + (m.mib > 0 ? ` (${gb(m.mib)} of host memory, from its load log)` : m.state === 'starting' ? ' (loading)' : '')).join(', ') +
+    ': llama-server runs on this machine' + (ho.note ? `. Context checkpoints and prompt cache may add ${ho.note}` : '') + '.';
+  return { models, memory, work, title };
+}
+
 // runWhy(row) -> the tooltip of a row's status: what happened, in words.
 export function runWhy(r) {
   const msg = r.message || '';

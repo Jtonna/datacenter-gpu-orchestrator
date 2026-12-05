@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
+	"sort"
 	"sync"
 	"time"
 
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/availability"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/cfgstore"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
@@ -154,6 +157,7 @@ func (s *Server) zoneFactsOf(id string, st *scheduler.Status, paused bool, exclu
 			}
 		}
 	}
+	z.Hosting, z.HostingNote = hostingOf(id, st)
 	for _, q := range st.Quarantines {
 		if string(q.Node) == id {
 			z.SetAside = &pool.SetAsideFacts{Reason: q.Reason, Message: q.Message, Profile: q.Profile, Until: isoTime(q.Until), Level: q.Level}
@@ -182,4 +186,40 @@ func (s *Server) zoneFacts(facts []pool.NodeFacts, st *scheduler.Status) {
 		f := &facts[i]
 		f.ZoneFacts = s.zoneFactsOf(f.ID, st, f.Paused, f.ExcludedBy)
 	}
+}
+
+// hostingOf lists the models zone id hosts (availability.HostOf: the
+// scheduler's machine for host: server, the zone for host: node), by
+// profile, with the host-side memory each load log showed, and the
+// checkpoints and prompt cache note of that machine; nil and "" when it
+// hosts none.
+func hostingOf(id string, st *scheduler.Status) ([]pool.HostedFacts, string) {
+	var out []pool.HostedFacts
+	local := false
+	for i := range st.Instances {
+		in := &st.Instances[i]
+		h := availability.HostOf(st, in)
+		if string(h) != id {
+			continue
+		}
+		local = local || in.Host == scheduler.HostServer
+		mib := 0.0
+		for _, b := range in.HostMemory {
+			mib += b.TotalMiB
+		}
+		out = append(out, pool.HostedFacts{Profile: in.Profile, State: in.State, HostMemoryMiB: int(math.Round(mib))})
+	}
+	if out == nil {
+		return nil, ""
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Profile < out[j].Profile })
+	if local {
+		return out, st.ServerHostMemory.Note
+	}
+	for _, n := range st.NodeHostMemory {
+		if string(n.Node) == id {
+			return out, n.Note
+		}
+	}
+	return out, ""
 }

@@ -19,7 +19,7 @@ import { h } from '../core/dom.js';
 import { registerView, navigate, href } from '../core/router.js';
 import { state, on, listen } from '../core/store.js';
 import * as api from '../core/api.js';
-import { liveView, pageHead, badge, banner, empty, skeleton, searchField, segmented, fileShort, profileLabel, profileStage } from '../core/ui.js';
+import { liveView, hostingOf, pageHead, badge, banner, empty, skeleton, searchField, segmented, fileShort, profileLabel, profileStage } from '../core/ui.js';
 import { num, gb, mib, ctx, plural } from '../core/format.js';
 import { nodeName, viewNodes, plainReason, plainBasis } from '../core/status.js';
 import { catalog, onCatalog, needCatalog } from '../core/catalog.js';
@@ -146,7 +146,8 @@ registerView({
             h('input.cb', { type: 'checkbox', checked: pick.includes(n.id), 'data-zone': n.hostname || n.id, 'aria-label': nodeName(st, n.id), onchange() { toggleZone(n.id, this.checked); } }),
             h('span.mono', nodeName(st, n.id)),
             n.auto === false ? badge('Named only', 'line', 'In no_auto_nodes: automatic placement never picks it; a profile that names it, or this preview, may') : null,
-            n.excluded ? badge('Off', 'dash', 'Switched off (exclude_nodes)') : !n.online ? badge('Offline', 'aside') : null))),
+            hostingOf(st, n) ? badge('Hosting', 'line', 'Hosts ' + hostingOf(st, n).models.map(m => m.profile).join(', ') + ': llama-server runs on this machine') : null,
+            n.excluded ? badge('Off', 'dash', hostingOf(st, n) ? 'Not a worker (exclude_nodes); it still hosts' : 'Switched off (exclude_nodes)') : !n.online ? badge('Offline', 'aside') : null))),
         ] : null);
     }
 

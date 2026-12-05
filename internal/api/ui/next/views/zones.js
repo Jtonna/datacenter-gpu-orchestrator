@@ -37,7 +37,7 @@ import { h } from '../core/dom.js';
 import { registerView, navigate, href } from '../core/router.js';
 import { state, on, listen } from '../core/store.js';
 import * as api from '../core/api.js';
-import { liveView, zoneStatus, sidePanel, skeleton, badge, empty, button, facts, dialog, toast, availStrip, availClass, availState, availLevel, dropButton, onDropChange, roleShare, runModel, profileLabel, profileStage, segmented } from '../core/ui.js';
+import { liveView, hostingOf, hostingWords, zoneStatus, sidePanel, skeleton, badge, empty, button, facts, dialog, toast, availStrip, availClass, availState, availLevel, dropButton, onDropChange, roleShare, runModel, profileLabel, profileStage, segmented } from '../core/ui.js';
 import { pager } from '../core/pager.js';
 import { num, gb, gbNum, plural, durShort, dateTime, agoText, clock, DASH } from '../core/format.js';
 import { viewNodes } from '../core/status.js';
@@ -91,6 +91,17 @@ export function zoneOf(st, n) {
   const sep = h('span.mut', ' · ');
   const nowMs = Date.now();
   const out = o => Object.assign({ title: null, rest: null }, o, { pill: PILL_OF[zs] || o.pill });
+  // a zone that hosts (llama-server runs there) is Hosting, whatever keeps
+  // it from being a worker: switched off only when it neither works nor
+  // hosts. Down (offline, not answering, set aside) still comes first.
+  const ho = hostingOf(st, n);
+  const trouble = !n.online || zs === 'lost' || zs === 'set_aside' || q || (n.health && n.health.state === 'hung') || (n.quarantined && n.quarantined !== '0001-01-01T00:00:00Z');
+  if (ho && !trouble) {
+    const w = hostingWords(ho, modelName);
+    const why = n.excluded || a.excluded ? 'not a worker (exclude_nodes)' : a.paused ? 'not accepting models' : '';
+    return out({ pill: ho.loading ? 'load' : 'use', square: ho.loading ? 'load' : 'use4', label: 'Hosting', rank: ho.loading ? 2 : 3, hosting: ho, title: w.title,
+      rest: [sep, h('span.mono', w.models), [w.memory, w.work, why].filter(Boolean).map(t => h('span.mut', ' · ' + t))] });
+  }
   if (n.excluded || a.excluded) {
     return out({ pill: 'off', square: 'off', label: 'Switched off' + byWhom(a.excluded_actor), rank: 6,
       title: 'Excluded in the configuration' + (n.excluded_by || a.excluded_by ? ' (exclude_nodes: ' + (n.excluded_by || a.excluded_by) + ')' : '') });
@@ -1036,7 +1047,7 @@ registerView({
       const g = a.group || n.group || '';
       return h('div.sts', { title: z.title },
         h('i', { class: 'sq ' + z.square, 'aria-hidden': 'true' }),
-        z.pill === 'down' ? z.label : STATE_SHORT[z.pill] || z.label,
+        z.pill === 'down' || z.hosting ? z.label : STATE_SHORT[z.pill] || z.label,
         h('span.mut', ' · ' + (g || 'No group') + (n.priority ? ' · tier ' + n.priority : '')));
     }
     function zoneSwitch(st, n) {
@@ -1115,10 +1126,19 @@ registerView({
             dr ? h('div', { 'data-draining': '', style: 'font-size:12px' }, 'Unloads when its requests end, ' + drainText(inst) + '. New requests wait in the queue.') : null),
           dr ? button('Cancel unload', () => undrainAsk(inst.profile), '', { 'data-zp': 'undrain', title: 'Take the unload back: it takes requests again' }) : null,
           button('Force unload', () => askUnload(inst.profile, { zone: id }), 'red', { 'data-zp': 'force' }));
-      } else {
+      } else if (!hostingOf(st, n)) {
         const z = zoneOf(st, n);
         loaded = h('div.zl', { key: 'loaded' }, h('span.mut', 'Nothing is loaded.', z.pill === 'free' && z.label !== 'Free' ? [' ', z.label, z.rest] : null));
       }
+      // the models it hosts (llama-server runs here), each with the host
+      // memory its load log showed; the scheduler's own machine hosts with
+      // no share of the model, so this is all it holds
+      const ho = hostingOf(st, n);
+      const shown = ho ? ho.models.filter(x => !inst || x.profile !== inst.profile || !m || m.role !== 'host') : [];
+      const hosted = shown.map((x, i) => h('div.zl', { key: 'host-' + x.profile, 'data-hosting': x.profile },
+        h('div', { style: 'flex:1;min-width:0' }, h('div.mono', { style: 'font-size:14px', title: x.profile }, modelName(x.profile)),
+          h('div.mut', ['Hosting', x.state === 'starting' ? 'loading' : null, x.mib > 0 ? gb(x.mib) + ' of host memory' : null, ho.note && i === shown.length - 1 ? 'checkpoints and prompt cache ' + ho.note : null]
+            .filter(Boolean).join(' · ')))));
       const w = week && week.id === id ? week : null;
       return [
         h('div.gp-acts', { key: 'ssh' },
@@ -1144,7 +1164,8 @@ registerView({
           link ? h('span.mut.zl1', { 'data-link-at': '', title: 'The last cold load of this zone' + (link.model ? ': ' + link.model : '') }, 'cold load, ', tms(link.at) ? `${dayText(tms(link.at))} ${clock(tms(link.at), false)}` : DASH) : null),
           fact(since ? 'Up, since ' + since : 'Up, last 7 days', h('b', pctText(u ? u.uptime : null)))),
         h('div.dh', { key: 'loaded-h' }, h('h3', 'Loaded now')),
-        loaded,
+        loaded || null,
+        hosted,
         h('div.dh', { key: 'load-h' }, h('h3', 'Load a model')),
         loadPart(id),
         h('div.dh', { key: 'week-h' }, h('h3', 'Last 7 days'),

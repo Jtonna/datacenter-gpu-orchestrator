@@ -9,6 +9,15 @@ package pool
 type ZoneFacts struct {
 	// Member is the node's part in the instance placed on it.
 	Member *MemberFacts `json:"member,omitempty"`
+	// Hosting lists the loaded or loading models whose llama-server runs on
+	// this zone (the scheduler's own machine for host: server, a zone
+	// for host: node), by profile; absent when it hosts none. A zone that
+	// hosts is not switched off, even when exclude_nodes or a pause keeps
+	// it from being a worker. HostingNote is the context checkpoints and
+	// prompt cache those hosts may take there on top (server_host_memory or
+	// node_host_memory's note: "up to N MiB").
+	Hosting     []HostedFacts `json:"hosting,omitempty"`
+	HostingNote string        `json:"hosting_note,omitempty"`
 	// SetAside is why the node is set aside (quarantined) and until when.
 	SetAside *SetAsideFacts `json:"set_aside,omitempty"`
 	// PausedAt and PausedActor: when and by whom the node was paused, from
@@ -76,6 +85,15 @@ type MemberFacts struct {
 	Share    float64 `json:"share"`
 	Host     string  `json:"host"` // server or node
 	HostNode string  `json:"host_node,omitempty"`
+}
+
+// HostedFacts is one model a zone hosts: its profile, the instance's state
+// and the host-side memory its load log showed there (the CPU buffers,
+// rounded MiB; 0 until the load log shows them).
+type HostedFacts struct {
+	Profile       string `json:"profile"`
+	State         string `json:"state"`
+	HostMemoryMiB int    `json:"host_memory_mib"`
 }
 
 // SetAsideFacts is a quarantine: its reason word (preflight_failed,
