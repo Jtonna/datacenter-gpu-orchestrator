@@ -33,7 +33,7 @@ func offHarness(t *testing.T, localExcluded bool, pcFree int) *offHarnessSetup {
 	)
 
 	h.llama("m", 8000, func(p *core.Profile) {
-		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+		p.TTL = ptrDur(0)
 	})
 	return &offHarnessSetup{h: h, view: hostGateView{fakeView: h.view, no: map[core.NodeID]string{}}}
 }
@@ -57,8 +57,7 @@ func (s *offHarnessSetup) hostChoice() *hostChoice {
 	}
 	p := s.h.cfg.Profiles["m"]
 	pl := core.Placement{
-		Nodes:       []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}},
-		TensorSplit: []int{1, 1},
+		Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}},
 	}
 	ch := s.h.c.chooseHost(p, pl, false)
 	return &ch
@@ -241,7 +240,7 @@ func TestHostOff_MultiplePCs_MostRoomWins(t *testing.T) {
 	)
 
 	h.llama("m", 8000, func(p *core.Profile) {
-		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+		p.TTL = ptrDur(0)
 	})
 
 	v := hostGateView{fakeView: h.view, no: map[core.NodeID]string{"a": "no host_launch", "b": "no host_launch"}}
@@ -254,8 +253,7 @@ func TestHostOff_MultiplePCs_MostRoomWins(t *testing.T) {
 
 	p := h.cfg.Profiles["m"]
 	pl := core.Placement{
-		Nodes:       []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}},
-		TensorSplit: []int{1, 1},
+		Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}},
 	}
 	ch := h.c.chooseHost(p, pl, false)
 
@@ -427,7 +425,7 @@ func TestHostOff_PCSharedMemoryCannotHostInputLayer(t *testing.T) {
 	)
 
 	h.llama("m", 8000, func(p *core.Profile) {
-		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+		p.TTL = ptrDur(0)
 	})
 
 	v := hostGateView{fakeView: h.view, no: map[core.NodeID]string{
@@ -439,8 +437,7 @@ func TestHostOff_PCSharedMemoryCannotHostInputLayer(t *testing.T) {
 
 	p := h.cfg.Profiles["m"]
 	pl := core.Placement{
-		Nodes:       []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}},
-		TensorSplit: []int{1, 1},
+		Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}},
 	}
 	ch := h.c.chooseHost(p, pl, false)
 
@@ -472,7 +469,7 @@ func TestHostOff_IgnoreBusyExtraNode(t *testing.T) {
 	}
 
 	h.llama("m", 8000, func(p *core.Profile) {
-		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+		p.TTL = ptrDur(0)
 	})
 
 	// We need a BusyHolder that returns the busy node as held
@@ -489,8 +486,7 @@ func TestHostOff_IgnoreBusyExtraNode(t *testing.T) {
 
 	p := h.cfg.Profiles["m"]
 	pl := core.Placement{
-		Nodes:       []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}},
-		TensorSplit: []int{1, 1},
+		Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}},
 	}
 	ch := h.c.chooseHost(p, pl, false)
 
@@ -529,7 +525,7 @@ func TestHostOff_QWen4Scenario(t *testing.T) {
 
 	// qwen4-35b: 8000 MiB need, input layer 11260 MiB
 	h.llama("qwen4", 8000, func(p *core.Profile) {
-		p.ForceNodes, p.TensorSplit, p.TTL = []string{"console1", "console2"}, []int{1, 1}, ptrDur(0)
+		p.TTL = ptrDur(0)
 	})
 
 	// Consoles cannot host (their input layer unreadable on shared memory,
@@ -547,8 +543,7 @@ func TestHostOff_QWen4Scenario(t *testing.T) {
 
 	p := h.cfg.Profiles["qwen4"]
 	pl := core.Placement{
-		Nodes:       []core.PlacedNode{{ID: "console1", Addr: "192.0.2.2:50052"}, {ID: "console2", Addr: "192.0.2.4:50052"}},
-		TensorSplit: []int{1, 1},
+		Nodes: []core.PlacedNode{{ID: "console1", Addr: "192.0.2.2:50052"}, {ID: "console2", Addr: "192.0.2.4:50052"}},
 	}
 	ch := h.c.chooseHost(p, pl, false)
 
@@ -562,5 +557,91 @@ func TestHostOff_QWen4Scenario(t *testing.T) {
 	// The why should mention that no placed node can host
 	if !strings.Contains(ch.why, "no placed node can host") {
 		t.Fatalf("reason should mention why extra hosts were needed: %s", ch.why)
+	}
+}
+
+// Test: extra host keeps placed workers in placement
+func TestHostOff_ExtraHostKeepsPlacedWorkers(t *testing.T) {
+	s := offHarness(t, true, 45000) // PC has room
+	s.cannotHost("a", "no host_launch")
+	s.cannotHost("b", "no host_launch")
+
+	ch := s.hostChoice()
+	if ch.node != "pc" {
+		t.Fatalf("expected pc to host, got %s", ch.node)
+	}
+	// Check that the placement still has nodes a and b
+	if len(ch.pl.Nodes) != 3 {
+		t.Fatalf("expected 3 nodes in placement (pc, a, b), got %d", len(ch.pl.Nodes))
+	}
+	if ch.pl.Nodes[0].ID != "pc" {
+		t.Fatalf("expected pc first (host), got %s", ch.pl.Nodes[0].ID)
+	}
+	// Find a and b in the remaining nodes
+	aFound, bFound := false, false
+	for _, n := range ch.pl.Nodes[1:] {
+		if n.ID == "a" {
+			aFound = true
+		}
+		if n.ID == "b" {
+			bFound = true
+		}
+	}
+	if !aFound || !bFound {
+		t.Fatal("expected a and b in placement")
+	}
+}
+
+// Test: no placed node + server off = refusal
+func TestHostOff_NoPlacedNode_ServerOff_Refused(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.cfg.Defaults.AutoHost = true
+	h.c.agents = true
+	h.cfg.ExcludeNodes = []string{"host-1"}
+
+	h.view.set(hostNode(8000))
+	h.llama("m", 8000, func(*core.Profile) {})
+	h.viewChanged()
+	// Populate c.raw from the view
+	h.c.raw = map[core.NodeID]core.Node{}
+	for _, n := range h.view.Nodes() {
+		h.c.raw[n.ID] = n
+	}
+
+	p := h.cfg.Profiles["m"]
+	pl := core.Placement{Nodes: []core.PlacedNode{}}
+	ch := h.c.chooseHost(p, pl, false)
+
+	if ch.node != "" || ch.refused == "" {
+		t.Fatalf("expected refusal, got node=%s refused=%s", ch.node, ch.refused)
+	}
+}
+
+// Test: placement uses local node + server off = refusal
+func TestHostOff_LocalNodeInPlacement_ServerOff_Refused(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.cfg.Defaults.AutoHost = true
+	h.c.agents = true
+	h.cfg.ExcludeNodes = []string{"host-1"}
+
+	h.view.set(hostNode(8000), ps5("a", 2, 15000))
+	h.llama("m", 8000, func(*core.Profile) {})
+	h.viewChanged()
+	// Populate c.raw from the view
+	h.c.raw = map[core.NodeID]core.Node{}
+	for _, n := range h.view.Nodes() {
+		h.c.raw[n.ID] = n
+	}
+
+	p := h.cfg.Profiles["m"]
+	pl := core.Placement{
+		Nodes: []core.PlacedNode{{ID: "host-1", Addr: "127.0.0.1:50052", Local: true}},
+	}
+	ch := h.c.chooseHost(p, pl, false)
+
+	if ch.node != "" || ch.refused == "" {
+		t.Fatalf("expected refusal, got node=%s refused=%s", ch.node, ch.refused)
 	}
 }

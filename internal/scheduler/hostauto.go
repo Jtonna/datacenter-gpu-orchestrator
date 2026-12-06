@@ -69,6 +69,9 @@ type hostChoice struct {
 	// room is what remains on the host node after its share, the host
 	// process and the margin (MiB); overhead is the host process's figure.
 	room, overhead int
+	// refused is non-empty when the server is off and cannot host (the load
+	// must not start, the request waits).
+	refused string
 }
 
 // hostedCopy is p hosted on node id: the profile an auto-hosted instance
@@ -114,7 +117,14 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 	if !c.autoHost(p) {
 		return out
 	}
+	refuse := func(why string) hostChoice {
+		out.refused = why
+		return out
+	}
 	server := func(why string) hostChoice {
+		if c.serverOff() {
+			return refuse("server is off and cannot host: " + why)
+		}
 		out.why = "hosted on " + c.serverName() + ": " + why
 		return out
 	}
@@ -147,7 +157,7 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 		c.reserveGate(p, pl, nil) // the gate's mark is the server-hosted placement again (checkGated)
 	}
 	// No placed node can host: try extra (non-placed) online idle nodes.
-	extra, extraReasons := c.extraHosts(p, pl, nots)
+	extra, extraReasons := c.extraHosts(p, pl, nots, gate)
 	if extra != nil {
 		return hostChoice{prof: extra.prof, pl: extra.pl, node: extra.id, room: extra.room, overhead: extra.overhead,
 			why: fmt.Sprintf("hosted on %s: no placed node can host (%s); it keeps %d MiB", c.nodeName(extra.id), strings.Join(extraReasons, "; "), extra.room)}
@@ -158,6 +168,7 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 	}
 	// Server is off and nothing fits: refuse (do not fall back to the server).
 	out.why = "none of the placed nodes or extra hosts can host: " + strings.Join(extraReasons, "; ")
+	out.refused = out.why
 	return out
 }
 
@@ -228,12 +239,12 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 // outside pl that pass CanHost and have room for p's host process. It
 // returns the best candidate (most room) and reasons why each node was
 // rejected. The reasons already include nots (why placed nodes failed).
-func (c *schedCore) extraHosts(p *core.Profile, pl core.Placement, nots []string) (*hostCand, []string) {
+func (c *schedCore) extraHosts(p *core.Profile, pl core.Placement, nots []string, gate bool) (*hostCand, []string) {
 	placed := make(map[core.NodeID]bool, len(pl.Nodes))
 	for _, pn := range pl.Nodes {
 		placed[pn.ID] = true
 	}
-	extraCands, reasons := c.extraHostCands(p, pl, placed, nots)
+	extraCands, reasons := c.extraHostCands(p, pl, placed, nots, gate)
 	if extraCands == nil {
 		return nil, reasons
 	}
@@ -245,7 +256,7 @@ func (c *schedCore) extraHosts(p *core.Profile, pl core.Placement, nots []string
 // extraHostCands returns the best candidate from online idle nodes outside
 // placement and its reasons. reasons includes nots (why placed nodes failed).
 func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
-	placed map[core.NodeID]bool, nots []string) ([]hostCand, []string) {
+	placed map[core.NodeID]bool, nots []string, gate bool) ([]hostCand, []string) {
 	var cands []hostCand
 	var reasons []string
 	// Copy placed-node reasons so the refusal lists everything.
@@ -286,9 +297,17 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 			reasons = append(reasons, fmt.Sprintf("%s cannot host (%s)", c.nodeName(n.ID), w))
 			continue
 		}
-		// Check if the node has room for the host process.
-		// Build a placement with just this node as host.
-		q := core.Placement{Nodes: []core.PlacedNode{{ID: n.ID, Addr: n.Addr, Local: n.Local}}}
+		// A profile's forced split has no weight for an added node: no
+		// extra host then. A split from the budgets is worked out again.
+		if len(p.TensorSplit) > 0 {
+			reasons = append(reasons, fmt.Sprintf("%s: forced split present, extra host not offered", c.nodeName(n.ID)))
+			continue
+		}
+		q := pl
+		q.TensorSplit = nil
+		q.Nodes = make([]core.PlacedNode, 0, len(pl.Nodes)+1)
+		q.Nodes = append(q.Nodes, core.PlacedNode{ID: n.ID, Addr: n.Addr, Local: n.Local})
+		q.Nodes = append(q.Nodes, pl.Nodes...)
 		hp := c.hostedCopy(p, n.ID)
 		q.Host = n.ID
 		q.HostReserveMiB = c.hostOverhead(hp, q, n.ID)
@@ -299,8 +318,18 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 		}
 		r := rows[0]
 		if r.RemainsMiB < 0 {
-			reasons = append(reasons, fmt.Sprintf("%s has no room (%d MiB short)", c.nodeName(n.ID), -r.RemainsMiB))
+			reasons = append(reasons, fmt.Sprintf("%s has no room for host (short by %d MiB)", c.nodeName(n.ID), -r.RemainsMiB))
 			continue
+		}
+		if w, short := shortWorker(rows[1:]); short > 0 {
+			reasons = append(reasons, fmt.Sprintf("%s as host leaves %s short by %d MiB", c.nodeName(n.ID), w, short))
+			continue
+		}
+		if gate {
+			if why := c.reserveGate(hp, q, nil); why != "" {
+				reasons = append(reasons, fmt.Sprintf("%s: %s", c.nodeName(n.ID), why))
+				continue
+			}
 		}
 		cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
 	}
@@ -330,6 +359,9 @@ func (c *schedCore) isIdle(id core.NodeID) bool {
 // hostChoiceWhy is ch.why in words, naming the input-layer error when a
 // node was kept from hosting because its input layer could not be read.
 func (c *schedCore) hostChoiceWhy(ch hostChoice) string {
+	if ch.refused != "" {
+		return ch.refused
+	}
 	if ch.inputErr == nil {
 		return ch.why
 	}
