@@ -193,10 +193,10 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 // hostCand is one placed node that can host p, with the placement it would
 // run on (the node first) and the hosted copy's room figures.
 type hostCand struct {
-	pl             core.Placement
-	prof           *core.Profile
-	id             core.NodeID
-	room, overhead int
+	pl               core.Placement
+	prof             *core.Profile
+	id               core.NodeID
+	room, overhead   int
 	ramRoom, gpuRoom int // for sorting discrete-GPU hosts: RAM room first, GPU tie-break
 }
 
@@ -370,11 +370,24 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 		}
 		q := pl
 		q.TensorSplit = nil
+		node, _ := c.node(n.ID)
 		q.Nodes = make([]core.PlacedNode, 0, len(pl.Nodes)+1)
-		q.Nodes = append(q.Nodes, core.PlacedNode{ID: n.ID, Addr: n.Addr, Local: n.Local})
-		q.Nodes = append(q.Nodes, pl.Nodes...)
+		q.Nodes = append(q.Nodes, core.PlacedNode{ID: n.ID, Addr: n.Addr, Local: n.Local, BudgetMiB: c.liveBudget(n.ID, node)})
+		// The split is worked out again from the budgets, so every node is
+		// weighed on the same live figure as the added host: a placed node's
+		// budget may be unset or stale, and a steady split weight
+		// (SplitMiB) cannot be mixed with the added node's budget.
+		for _, pn := range pl.Nodes {
+			pn.SplitMiB = 0
+			if wn, ok := c.node(pn.ID); ok {
+				pn.BudgetMiB = c.liveBudget(pn.ID, wn)
+			}
+			q.Nodes = append(q.Nodes, pn)
+		}
 		hp := c.hostedCopy(p, n.ID)
 		q.Host = n.ID
+		// the host's weight is its budget less this (instance.hostReserved),
+		// so its layers and the host process fit together
 		q.HostReserveMiB = c.hostOverhead(hp, q, n.ID)
 		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
 		if !ok {
@@ -399,7 +412,6 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 		// Discrete-GPU hosts also need system RAM for the input layer and
 		// host reserve (checkpoints/prompt cache).  When no sizer, fall
 		// back to the GPU-based room the row reports.
-		node, _ := c.node(n.ID)
 		if !node.SharedMemory {
 			if s, ok := c.needs.(HostInputSizer); ok {
 				in, err := s.HostInputMiB(p)

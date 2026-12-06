@@ -890,3 +890,74 @@ func TestHostOff_LocalNodeInPlacement_ServerOff_Refused(t *testing.T) {
 		t.Fatalf("expected refusal, got node=%s refused=%s", ch.node, ch.refused)
 	}
 }
+
+// Test: added PC host must shrink placed workers' shares, not leave them short
+// Scenario: two PS5 consoles placed, each nearly full with their share.
+// Adding a PC host should give the PC its own share and shrink each console
+// to 1/3 instead of 1/2. Workers should not end up short.
+func TestHostOff_ExtraHostShrinkesPlacedWorkers(t *testing.T) {
+	t.Helper()
+	h := newHarness(t)
+	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.cfg.Defaults.AutoHost = true
+	h.c.agents = true
+	h.cfg.ExcludeNodes = []string{"server-a"}
+
+	// Two consoles with ~15 GB free each, nearly full with their placement share
+	h.view.set(
+		core.Node{ID: "server-a", Hostname: "server-a", Local: true, Online: true,
+			TotalMiB: 80000, FreeMiB: 50000, Priority: 3, HeadroomMiB: 2000, SharedMemory: true, LinkMBs: 11},
+		ps5("ps5-a", 2, 14000), // 14 GB free (nearly full after 2-node split)
+		ps5("ps5-b", 4, 14000), // 14 GB free
+		core.Node{ID: "pc-a", Hostname: "pc-a", Online: true, Addr: "192.0.2.10:50052",
+			TotalMiB: 46000, FreeMiB: 7000, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11,
+			MemAvailableMiB: 45000, MemAvailableAvgMiB: 45000, MemAvailableAvgKnown: true},
+	)
+
+	// Llama profile: unforced, needs ~8000 MiB total for 2 devices
+	h.llama("llama", 8000, func(p *core.Profile) {
+		p.TTL = ptrDur(0)
+	})
+
+	// Consoles cannot host (no host_launch)
+	v := hostGateView{fakeView: h.view, no: map[core.NodeID]string{
+		"ps5-a": "no host_launch",
+		"ps5-b": "no host_launch",
+	}}
+	h.c.view = v
+	h.c.raw = map[core.NodeID]core.Node{}
+	for _, n := range v.Nodes() {
+		h.c.raw[n.ID] = n
+	}
+
+	p := h.cfg.Profiles["llama"]
+	pl := core.Placement{
+		Nodes: []core.PlacedNode{{ID: "ps5-a", Addr: "192.0.2.2:50052"}, {ID: "ps5-b", Addr: "192.0.2.4:50052"}},
+	}
+	ch := h.c.chooseHost(p, pl, false)
+
+	if ch.node != "pc-a" {
+		t.Fatalf("expected pc-a to host, got %s (why: %s)", ch.node, ch.why)
+	}
+
+	// Check that the new placement has 3 nodes: pc-a as host, then ps5-a and ps5-b
+	if len(ch.pl.Nodes) != 3 {
+		t.Fatalf("expected 3 nodes in placement (pc-a, ps5-a, ps5-b), got %d", len(ch.pl.Nodes))
+	}
+	if ch.pl.Nodes[0].ID != "pc-a" {
+		t.Fatalf("expected pc-a first (host), got %s", ch.pl.Nodes[0].ID)
+	}
+
+	// Most importantly: check that no row has negative RemainsMiB
+	// (which would mean the placement is broken)
+	rows, ok := h.c.memoryRows(ch.prof, ch.pl, map[string]bool{p.Name: true})
+	if !ok {
+		t.Fatal("memoryRows returned false (need unknown)")
+	}
+	for _, r := range rows {
+		if r.RemainsMiB < 0 {
+			t.Fatalf("node %s has negative RemainsMiB: %d (this means the host shrinks workers too much)", r.Node, r.RemainsMiB)
+		}
+	}
+}
