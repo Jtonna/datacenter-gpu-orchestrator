@@ -282,6 +282,10 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 				continue
 			}
 		}
+		if w, err := c.inputHostErr(p, n.ID); err != nil {
+			reasons = append(reasons, fmt.Sprintf("%s cannot host (%s)", c.nodeName(n.ID), w))
+			continue
+		}
 		// Check if the node has room for the host process.
 		// Build a placement with just this node as host.
 		q := core.Placement{Nodes: []core.PlacedNode{{ID: n.ID, Addr: n.Addr, Local: n.Local}}}
