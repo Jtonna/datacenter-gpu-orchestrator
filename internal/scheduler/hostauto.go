@@ -146,7 +146,19 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 	if gate && len(cands) > 0 {
 		c.reserveGate(p, pl, nil) // the gate's mark is the server-hosted placement again (checkGated)
 	}
-	return server("no placed node can host: " + strings.Join(nots, "; "))
+	// No placed node can host: try extra (non-placed) online idle nodes.
+	extra, extraReasons := c.extraHosts(p, pl, nots)
+	if extra != nil {
+		return hostChoice{prof: extra.prof, pl: extra.pl, node: extra.id, room: extra.room, overhead: extra.overhead,
+			why: fmt.Sprintf("hosted on %s: no placed node can host (%s); it keeps %d MiB", c.nodeName(extra.id), strings.Join(extraReasons, "; "), extra.room)}
+	}
+	// No extra host fits. If the server is on, it hosts as before.
+	if !c.serverOff() {
+		return server("no placed node can host: " + strings.Join(extraReasons, "; "))
+	}
+	// Server is off and nothing fits: refuse (do not fall back to the server).
+	out.why = "none of the placed nodes or extra hosts can host: " + strings.Join(extraReasons, "; ")
+	return out
 }
 
 // hostCand is one placed node that can host p, with the placement it would
@@ -210,6 +222,105 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 		cands = append(cands, hostCand{pl: q, prof: hp, id: pn.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
 	}
 	return cands, nots, "", inputErr
+}
+
+// extraHosts looks for online, not switched-off, not paused, idle nodes
+// outside pl that pass CanHost and have room for p's host process. It
+// returns the best candidate (most room) and reasons why each node was
+// rejected. The reasons already include nots (why placed nodes failed).
+func (c *schedCore) extraHosts(p *core.Profile, pl core.Placement, nots []string) (*hostCand, []string) {
+	placed := make(map[core.NodeID]bool, len(pl.Nodes))
+	for _, pn := range pl.Nodes {
+		placed[pn.ID] = true
+	}
+	extraCands, reasons := c.extraHostCands(p, pl, placed, nots)
+	if extraCands == nil {
+		return nil, reasons
+	}
+	// Most room first.
+	slices.SortStableFunc(extraCands, func(a, b hostCand) int { return b.room - a.room })
+	return &extraCands[0], reasons
+}
+
+// extraHostCands returns the best candidate from online idle nodes outside
+// placement and its reasons. reasons includes nots (why placed nodes failed).
+func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
+	placed map[core.NodeID]bool, nots []string) ([]hostCand, []string) {
+	var cands []hostCand
+	var reasons []string
+	// Copy placed-node reasons so the refusal lists everything.
+	if nots != nil {
+		reasons = append(reasons, nots...)
+	}
+	for _, n := range c.raw {
+		if placed[n.ID] || n.Local {
+			continue
+		}
+		if !n.Online {
+			reasons = append(reasons, fmt.Sprintf("%s is not online", c.nodeName(n.ID)))
+			continue
+		}
+		if c.unplaced[n.ID] != "" {
+			reasons = append(reasons, fmt.Sprintf("%s is unplaced (%s)", c.nodeName(n.ID), c.unplaced[n.ID]))
+			continue
+		}
+		if c.excluded(n) {
+			reasons = append(reasons, fmt.Sprintf("%s is excluded", c.nodeName(n.ID)))
+			continue
+		}
+		if c.agentHeld(n.ID) {
+			reasons = append(reasons, fmt.Sprintf("%s is agent-held", c.nodeName(n.ID)))
+			continue
+		}
+		if !c.isIdle(n.ID) {
+			reasons = append(reasons, fmt.Sprintf("%s is busy with another instance", c.nodeName(n.ID)))
+			continue
+		}
+		if g, ok := c.view.(HostGate); ok {
+			if ok, why := g.CanHost(n.ID); !ok {
+				reasons = append(reasons, fmt.Sprintf("%s cannot host (%s)", c.nodeName(n.ID), why))
+				continue
+			}
+		}
+		// Check if the node has room for the host process.
+		// Build a placement with just this node as host.
+		q := core.Placement{Nodes: []core.PlacedNode{{ID: n.ID, Addr: n.Addr, Local: n.Local}}}
+		hp := c.hostedCopy(p, n.ID)
+		q.Host = n.ID
+		q.HostReserveMiB = c.hostOverhead(hp, q, n.ID)
+		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
+		if !ok {
+			reasons = append(reasons, fmt.Sprintf("%s: need unknown, cannot check room", c.nodeName(n.ID)))
+			continue
+		}
+		r := rows[0]
+		if r.RemainsMiB < 0 {
+			reasons = append(reasons, fmt.Sprintf("%s has no room (%d MiB short)", c.nodeName(n.ID), -r.RemainsMiB))
+			continue
+		}
+		cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
+	}
+	return cands, reasons
+}
+
+// isIdle reports whether node id has no running instance.
+func (c *schedCore) isIdle(id core.NodeID) bool {
+	for _, in := range c.insts {
+		if in.prof == nil {
+			continue
+		}
+		// Check if this instance is placed on id.
+		for _, pn := range in.placement.Nodes {
+			if pn.ID == id {
+				return false
+			}
+		}
+		// Also check host.
+		if in.placement.Host == id {
+			return false
+		}
+	}
+	return true
 }
 
 // hostChoiceWhy is ch.why in words, naming the input-layer error when a
