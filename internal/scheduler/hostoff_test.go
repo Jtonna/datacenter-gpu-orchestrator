@@ -7,6 +7,7 @@ import (
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 )
 
 // offHarness builds a harness where the local node (host-1) is excluded.
@@ -616,6 +617,250 @@ func TestHostOff_NoPlacedNode_ServerOff_Refused(t *testing.T) {
 	if ch.node != "" || ch.refused == "" {
 		t.Fatalf("expected refusal, got node=%s refused=%s", ch.node, ch.refused)
 	}
+}
+
+// ---- RAM reservation for discrete-GPU hosts ----
+
+// discreteGPUPC is a discrete-GPU PC node with system RAM info.
+func discreteGPUPC(id string, addr string, totalRAMMiB, freeRAMMiB, gpuFreeMiB int) core.Node {
+	return core.Node{
+		ID: core.NodeID(id), Hostname: id, Online: true, Addr: addr,
+		TotalMiB: gpuFreeMiB, FreeMiB: gpuFreeMiB, Priority: 1,
+		HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11,
+		MemAvailableMiB:      freeRAMMiB,
+		MemAvailableAvgMiB:   freeRAMMiB,
+		MemAvailableAvgKnown: true,
+	}
+}
+
+// qwen4InputSizer provides a fake HostInputSizer that returns 11260 MiB
+// for the qwen4 model (the input layer).
+type qwen4InputSizer struct {
+	mib int
+}
+
+func (s qwen4InputSizer) Need(p *core.Profile) (NeedInfo, error) {
+	return NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 30}, nil
+}
+
+func (s qwen4InputSizer) HostInputMiB(p *core.Profile) (int, error) {
+	if p.Model == "qwen4-35b" {
+		return s.mib, nil
+	}
+	return 0, nil
+}
+
+// Test: pc-a (45 GB RAM) vs pc-b (13 GB RAM) with 11260 MiB input layer.
+// pc-a hosts even if pc-b has slightly more GPU room.
+func TestHostOff_DiscreteGPURAMCharging(t *testing.T) {
+	t.Helper()
+	h := newHarness(t)
+	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.cfg.Defaults.AutoHost = true
+	h.c.agents = true
+	h.cfg.ExcludeNodes = []string{"server-a"}
+
+	h.view.set(
+		core.Node{ID: "server-a", Hostname: "server-a", Local: true, Online: true,
+			TotalMiB: 80000, FreeMiB: 50000, Priority: 3, HeadroomMiB: 2000, SharedMemory: true, LinkMBs: 11},
+		ps5("console1", 2, 15000),
+		ps5("console2", 4, 15000),
+		// pc-a: 45 GB RAM, 7800 MiB GPU
+		discreteGPUPC("pc-a", "192.0.2.10:50052", 46000, 45000, 7800),
+		// pc-b: 13 GB RAM, 7900 MiB GPU (slightly more GPU room but not enough RAM)
+		discreteGPUPC("pc-b", "192.0.2.11:50052", 14000, 13000, 7900),
+	)
+
+	h.llama("qwen4-35b", 8000, func(p *core.Profile) {
+		p.Model, p.TTL = "qwen4-35b", ptrDur(0)
+	})
+
+	h.c.needs = qwen4InputSizer{mib: 11260}
+
+	v := hostGateView{fakeView: h.view, no: map[core.NodeID]string{
+		"console1": "no host_launch",
+		"console2": "no host_launch",
+	}}
+	h.c.view = v
+	h.c.raw = map[core.NodeID]core.Node{}
+	for _, n := range v.Nodes() {
+		h.c.raw[n.ID] = n
+	}
+
+	p := h.cfg.Profiles["qwen4-35b"]
+	pl := core.Placement{
+		Nodes: []core.PlacedNode{{ID: "console1", Addr: "192.0.2.2:50052"}, {ID: "console2", Addr: "192.0.2.4:50052"}},
+	}
+	ch := h.c.chooseHost(p, pl, false)
+
+	// pc-a should host (45000 - 15356 = 29644 room) vs pc-b (13000 - 15356 < 0, cannot host)
+	if ch.node != "pc-a" {
+		t.Fatalf("expected pc-a to host, got %s (why: %s)", ch.node, ch.why)
+	}
+	if !strings.Contains(ch.why, "pc-a") {
+		t.Fatalf("reason should mention pc-a: %s", ch.why)
+	}
+	if !strings.Contains(ch.why, "no placed node can host") {
+		t.Fatalf("reason should mention why extra hosts were needed: %s", ch.why)
+	}
+}
+
+// Test: pc-b alone with 13 GB RAM cannot host (needs 11260 + 4096 = 15356 MiB).
+func TestHostOff_DiscreteGPUTooLittleRAM(t *testing.T) {
+	t.Helper()
+	h := newHarness(t)
+	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.cfg.Defaults.AutoHost = true
+	h.c.agents = true
+	h.cfg.ExcludeNodes = []string{"server-a"}
+
+	h.view.set(
+		core.Node{ID: "server-a", Hostname: "server-a", Local: true, Online: true,
+			TotalMiB: 80000, FreeMiB: 50000, Priority: 3, HeadroomMiB: 2000, SharedMemory: true, LinkMBs: 11},
+		ps5("console1", 2, 15000),
+		ps5("console2", 4, 15000),
+		// pc-b: 13 GB RAM, 7900 MiB GPU (not enough for input layer + reserve)
+		discreteGPUPC("pc-b", "192.0.2.11:50052", 14000, 13000, 7900),
+	)
+
+	h.llama("qwen4-35b", 8000, func(p *core.Profile) {
+		p.Model, p.TTL = "qwen4-35b", ptrDur(0)
+	})
+
+	h.c.needs = qwen4InputSizer{mib: 11260}
+
+	v := hostGateView{fakeView: h.view, no: map[core.NodeID]string{
+		"console1": "no host_launch",
+		"console2": "no host_launch",
+	}}
+	h.c.view = v
+	h.c.raw = map[core.NodeID]core.Node{}
+	for _, n := range v.Nodes() {
+		h.c.raw[n.ID] = n
+	}
+
+	p := h.cfg.Profiles["qwen4-35b"]
+	pl := core.Placement{
+		Nodes: []core.PlacedNode{{ID: "console1", Addr: "192.0.2.2:50052"}, {ID: "console2", Addr: "192.0.2.4:50052"}},
+	}
+	ch := h.c.chooseHost(p, pl, false)
+
+	// pc-b cannot host: 13000 < 15356 (needs RAM for input layer + reserve)
+	if ch.node != "" {
+		t.Fatalf("expected no host (refusal), got %s (why: %s)", ch.node, ch.why)
+	}
+	if ch.refused == "" {
+		t.Fatalf("expected a refusal reason, got empty refused")
+	}
+	if !strings.Contains(ch.why, "pc-b") {
+		t.Fatalf("refusal should mention pc-b: %s", ch.why)
+	}
+	if !strings.Contains(ch.why, "MiB") {
+		t.Fatalf("refusal should mention memory figures: %s", ch.why)
+	}
+}
+
+// Test: unknown RAM (MemAvailableMiB == 0) -> cannot host.
+func TestHostOff_DiscreteGPUUnknownRAM(t *testing.T) {
+	t.Helper()
+	h := newHarness(t)
+	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.cfg.Defaults.AutoHost = true
+	h.c.agents = true
+	h.cfg.ExcludeNodes = []string{"server-a"}
+
+	h.view.set(
+		core.Node{ID: "server-a", Hostname: "server-a", Local: true, Online: true,
+			TotalMiB: 80000, FreeMiB: 50000, Priority: 3, HeadroomMiB: 2000, SharedMemory: true, LinkMBs: 11},
+		ps5("console1", 2, 15000),
+		ps5("console2", 4, 15000),
+		// pc-a: no MemAvailableMiB (0) -> unknown RAM
+		discreteGPUPC("pc-a", "192.0.2.10:50052", 46000, 0, 7800),
+	)
+
+	h.llama("qwen4-35b", 8000, func(p *core.Profile) {
+		p.Model, p.TTL = "qwen4-35b", ptrDur(0)
+	})
+
+	h.c.needs = qwen4InputSizer{mib: 11260}
+
+	v := hostGateView{fakeView: h.view, no: map[core.NodeID]string{
+		"console1": "no host_launch",
+		"console2": "no host_launch",
+	}}
+	h.c.view = v
+	h.c.raw = map[core.NodeID]core.Node{}
+	for _, n := range v.Nodes() {
+		h.c.raw[n.ID] = n
+	}
+
+	p := h.cfg.Profiles["qwen4-35b"]
+	pl := core.Placement{
+		Nodes: []core.PlacedNode{{ID: "console1", Addr: "192.0.2.2:50052"}, {ID: "console2", Addr: "192.0.2.4:50052"}},
+	}
+	ch := h.c.chooseHost(p, pl, false)
+
+	// pc-a cannot host: MemAvailableMiB == 0 means unknown RAM
+	if ch.node != "" {
+		t.Fatalf("expected no host (refusal), got %s (why: %s)", ch.node, ch.why)
+	}
+	if ch.refused == "" {
+		t.Fatalf("expected a refusal reason, got empty refused")
+	}
+	if !strings.Contains(ch.why, "pc-a") {
+		t.Fatalf("refusal should mention pc-a: %s", ch.why)
+	}
+}
+
+// ---- placed discrete-GPU nodes also get RAM checks ----
+
+// Test: a placed discrete-GPU node with insufficient RAM is excluded.
+func TestHostCands_DiscreteGPUInsufficientRAM(t *testing.T) {
+	t.Helper()
+	h := newHarness(t)
+	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.cfg.Defaults.AutoHost = true
+	h.c.agents = true
+
+	h.view.set(
+		discreteGPUPC("pc-a", "192.0.2.10:50052", 46000, 45000, 7800),
+		discreteGPUPC("pc-b", "192.0.2.11:50052", 14000, 13000, 7900), // not enough RAM
+	)
+
+	h.llama("qwen4-35b", 8000, func(p *core.Profile) {
+		p.Model, p.TTL = "qwen4-35b", ptrDur(0)
+	})
+
+	h.c.needs = qwen4InputSizer{mib: 11260}
+
+	h.c.view = hostGateView{fakeView: h.view, no: map[core.NodeID]string{}}
+	// Populate c.raw from the view (chooseHost accesses c.raw).
+	h.c.raw = map[core.NodeID]core.Node{}
+	for _, n := range h.c.view.Nodes() {
+		h.c.raw[n.ID] = n
+	}
+
+	p := h.cfg.Profiles["qwen4-35b"]
+	pl := core.Placement{
+		Nodes: []core.PlacedNode{{ID: "pc-a", Addr: "192.0.2.10:50052"}, {ID: "pc-b", Addr: "192.0.2.11:50052"}},
+	}
+	ch := h.c.chooseHost(p, pl, false)
+
+	// pc-a should be the host (has room), pc-b should be rejected for RAM
+	if ch.node != "pc-a" {
+		t.Fatalf("expected pc-a to host, got %s (why: %s)", ch.node, ch.why)
+	}
+	if !strings.Contains(ch.why, "pc-a") {
+		t.Fatalf("reason should mention pc-a: %s", ch.why)
+	}
+	// pc-b's rejection is captured in the hostCands nots list;
+	// when a host is chosen from hostCands the why does not list the rejects,
+	// so we only check that pc-a is selected (the test proves pc-b was
+	// rejected because only pc-a passed the RAM check).
 }
 
 // Test: placement uses local node + server off = refusal

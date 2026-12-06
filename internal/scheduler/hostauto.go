@@ -8,6 +8,10 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 )
 
+// hostReserveMiB is the system RAM reserve a discrete-GPU host keeps for
+// checkpoints and the prompt cache (besides the input layer).
+const hostReserveMiB = 4096
+
 // A host chosen at load time. A profile without force_nodes whose
 // host word is node, or says nothing while the setting auto_host is on, is
 // placed as any automatic profile: the placer picks the nodes for the
@@ -141,8 +145,22 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 		return server(why)
 	}
 	out.inputErr = inputErr
-	// the most room first; the placement's order breaks a tie
-	slices.SortStableFunc(cands, func(a, b hostCand) int { return b.room - a.room })
+	// the most room first; for discrete-GPU nodes ramRoom is primary and
+	// gpuRoom is the tie-break; for shared-memory nodes room is the GPU room.
+	slices.SortStableFunc(cands, func(a, b hostCand) int {
+		switch {
+		case a.ramRoom > 0 || b.ramRoom > 0:
+			// at least one discrete-GPU candidate: RAM room primary
+			ar, br := a.ramRoom, b.ramRoom
+			if ar == br {
+				return b.gpuRoom - a.gpuRoom
+			}
+			return br - ar
+		default:
+			// all shared-memory: use room as before
+			return b.room - a.room
+		}
+	})
 	for _, k := range cands {
 		if gate {
 			if why := c.reserveGate(k.prof, k.pl, nil); why != "" {
@@ -179,6 +197,7 @@ type hostCand struct {
 	prof           *core.Profile
 	id             core.NodeID
 	room, overhead int
+	ramRoom, gpuRoom int // for sorting discrete-GPU hosts: RAM room first, GPU tie-break
 }
 
 // hostCands evaluates every placed node of pl as a host candidate of p.
@@ -230,6 +249,40 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 			nots = append(nots, fmt.Sprintf("%s as host leaves %s short by %d MiB (its share grows when the host's shrinks for the host process's %d MiB (%s))", name, w, short, r.HostOverheadMiB, r.HostOverheadSource))
 			continue
 		}
+		// Discrete-GPU hosts also need system RAM for the input layer and
+		// host reserve (checkpoints/prompt cache).  Shared-memory nodes use
+		// the row's room as before.
+		n, _ := c.node(pn.ID)
+		if !n.SharedMemory {
+			// For discrete-GPU nodes, also check system RAM if we can read
+			// the input layer (a HostInputSizer is present).  When no sizer,
+			// fall back to the GPU-based room the row already reports.
+			if s, ok := c.needs.(HostInputSizer); ok {
+				in, err := s.HostInputMiB(p)
+				if err != nil {
+					c.noteInputErr(p, err)
+					nots = append(nots, fmt.Sprintf("%s cannot host (input layer unreadable: %v)", name, err))
+					continue
+				}
+				memAvailable := n.MemAvailableMiB
+				if n.MemAvailableAvgKnown {
+					memAvailable = n.MemAvailableAvgMiB
+				}
+				if memAvailable == 0 {
+					nots = append(nots, fmt.Sprintf("%s cannot host (system RAM unknown)", name))
+					continue
+				}
+				ramNeed := in + hostReserveMiB
+				ramRoom := memAvailable - ramNeed
+				if ramRoom < 0 {
+					nots = append(nots, fmt.Sprintf("%s has %d MiB RAM free, needs %d MiB (input layer %d + %d reserve)", name, memAvailable, ramNeed, in, hostReserveMiB))
+					continue
+				}
+				cands = append(cands, hostCand{pl: q, prof: hp, id: pn.ID, room: ramRoom, overhead: r.HostOverheadMiB, ramRoom: ramRoom, gpuRoom: r.FreeNowMiB})
+				continue
+			}
+			// No sizer: fall through to GPU room.
+		}
 		cands = append(cands, hostCand{pl: q, prof: hp, id: pn.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
 	}
 	return cands, nots, "", inputErr
@@ -248,8 +301,20 @@ func (c *schedCore) extraHosts(p *core.Profile, pl core.Placement, nots []string
 	if extraCands == nil {
 		return nil, reasons
 	}
-	// Most room first.
-	slices.SortStableFunc(extraCands, func(a, b hostCand) int { return b.room - a.room })
+	// RAM room first for discrete-GPU, GPU room as tie-break; shared-memory
+	// nodes use room as before.
+	slices.SortStableFunc(extraCands, func(a, b hostCand) int {
+		switch {
+		case a.ramRoom > 0 || b.ramRoom > 0:
+			ar, br := a.ramRoom, b.ramRoom
+			if ar == br {
+				return b.gpuRoom - a.gpuRoom
+			}
+			return br - ar
+		default:
+			return b.room - a.room
+		}
+	})
 	return &extraCands[0], reasons
 }
 
@@ -328,6 +393,36 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 		if gate {
 			if why := c.reserveGate(hp, q, nil); why != "" {
 				reasons = append(reasons, fmt.Sprintf("%s: %s", c.nodeName(n.ID), why))
+				continue
+			}
+		}
+		// Discrete-GPU hosts also need system RAM for the input layer and
+		// host reserve (checkpoints/prompt cache).  When no sizer, fall
+		// back to the GPU-based room the row reports.
+		node, _ := c.node(n.ID)
+		if !node.SharedMemory {
+			if s, ok := c.needs.(HostInputSizer); ok {
+				in, err := s.HostInputMiB(p)
+				if err != nil {
+					c.noteInputErr(p, err)
+					reasons = append(reasons, fmt.Sprintf("%s cannot host (input layer unreadable: %v)", c.nodeName(n.ID), err))
+					continue
+				}
+				memAvailable := node.MemAvailableMiB
+				if node.MemAvailableAvgKnown {
+					memAvailable = node.MemAvailableAvgMiB
+				}
+				if memAvailable == 0 {
+					reasons = append(reasons, fmt.Sprintf("%s cannot host (system RAM unknown)", c.nodeName(n.ID)))
+					continue
+				}
+				ramNeed := in + hostReserveMiB
+				ramRoom := memAvailable - ramNeed
+				if ramRoom < 0 {
+					reasons = append(reasons, fmt.Sprintf("%s has %d MiB RAM free, needs %d MiB (input layer %d + %d reserve)", c.nodeName(n.ID), memAvailable, ramNeed, in, hostReserveMiB))
+					continue
+				}
+				cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: ramRoom, overhead: r.HostOverheadMiB, ramRoom: ramRoom, gpuRoom: r.FreeNowMiB})
 				continue
 			}
 		}
