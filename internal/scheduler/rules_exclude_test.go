@@ -111,9 +111,6 @@ func TestExclude_PlanDoesNotEvictOntoExcludedNode(t *testing.T) {
 func TestExclude_LocalNodeNeverUsed(t *testing.T) {
 	h := newHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000))
 	h.cfg.ExcludeNodes = []string{"host-1"}
-	h.llama("m", 6000)
-	h.ready("m")
-	h.wantNodes("m", "a")
 	h.command("whisper", 1000)
 	w := h.request("whisper") // command profiles run on the local node only
 	e := h.failed(w, http.StatusServiceUnavailable, ReasonNodeExcluded)

@@ -42,6 +42,16 @@ func (c *schedCore) serverOff() bool {
 // or free node fits). It returns chooseHost(p, pl, false).refused when
 // c.autoHost(p) is true, or "" otherwise.
 func (c *schedCore) hostWaits(p *core.Profile, pl core.Placement) string {
+	// host: server profiles that would be server-hosted: refuse when off.
+	if p != nil && !c.autoHost(p) && serverHosted(p, pl) && c.serverOff() {
+		return c.serverName() + " is switched off"
+	}
+	// Placement uses the local node: refuse when the server is off.
+	for _, n := range pl.Nodes {
+		if n.Local && c.serverOff() {
+			return c.serverName() + " is switched off"
+		}
+	}
 	if !c.autoHost(p) {
 		return ""
 	}

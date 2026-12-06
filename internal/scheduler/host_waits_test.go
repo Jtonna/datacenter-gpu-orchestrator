@@ -283,6 +283,151 @@ func TestHostWaits_TimeoutWhileWaiting(t *testing.T) {
 	}
 }
 
+// ---- host: server profile when the server is off ----
+
+// host: server profile with server off -> hostWaits returns "switched off",
+// the queue does not start it, and the dry plan says queue.
+func TestHostWaits_ServerOff_HostServer_Waits(t *testing.T) {
+	t.Helper()
+	h := hostWaitsHarness(t)
+	h.autoProbe, h.autoStart, h.autoExit, h.autoFetch = false, false, false, false
+
+	// Create a profile with HostWord == HostServer (the "bench-*" / "p-*"
+	// style: explicitly host: server).
+	h.llama("bench", 8000, func(p *core.Profile) {
+		p.HostWord = core.HostServer
+		p.TTL = ptrDur(0)
+	})
+
+	// Directly call hostWaits on that profile with the placement that
+	// would put it on the scheduler's machine (server-hosted).
+	p := h.cfg.Profiles["bench"]
+	pl := core.Placement{
+		Nodes: []core.PlacedNode{},
+	}
+	why := h.c.hostWaits(p, pl)
+	if why == "" {
+		t.Fatalf("hostWaits should return a reason when server is off and host: server, got empty")
+	}
+	if !strings.Contains(why, "switched off") {
+		t.Fatalf("hostWaits reason should mention switched off: %s", why)
+	}
+
+	// The queue should not start it.
+	w := h.request("bench")
+	if w == nil {
+		t.Fatalf("no waiter for bench")
+	}
+	// The request should be pending (held in queue), not answered.
+	h.pending(w)
+
+	// Verify the entry is held by host_waits.
+	e := h.entry("bench")
+	if e.held.rule != heldHostWaits {
+		t.Fatalf("held rule = %q, want %q", e.held.rule, heldHostWaits)
+	}
+	if !strings.Contains(e.held.text, "switched off") {
+		t.Fatalf("held text should mention switched off: %s", e.held.text)
+	}
+}
+
+// host: server profile with server on -> hostWaits returns "", the queue
+// starts it on the scheduler's machine.
+func TestHostWaits_ServerOn_HostServer_Starts(t *testing.T) {
+	t.Helper()
+	h := newHarness(t).nodes(
+		hostNode(8000),
+		ps5("a", 2, 15000),
+		ps5("b", 4, 15000),
+	)
+	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.cfg.Defaults.AutoHost = true
+	h.c.agents = true
+	h.c.raw = map[core.NodeID]core.Node{}
+	for _, n := range h.view.Nodes() {
+		h.c.raw[n.ID] = n
+	}
+	h.c.view = hostGateView{fakeView: h.view, no: map[core.NodeID]string{}}
+
+	h.llama("bench", 8000, func(p *core.Profile) {
+		p.HostWord = core.HostServer
+		p.TTL = ptrDur(0)
+	})
+	h.autoProbe, h.autoStart, h.autoExit, h.autoFetch = false, false, false, false
+
+	// hostWaits should return "" because the server is on.
+	p := h.cfg.Profiles["bench"]
+	pl := core.Placement{Nodes: []core.PlacedNode{}}
+	why := h.c.hostWaits(p, pl)
+	if why != "" {
+		t.Fatalf("hostWaits should return empty when server is on, got %q", why)
+	}
+
+	// The queue should start it on the scheduler's machine. For a host: server
+	// profile the workers are placed by the placer (on available consoles),
+	// and the host process runs on the scheduler's machine (Host is "").
+	w := h.request("bench")
+	h.pending(w)
+	in := h.c.insts["bench"]
+	if in == nil {
+		t.Fatalf("no instance for bench")
+	}
+	// For a host: server profile the host process runs on the scheduler's
+	// machine (Host is ""), but the workers can be on consoles.
+	if in.placement.Host != "" {
+		t.Fatalf("host = %q, want empty (server-hosted)", in.placement.Host)
+	}
+	// The instance should be in the workers phase (agents mode).
+	if in.phase != phWorkers {
+		t.Fatalf("phase = %v, want %v", in.phase, phWorkers)
+	}
+}
+
+// Auto-hosted profile is unaffected: it goes through chooseHost which
+// handles the server-off case when no alternative node can host.
+func TestHostWaits_AutoHost_Unaffected(t *testing.T) {
+	t.Helper()
+	h := hostWaitsHarness(t)
+	// Server is off (host-1 excluded). The profile "m" is auto-host.
+	p := h.cfg.Profiles["m"]
+	pl := core.Placement{Nodes: []core.PlacedNode{}}
+	// hostWaits delegates to chooseHost.refused for auto-hosted profiles.
+	why := h.c.hostWaits(p, pl)
+	// chooseHost returns refused when the server is off and nothing else fits.
+	if why == "" {
+		t.Fatalf("hostWaits should return a reason for auto-host when nothing fits")
+	}
+	if !strings.Contains(why, "server is off") {
+		t.Fatalf("reason should mention server off: %s", why)
+	}
+}
+
+// Placement with a Local node in it while server off -> hostWaits returns
+// the refusal.
+func TestHostWaits_LocalNodeInPlacement_ServerOff(t *testing.T) {
+	t.Helper()
+	h := hostWaitsHarness(t)
+	h.cfg.Defaults.AutoHost = true
+	h.c.raw = map[core.NodeID]core.Node{}
+	for _, n := range h.view.Nodes() {
+		h.c.raw[n.ID] = n
+	}
+
+	// Any profile with the local node in the placement.
+	p := h.cfg.Profiles["m"]
+	pl := core.Placement{
+		Nodes: []core.PlacedNode{{ID: "host-1", Addr: "127.0.0.1:50052", Local: true}},
+	}
+	why := h.c.hostWaits(p, pl)
+	if why == "" {
+		t.Fatalf("hostWaits should return a reason when placement uses local node and server is off")
+	}
+	if !strings.Contains(why, "switched off") {
+		t.Fatalf("reason should mention switched off: %s", why)
+	}
+}
+
 // Test: two requests wait, then the busy instance unloads and both get served.
 func TestHostWaits_MultipleWaiters_UnloadServesAll(t *testing.T) {
 	h := hostWaitsWithBusy(t)

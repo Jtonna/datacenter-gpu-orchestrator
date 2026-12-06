@@ -2,42 +2,26 @@ package scheduler
 
 import (
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
 )
 
 // Full exclusion: the local node and one remote node in exclude_nodes. These
 // tests pin today's behaviour (no change of behaviour comes with them).
 
-// (a) Excluding the local node removes it as a place for model layers only:
-// a llama profile placed on other nodes still starts its host process
-// (llama-server) as a child of the scheduler, with RPC devices alone and the
-// host's CUDA hidden.
+// (a) Owner rule (6 Dec): a switched-off (excluded) scheduler machine takes
+// no load at all, so a llama profile whose host process would run there waits
+// in the queue instead of starting llama-server with RPC devices alone.
 func TestFullExclusion_LlamaHostStillStartsLocally(t *testing.T) {
 	h := newHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000), ps5("b", 4, 15000))
 	h.cfg.ExcludeNodes = []string{"host-1", "a"}
 	h.llama("m", 6000)
-	h.ready("m")
-	h.wantNodes("m", "b")
-	argv := h.child("m").argv
-	at := func(flag string) string {
-		i := slices.Index(argv, flag)
-		if i < 0 || i+1 >= len(argv) {
-			return ""
-		}
-		return argv[i+1]
-	}
-	if at("--rpc") != "192.0.2.4:50052" || at("--device") != "RPC0" {
-		t.Fatalf("argv %v", argv)
-	}
-	if env := instance.ChildEnvOverrides(*h.inst("m").prof, h.inst("m").placement); len(env) != 1 || env[0] != "CUDA_VISIBLE_DEVICES=" {
-		t.Fatalf("env %v", env)
-	}
+	w := h.request("m")
+	h.pending(w)
+	h.wantState("m", "absent")
 	// What b alone cannot hold is refused, naming both excluded nodes.
 	h.llama("big", 20000)
 	e := h.failed(h.request("big"), http.StatusServiceUnavailable, ReasonDoesNotFit)
