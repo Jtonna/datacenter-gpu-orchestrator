@@ -377,10 +377,30 @@ func readMeta(p *parser) (*Meta, error) {
 func build(ver uint32, tensors uint64, scalars map[string]any, arrays map[string][]uint64) (*Meta, error) {
 	m := &Meta{Version: ver, TensorCount: tensors, scalars: scalars}
 	arch, _ := scalars["general.architecture"].(string)
-	if arch == "" {
+	splitNo := uint16(0)
+	if v, ok := scalars["split.no"]; ok {
+		switch x := v.(type) {
+		case uint64:
+			splitNo = uint16(x)
+		case int64:
+			if x >= 0 {
+				splitNo = uint16(x)
+			}
+		}
+	}
+	if arch == "" && splitNo == 0 {
 		return nil, errors.New("missing general.architecture")
 	}
 	m.Architecture = arch
+	if arch != "" {
+		return buildWithArch(m, scalars, arrays)
+	}
+
+	return buildWithArch(m, scalars, arrays)
+}
+
+func buildWithArch(m *Meta, scalars map[string]any, arrays map[string][]uint64) (*Meta, error) {
+	arch := m.Architecture
 	pre := arch + "."
 
 	u32 := func(key string) (uint32, bool, error) {
@@ -477,7 +497,7 @@ func build(ver uint32, tensors uint64, scalars map[string]any, arrays map[string
 					n = v
 				}
 				m.swa = make([]bool, m.BlockCount)
-				for il := 0; il < m.TrunkLayers(); il++ { // llama_hparams::set_swa_pattern, dense_first false
+				for il := 0; il < m.TrunkLayers(); il++ {
 					m.swa[il] = n == 0 || uint32(il)%n < n-1
 				}
 			}
@@ -515,7 +535,6 @@ func build(ver uint32, tensors uint64, scalars map[string]any, arrays map[string
 		return nil, err
 	}
 	if m.HeadCountKV == nil && m.HeadCount != nil {
-		// llama-model.cpp:1557: n_head_kv defaults to n_head.
 		m.HeadCountKV = append([]uint32(nil), m.HeadCount...)
 	}
 	return m, nil

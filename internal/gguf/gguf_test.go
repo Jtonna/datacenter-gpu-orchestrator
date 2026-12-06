@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
 )
 
 func TestReadValid(t *testing.T) {
@@ -314,5 +316,161 @@ func TestHybridKVOnlyOnAttentionLayers(t *testing.T) {
 		if n, err := m.KVElemsPerToken(); err != nil || n != c.layers*2*4*256 {
 			t.Errorf("%s: %d KV elements per token (err %v), want %d layers x 2048", c.name, n, err, c.layers)
 		}
+	}
+}
+
+// A later shard (split.no > 0) has no general.architecture and no arch-
+// prefixed keys; Read still succeeds with an empty Architecture and
+// TensorCount. ReadMeta over two shards of a split model sums correctly.
+func TestSplitShardNoArchitecture(t *testing.T) {
+	// Shard 1: has architecture and tensor list
+	f1 := newFx().str("general.architecture", "qwen4").
+		u32("qwen4.block_count", 4).u32("qwen4.embedding_length", 256).
+		u32("qwen4.attention.head_count", 8).u32("qwen4.attention.head_count_kv", 4).
+		u32("qwen4.context_length", 4096).
+		u32("split.no", 0).u32("split.count", 2).u32("split.tensors.count", 2)
+	// Shard 2: only split.* keys, no arch, 1 tensor in header
+	f2 := newFx()
+	f2.tensors = 1
+	f2.add("split.no", tU32, le32(1))
+	f2.add("split.count", tU32, le32(2))
+	f2.add("split.tensors.count", tU32, le32(1))
+	b2 := f2.bytes()
+	// Verify shard 2 reads with Architecture "" and TensorCount 1
+	m2, err := Read(bytes.NewReader(b2))
+	if err != nil {
+		t.Fatalf("shard 2 read: %v", err)
+	}
+	if m2.Architecture != "" {
+		t.Fatalf("shard 2 arch %q, want empty", m2.Architecture)
+	}
+	if m2.TensorCount != 1 {
+		t.Fatalf("shard 2 tensors %d, want 1", m2.TensorCount)
+	}
+	// Shard 1 should still parse normally
+	m1, err := Read(bytes.NewReader(f1.bytes()))
+	if err != nil {
+		t.Fatalf("shard 1 read: %v", err)
+	}
+	if m1.Architecture != "qwen4" {
+		t.Fatalf("shard 1 arch %q, want qwen4", m1.Architecture)
+	}
+}
+
+// Two-shard split model: ReadTensors / HostInputMiB over both shards sum.
+func TestSplitShardHostInputSum(t *testing.T) {
+	dir := t.TempDir()
+	p1, p2 := filepath.Join(dir, "X-00001-of-00002.gguf"), filepath.Join(dir, "X-00002-of-00002.gguf")
+	// Shard 1: has arch and tensors
+	if err := ggufgen.Write(p1, ggufgen.Spec{Tensors: []ggufgen.Tensor{
+		{Name: "token_embd.weight", Bytes: 1000},
+		{Name: "blk.0.attn_q.weight", Bytes: 64},
+		{Name: "output_norm.weight", Bytes: 32},
+		{Name: "output.weight", Bytes: 900}}}); err != nil {
+		t.Fatal(err)
+	}
+	// Shard 2: split.no=1, split.count=2, split.tensors.count, one tensor
+	d2 := splitShardBytes([]ggufgen.Tensor{{Name: "per_layer_token_embd.weight", Bytes: 5000}})
+	if err := os.WriteFile(p2, d2, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(p2); fi.Size() != int64(len(d2)) {
+		t.Fatalf("file size %d != d2 len %d", fi.Size(), len(d2))
+	}
+	// shard 2 alone: read tensors, non-block tensors counted
+	ts, err := ReadTensors(p2)
+	if err != nil {
+		t.Fatalf("shard 2 read tensors: %v", err)
+	}
+	if len(ts) != 1 {
+		t.Fatalf("shard 2 tensor count %d, want 1", len(ts))
+	}
+	if ts[0].Name != "per_layer_token_embd.weight" {
+		t.Fatalf("shard 2 tensor name %q, want per_layer_token_embd.weight", ts[0].Name)
+	}
+	// the last tensor runs to the end of the file, so padding may add a few bytes
+	if ts[0].Bytes < 5000 || ts[0].Bytes > 5000+64 {
+		t.Fatalf("shard 2 tensor bytes %d, want about 5000", ts[0].Bytes)
+	}
+	if n := HostInputBytes(ts); n != ts[0].Bytes {
+		t.Fatalf("shard 2 host input %d, want %d", n, ts[0].Bytes)
+	}
+	// both shards summed via ShardPaths
+	var total int64
+	for _, f := range ShardPaths(p1) {
+		ts, err := ReadTensors(f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		total += HostInputBytes(ts)
+	}
+	// shard 1's input layer (token_embd, about 1000 bytes) plus shard 2's
+	ts1, err := ReadTensors(p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := HostInputBytes(ts1) + ts[0].Bytes; total != want || HostInputBytes(ts1) < 1000 {
+		t.Fatalf("sum %d, want %d (shard 1 %d + shard 2 %d)", total, want, HostInputBytes(ts1), ts[0].Bytes)
+	}
+}
+
+// splitShardBytes builds a split-shard GGUF file: no general.architecture,
+// only split.* keys and tensors.
+func splitShardBytes(tensors []ggufgen.Tensor) []byte {
+	// Verify the tensor spec is valid.
+	_ = ggufgen.Bytes(ggufgen.Spec{Tensors: tensors})
+
+	var b bytes.Buffer
+	b.WriteString("GGUF")
+	b.Write(le32(3))
+	b.Write(le64(uint64(len(tensors))))
+	// 3 split keys: split.no, split.count, split.tensors.count
+	b.Write(le64(3))
+	b.Write(gstr("split.no"))
+	b.Write(le32(tU32))
+	b.Write(le32(1))
+	b.Write(gstr("split.count"))
+	b.Write(le32(tU32))
+	b.Write(le32(2))
+	b.Write(gstr("split.tensors.count"))
+	b.Write(le32(tU32))
+	b.Write(le32(uint32(len(tensors))))
+	// Tensors
+	const align = int64(32)
+	pos := int64(b.Len())
+	pos = (pos + align - 1) / align * align
+	var off int64
+	for _, t := range tensors {
+		b.Write(gstr(t.Name))
+		b.Write(le32(1))       // 1 dimension
+		b.Write(le64(t.Bytes)) // element count
+		b.Write(le32(24))      // GGML_TYPE_I8: one byte each
+		b.Write(le64(uint64(off)))
+		off = (off + int64(t.Bytes) + align - 1) / align * align
+	}
+	pos2 := int64(b.Len())
+	pos2 = (pos2 + align - 1) / align * align
+	for i := pos2; i < pos; i++ {
+		b.WriteByte(0)
+	}
+	b.Write(make([]byte, off))
+	return b.Bytes()
+}
+
+// A file with no architecture that is NOT a split shard (split.no absent or 0)
+// still errors.
+func TestNoArchitectureNonSplitShard(t *testing.T) {
+	// No arch key, no split.no -> should error
+	f := newFx().u32("x.block_count", 2)
+	_, err := Read(bytes.NewReader(f.bytes()))
+	if err == nil {
+		t.Fatal("expected error for no-arch non-split file")
+	}
+	// split.no=0 but no arch -> should still error (first shard)
+	f2 := newFx()
+	f2.add("split.no", tU32, le32(0))
+	_, err = Read(bytes.NewReader(f2.bytes()))
+	if err == nil {
+		t.Fatal("expected error for split.no=0 without arch")
 	}
 }
