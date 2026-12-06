@@ -31,11 +31,18 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 	if c.autoHost(p) { // hostauto.go: the host is chosen among the placed nodes now
 		ch := c.chooseHost(p, pl, true)
 		if ch.refused != "" {
+			// Safety net: the hostWaits check in the queue should have
+			// caught this. Return the waiters to the queue so they can
+			// be retried when a node changes.
+			c.log.Info("startInstance chose a refused host; returning to queue", "profile", p.Name, "reason", ch.refused)
 			in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phPreflight, placement: pl,
 				created: c.now, waiters: waiters, entryCreated: e.created, entrySeq: e.seq, entryClock: e.clock,
 				gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error])}
 			c.insts[p.Name] = in
-			c.failLoad(in, ch.refused, nil, false)
+			ws := in.waiters
+			in.waiters = nil
+			c.removeInst(in, false)
+			c.requeue(in, ws)
 			return
 		}
 		p, pl, autoWhy = ch.prof, ch.pl, c.hostChoiceWhy(ch)

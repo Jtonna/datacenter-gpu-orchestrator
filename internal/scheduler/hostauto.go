@@ -130,6 +130,9 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 			return refuse("server is off and cannot host: " + why)
 		}
 		out.why = "hosted on " + c.serverName() + ": " + why
+		if id, ok := c.localNode(); ok {
+			out.pl.Host = id
+		}
 		return out
 	}
 	if len(pl.Nodes) == 0 {

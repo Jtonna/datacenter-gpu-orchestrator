@@ -36,3 +36,15 @@ func (c *schedCore) serverOff() bool {
 	}
 	return false
 }
+
+// hostWaits returns a non-empty refusal reason when the profile cannot start
+// because no node can host it (the scheduler's machine is off and no placed
+// or free node fits). It returns chooseHost(p, pl, false).refused when
+// c.autoHost(p) is true, or "" otherwise.
+func (c *schedCore) hostWaits(p *core.Profile, pl core.Placement) string {
+	if !c.autoHost(p) {
+		return ""
+	}
+	ch := c.chooseHost(p, pl, false)
+	return ch.refused
+}

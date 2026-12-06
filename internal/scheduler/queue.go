@@ -123,6 +123,13 @@ func (c *schedCore) evalEntry(e *entry) {
 		if c.place(e) {
 			return
 		}
+		// hostoff.go: if place() set heldHostWaits, skip plan() to avoid
+		// the eviction logic overwriting it with heldNoEvictable etc.
+		if e.held.rule == heldHostWaits {
+			c.noteOccupied(e) // occupied.go: observation only
+			c.checkTimeout(e)
+			return
+		}
 		c.noteOccupied(e) // occupied.go: observation only
 		if c.plan(e) {
 			return
@@ -169,6 +176,12 @@ func (c *schedCore) place(e *entry) bool {
 	if len(hv) > 0 {
 		c.claimFor(e, pl.Nodes, hv, "conversation memory on "+c.serverName())
 		return true
+	}
+	// hostoff: no node can host (server off, no placed or free node fits);
+	// the request waits, it is not answered with an error.
+	if why := c.hostWaits(e.prof, pl); why != "" {
+		c.noteHeld(e, heldHostWaits, nil, "no node can host: "+why)
+		return false
 	}
 	c.deleteEntry(e)
 	c.startInstance(e.prof, pl, e.waiters, e)
@@ -248,6 +261,12 @@ func (c *schedCore) plan(e *entry) bool {
 			text += "; " + r.hostShortWords()
 		}
 		c.noteHeld(e, heldHostMemory, res.Victims, text)
+		return false
+	}
+	// hostoff: no node can host (server off, no placed or free node fits);
+	// the request waits, not answered with an error.
+	if why := c.hostWaits(e.prof, res.Placement); why != "" {
+		c.noteHeld(e, heldHostWaits, nil, "no node can host: "+why)
 		return false
 	}
 	c.claimFor(e, res.Placement.Nodes, res.Victims, "")
@@ -437,6 +456,13 @@ func (c *schedCore) startOnClaim(e *entry) bool {
 			// the claim was made; plan again (place may unload idle models)
 			c.log.Info("claim dropped: its conversation memory no longer fits the machine that hosts it", "profile", e.prof.Name, "detail", r.hostShortWords())
 			c.dropClaim(e)
+			return false
+		}
+		// hostoff: no node can host (server off, no placed or free node fits);
+		// the request waits, not answered with an error.
+		if why := c.hostWaits(e.prof, pl); why != "" {
+			c.dropClaim(e)
+			c.noteHeld(e, heldHostWaits, nil, "no node can host: "+why)
 			return false
 		}
 		c.dropClaim(e) // nodes it does not use are released
