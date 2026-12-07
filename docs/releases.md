@@ -2,6 +2,17 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 scheduler image — a PC can host, a switched-off machine takes no load, a load with no host waits
+
+Scheduler image only: no agent, program, wire, setting, table or migration change.
+
+- **Two earlier builds of this change were stopped at the release gate** (a PC host had no memory budget; a PC did not report its free RAM and the second file of a split model was not read) and fixed before this release.
+- **Switched-off machines take no load.** An excluded (`exclude_nodes`) or paused node is not a worker and is not a candidate host: it takes no new loads and does not host a model's `llama-server`. When the scheduler's own machine is excluded or paused, a `host: server` profile or a `host: node` profile whose placement includes the scheduler's machine no longer fails with an error; the request waits in the queue (`heldHostWaits`, "no node can host"). The request stays queued until a node can host, the machine is brought back online, or the request times out (`queue_timeout`). A load that times out while waiting for a host is answered 503.
+- **PC hosts.** When no placed node of a server-hosted placement can host (`autoHost`), the scheduler looks at all online idle nodes outside the placement (`extraHosts`, `hostauto.go`). A node is excluded from extra-host consideration when it is not online, paused, excluded, agent-held, busy with another instance, or cannot host for memory/reason. If the profile has no forced `tensor_split`, the scheduler adds the best candidate as an RPC worker (a PC node) and runs the host launch on it. The PC host is charged system RAM for its input layer (`hostInputMiB`, read from the model's GGUF tensor list) plus 4096 MiB reserve (`hostReserveMiB`, for checkpoints and the prompt cache); discrete-GPU nodes use this RAM room as the primary sort key (GPU room is the tie-break). Shared-memory nodes are ranked by GPU room. The scheduler's machine hosts only when no extra host fits and it is not switched off. If the server is switched off and no host fits anywhere, the request waits.
+- **Scheduler machine exclusion in membership fleet only.** When `membership` is `fleet` (legacy), the scheduler's machine is the only possible host and `exclude_nodes` only keeps layers off it (the rule before agents). The new "no load" behavior for the server's own machine applies only when `membership` is `agents` (the default since build-92).
+- **Known limits.** An extra host is not offered when the profile has a forced `tensor_split` (the split weight is fixed and does not account for the added node). A profile that forces the scheduler's machine and a node (two nodes, one is the local node) is not auto-hosted. A placement is not re-made when the chosen host fails after launch: the load fails with the agent's reason.
+- **Going back:** the previous scheduler image.
+
 ## 0.1.12 scheduler image — forced profiles hosted on a console, the host's input layer counted
 
 Scheduler image only, after v106: no agent, program, wire, setting, table or migration change. Rides the next release; `auto_host` stays off until its canary passes.
@@ -40,17 +51,6 @@ The release stays 0.1.12: no agent, wire, setting, table or migration change. A 
 - **How nodes get the programs.** Replace `llama-server` and `rpc-server` in each platform folder of `programs/0.1.12/`, write each folder's new `SHA256SUMS`, set `builds.llama` in `release.json`, and start the new scheduler image. Every agent registers again; a node whose held programs differ from the new sha256 downloads them while idle (agent contract 5.3); no agent update and no new Docker agent image.
 - **Check:** `curl -s $H/api/system | jq .programs` (served, no error), every node `programs_ready: true` in `/api/nodes`, and a model split across consoles loads and answers.
 - **Going back:** the previous scheduler image and the previous programs folder together (the host and the workers must match); nothing stored changes.
-
-## v109.3 — PC hosts, switched-off machines take no load; v109 to v109.2 rolled back at the gate
-
-Scheduler image only, after v109.2: no agent, program, wire, setting, table or migration change.
-
-- **v109 to v109.2 rolled back at the gate.** These images were deployed internally and immediately rolled back before any external release. The following rules now apply to every v109.x image.
-- **Switched-off machines take no load.** An excluded (`exclude_nodes`) or paused node is not a worker and is not a candidate host: it takes no new loads and does not host a model's `llama-server`. When the scheduler's own machine is excluded or paused, a `host: server` profile or a `host: node` profile whose placement includes the scheduler's machine no longer fails with an error; the request waits in the queue (`heldHostWaits`, "no node can host"). The request stays queued until a node can host, the machine is brought back online, or the request times out (`queue_timeout`). A load that times out while waiting for a host is answered 503.
-- **PC hosts (release v109.3).** When no placed node of a server-hosted placement can host (`autoHost`), the scheduler looks at all online idle nodes outside the placement (`extraHosts`, `hostauto.go`). A node is excluded from extra-host consideration when it is not online, paused, excluded, agent-held, busy with another instance, or cannot host for memory/reason. If the profile has no forced `tensor_split`, the scheduler adds the best candidate as an RPC worker (a PC node) and runs the host launch on it. The PC host is charged system RAM for its input layer (`hostInputMiB`, read from the model's GGUF tensor list) plus 4096 MiB reserve (`hostReserveMiB`, for checkpoints and the prompt cache); discrete-GPU nodes use this RAM room as the primary sort key (GPU room is the tie-break). Shared-memory nodes are ranked by GPU room. The scheduler's machine hosts only when no extra host fits and it is not switched off. If the server is switched off and no host fits anywhere, the request waits.
-- **Scheduler machine exclusion in membership fleet only.** When `membership` is `fleet` (legacy), the scheduler's machine is the only possible host and `exclude_nodes` only keeps layers off it (the rule before agents). The new "no load" behavior for the server's own machine applies only when `membership` is `agents` (the default since build-92).
-- **Known limits.** An extra host is not offered when the profile has a forced `tensor_split` (the split weight is fixed and does not account for the added node). A profile that forces the scheduler's machine and a node (two nodes, one is the local node) is not auto-hosted. A placement is not re-made when the chosen host fails after launch: the load fails with the agent's reason.
-- **Going back:** the v109.2 scheduler image.
 
 ## 0.1.12 scheduler image — the client of each request in the request log
 
