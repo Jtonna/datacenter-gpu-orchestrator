@@ -21,6 +21,12 @@ func (c *schedCore) localNode() (core.NodeID, bool) {
 // serverOff returns true when the scheduler's machine is excluded or
 // paused (the "switched off" state).
 func (c *schedCore) serverOff() bool {
+	if !c.agents {
+		// membership fleet: no node can launch a host process, so the
+		// scheduler's machine is the only host and exclude_nodes keeps
+		// only layers off it (the rule before agents)
+		return false
+	}
 	id, ok := c.localNode()
 	if !ok {
 		return false
@@ -28,13 +34,10 @@ func (c *schedCore) serverOff() bool {
 	if c.excluded(c.raw[id]) {
 		return true
 	}
-	if c.unplaced[id] != "" {
-		return true
-	}
-	if c.agentHeld(id) {
-		return true
-	}
-	return false
+	// paused by an operator; other unplaced reasons (host_machine: the
+	// scheduler's own agent is never a worker) and a short agent hold are
+	// not "switched off"
+	return c.unplaced[id] == UnplacedPaused
 }
 
 // hostWaits returns a non-empty refusal reason when the profile cannot start

@@ -183,6 +183,7 @@ func TestHostOff_ServerOff_OptionPaused_Refused(t *testing.T) {
 func TestServerOff_ExcludedLocalNode(t *testing.T) {
 	h := newHarness(t)
 	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.c.agents = true
 	h.view.set(hostNode(8000))
 	h.cfg.ExcludeNodes = []string{"host-1"}
 	h.viewChanged() // populate c.raw and c.unplaced
@@ -209,6 +210,7 @@ func TestServerOff_NotExcludedLocalNode(t *testing.T) {
 func TestServerOff_LocalNodePaused(t *testing.T) {
 	h := newHarness(t)
 	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.c.agents = true
 	h.view.set(hostNode(8000))
 	// Set the local node as unplaced (paused)
 	h.view.setUnplaced("host-1", UnplacedPaused)
@@ -366,7 +368,7 @@ func TestHostSingleNode_Unchanged(t *testing.T) {
 	}
 }
 
-// Test: server off + agentHold on local node -> server is off
+// Test: a short agent hold on the local node is not "switched off"
 func TestServerOff_AgentHeldLocalNode(t *testing.T) {
 	h := newHarness(t)
 	h.cfg.Defaults.Membership = config.MembershipAgents
@@ -377,9 +379,8 @@ func TestServerOff_AgentHeldLocalNode(t *testing.T) {
 	ns := h.c.ns("host-1")
 	ns.agentHold = h.c.now.Add(10 * time.Second)
 
-	got := h.c.serverOff()
-	if !got {
-		t.Fatal("expected serverOff() == true when local node is agent-held")
+	if h.c.serverOff() {
+		t.Fatal("an agent hold is not switched off")
 	}
 }
 
