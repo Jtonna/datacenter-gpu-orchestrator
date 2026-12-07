@@ -57,11 +57,11 @@ func hostWaitsWithBusy(t *testing.T) *harness {
 	// Create a minimal ready instance for "other" on the PC.
 	// Make inFlight > 0 so it's not evictable (plan() can't evict it).
 	in := &inst{
-		prof:    h.cfg.Profiles["other"],
-		state:   stReady,
-		phase:   phRunning,
-		created: h.c.now,
-		iid:     1,
+		prof:     h.cfg.Profiles["other"],
+		state:    stReady,
+		phase:    phRunning,
+		created:  h.c.now,
+		iid:      1,
 		inFlight: 1, // non-zero → not evictable
 		placement: core.Placement{
 			Nodes: []core.PlacedNode{{ID: "pc", Addr: "192.0.2.10:50052"}},
@@ -308,6 +308,11 @@ func TestHostWaits_ServerOff_HostServer_Waits(t *testing.T) {
 	why := h.c.hostWaits(p, pl)
 	if why == "" {
 		t.Fatalf("hostWaits should return a reason when server is off and host: server, got empty")
+	}
+	// The dry plan (/api/plan) shows it queued with the reason, not start.
+	h.c.fresh = true
+	if r := h.c.dryPlan("bench"); r.Action != PlanQueue || !strings.Contains(r.Reason, "switched off") {
+		t.Fatalf("plan = %v %q, want queue naming switched off", r.Action, r.Reason)
 	}
 	if !strings.Contains(why, "switched off") {
 		t.Fatalf("hostWaits reason should mention switched off: %s", why)

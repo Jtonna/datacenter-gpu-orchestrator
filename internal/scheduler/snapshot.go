@@ -413,7 +413,7 @@ func (c *schedCore) dryPlanOf(profile string, p *core.Profile) (r PlanReport) {
 			if r.Action == PlanStart {
 				c.dryHost(&r, p, nil) // hostbudget.go, as place
 			}
-			if r.Action == PlanStart && c.autoHost(p) {
+			if r.Action == PlanStart {
 				if why := c.hostWaits(p, pl); why != "" {
 					r.Action, r.Reason = PlanQueue, "no node can host: "+why
 					return r
@@ -441,11 +441,9 @@ func (c *schedCore) dryPlanOf(profile string, p *core.Profile) (r PlanReport) {
 					r.Victims = append(r.Victims, PlanVictim{Profile: v, Busy: c.insts[v].inFlight > 0})
 				}
 				c.dryHost(&r, p, res.Victims) // hostbudget.go, as plan()
-				if c.autoHost(p) {
-					if why := c.hostWaits(p, res.Placement); why != "" {
-						r.Action, r.Reason = PlanQueue, "no node can host: "+why
-						return r
-					}
+				if why := c.hostWaits(p, res.Placement); why != "" {
+					r.Action, r.Reason = PlanQueue, "no node can host: "+why
+					return r
 				}
 				return r
 			} else if gate == "" {
