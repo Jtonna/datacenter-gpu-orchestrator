@@ -148,8 +148,10 @@ func TestNodeMemoryProjectionToolFailsRefusesTheLoad(t *testing.T) {
 	if status != 503 || !strings.Contains(body, "no memory projection") {
 		t.Fatalf("chat: %d %s, want 503 no memory projection", status, body)
 	}
-	if n := c.countStarts("fit-print"); n != 1 {
-		t.Fatalf("%d llama-fit-params runs, want 1", n)
+	// a failure with nothing on stdout is taken for a build before the JSON
+	// form: the run is made once more with --fit-print on
+	if n := c.countStarts("fit-print"); n != 2 {
+		t.Fatalf("%d llama-fit-params runs, want 2 (json, then text)", n)
 	}
 	for _, a := range agents {
 		ls := a.Launches()
@@ -164,8 +166,8 @@ func TestNodeMemoryProjectionToolFailsRefusesTheLoad(t *testing.T) {
 	if status, body := c.chat("split", false); status != 503 {
 		t.Fatalf("second chat: %d %s, want 503", status, body)
 	}
-	if n := c.countStarts("fit-print"); n != 1 {
-		t.Fatalf("%d llama-fit-params runs after a second request, want 1", n)
+	if n := c.countStarts("fit-print"); n != 2 {
+		t.Fatalf("%d llama-fit-params runs after a second request, want still 2", n)
 	}
 }
 
