@@ -218,15 +218,6 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 				continue
 			}
 		}
-		if w, err := c.inputHostErr(p, pn.ID); err != nil {
-			// the model's input layer cannot be read: a shared-memory node is
-			// not chosen as its host, and the server-hosted fallback names it
-			nots = append(nots, fmt.Sprintf("%s cannot host (%s)", name, w))
-			if inputErr == nil {
-				inputErr = err
-			}
-			continue
-		}
 		q := pl
 		q.Nodes = toFront(pl.Nodes, i)
 		if len(pl.TensorSplit) == len(pl.Nodes) {
@@ -258,16 +249,10 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 		// the row's room as before.
 		n, _ := c.node(pn.ID)
 		if !n.SharedMemory {
-			// For discrete-GPU nodes, also check system RAM if we can read
-			// the input layer (a HostInputSizer is present).  When no sizer,
-			// fall back to the GPU-based room the row already reports.
-			if s, ok := c.needs.(HostInputSizer); ok {
-				in, err := s.HostInputMiB(p)
-				if err != nil {
-					c.noteInputErr(p, err)
-					nots = append(nots, fmt.Sprintf("%s cannot host (input layer unreadable: %v)", name, err))
-					continue
-				}
+			// For discrete-GPU nodes, also check system RAM against the
+			// projected host buffers. Without a projection the reservation
+			// gate waits for one.
+			if in, ok := c.hostRAMNeed(hp, q); ok {
 				memAvailable := n.MemAvailableMiB
 				if n.MemAvailableAvgKnown {
 					memAvailable = n.MemAvailableAvgMiB
@@ -279,13 +264,12 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 				ramNeed := in + hostReserveMiB
 				ramRoom := memAvailable - ramNeed
 				if ramRoom < 0 {
-					nots = append(nots, fmt.Sprintf("%s has %d MiB RAM free, needs %d MiB (input layer %d + %d reserve)", name, memAvailable, ramNeed, in, hostReserveMiB))
+					nots = append(nots, fmt.Sprintf("%s has %d MiB RAM free, needs %d MiB (projected host buffers %d + %d reserve)", name, memAvailable, ramNeed, in, hostReserveMiB))
 					continue
 				}
 				cands = append(cands, hostCand{pl: q, prof: hp, id: pn.ID, room: ramRoom, overhead: r.HostOverheadMiB, ramRoom: ramRoom, gpuRoom: r.FreeNowMiB})
 				continue
 			}
-			// No sizer: fall through to GPU room.
 		}
 		cands = append(cands, hostCand{pl: q, prof: hp, id: pn.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
 	}
@@ -362,10 +346,6 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 				continue
 			}
 		}
-		if w, err := c.inputHostErr(p, n.ID); err != nil {
-			reasons = append(reasons, fmt.Sprintf("%s cannot host (%s)", c.nodeName(n.ID), w))
-			continue
-		}
 		// A profile's forced split has no weight for an added node: no
 		// extra host then. A split from the budgets is worked out again.
 		if len(p.TensorSplit) > 0 {
@@ -413,17 +393,10 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 				continue
 			}
 		}
-		// Discrete-GPU hosts also need system RAM for the input layer and
-		// host reserve (checkpoints/prompt cache).  When no sizer, fall
-		// back to the GPU-based room the row reports.
+		// Discrete-GPU hosts also need system RAM for the projected host
+		// buffers and the host reserve (checkpoints/prompt cache).
 		if !node.SharedMemory {
-			if s, ok := c.needs.(HostInputSizer); ok {
-				in, err := s.HostInputMiB(p)
-				if err != nil {
-					c.noteInputErr(p, err)
-					reasons = append(reasons, fmt.Sprintf("%s cannot host (input layer unreadable: %v)", c.nodeName(n.ID), err))
-					continue
-				}
+			if in, ok := c.hostRAMNeed(hp, q); ok {
 				memAvailable := node.MemAvailableMiB
 				if node.MemAvailableAvgKnown {
 					memAvailable = node.MemAvailableAvgMiB
@@ -435,7 +408,7 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 				ramNeed := in + hostReserveMiB
 				ramRoom := memAvailable - ramNeed
 				if ramRoom < 0 {
-					reasons = append(reasons, fmt.Sprintf("%s has %d MiB RAM free, needs %d MiB (input layer %d + %d reserve)", c.nodeName(n.ID), memAvailable, ramNeed, in, hostReserveMiB))
+					reasons = append(reasons, fmt.Sprintf("%s has %d MiB RAM free, needs %d MiB (projected host buffers %d + %d reserve)", c.nodeName(n.ID), memAvailable, ramNeed, in, hostReserveMiB))
 					continue
 				}
 				cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: ramRoom, overhead: r.HostOverheadMiB, ramRoom: ramRoom, gpuRoom: r.FreeNowMiB})
@@ -479,27 +452,20 @@ func (c *schedCore) hostChoiceWhy(ch hostChoice) string {
 	return ch.why + " (input layer unreadable: " + ch.inputErr.Error() + ")"
 }
 
-// inputHostErr is why node id cannot host p because its input layer could
-// not be read, or "", nil when the question does not apply (no sizer, a
-// discrete-GPU node) or the layer is readable. The figure decides whether a
-// shared-memory node can host; a read that fails leaves no figure, and no
-// figure must not read as a free input layer (hostinput.go, the C2 canary).
-func (c *schedCore) inputHostErr(p *core.Profile, id core.NodeID) (string, error) {
-	n, ok := c.raw[id]
-	if !ok || !n.SharedMemory {
-		return "", nil
+// hostRAMNeed is what the host process of p hosted as pl takes in system
+// RAM on a discrete-GPU host: llama.cpp's projected Host line (the lazily
+// read tensors charged host_lazy_resident_mib) and host_extra_mib. ok is
+// false when there is no projection of pl yet (reserveGate waits for it).
+func (c *schedCore) hostRAMNeed(p *core.Profile, pl core.Placement) (int, bool) {
+	info, err := c.need(p)
+	if err != nil {
+		return 0, false
 	}
-	s, ok := c.needs.(HostInputSizer)
-	if !ok {
-		return "", nil
+	row, _, why := c.projectionFor(p, pl, info.FileBytes)
+	if row == nil || why != "" {
+		return 0, false
 	}
-	// The failure is logged once per model path however many nodes and plans
-	// ask (noteInputErr dedupes it).
-	if _, err := s.HostInputMiB(p); err != nil {
-		c.noteInputErr(p, err)
-		return fmt.Sprintf("input layer unreadable: %v", err), err
-	}
-	return "", nil
+	return c.projectedHostMiB(p, row.Doc.Host) + c.hostExtraOn(hostOf(p, pl)), true
 }
 
 // asked is the profile the load of in was asked for: the configured, scoped

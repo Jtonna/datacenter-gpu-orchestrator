@@ -374,6 +374,13 @@ type Defaults struct {
 	// the profile turns lazy reading or mapping off: then the tensor is
 	// charged in full.
 	HostLazyResidentMiB int
+	// HostExtraMiB is what the host process of a load hosted on a node takes
+	// there beyond what llama.cpp's projection gives it (its device buffers
+	// and, on a node whose GPU memory is its system memory, its Host line)
+	// and the node's device runtime, until a load measures it on that node:
+	// heap, threads, the chat template. Default 256. Never a reason to wait
+	// for a measurement: it is always charged, and a measurement replaces it.
+	HostExtraMiB int
 }
 
 // Values of defaults.membership. MembershipAgents is the built-in default

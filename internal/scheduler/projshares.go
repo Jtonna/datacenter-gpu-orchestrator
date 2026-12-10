@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"fmt"
-	"math"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 )
@@ -25,33 +24,29 @@ type projShare struct {
 	// host is, on the node that hosts the load when its device memory is
 	// its system memory, the host process's own buffers as llama.cpp
 	// projects them (the tool's Host line), in share. 0 elsewhere.
-	host   int
-	share  int
-	scaled bool // raised to the measured need
+	host  int
+	share int
 }
 
-// projectedShares is the per-node figures of p on pl from a trusted
-// projection, in placement order, and the row they come from; nil when
-// there is none (the caller keeps its estimate). need is the need of the
-// placement; scaleTo says it is measured (configured, learned, restored,
-// derived or a stored peak), so shares adding up to less are raised to it,
-// the projected skew kept. An estimated need never moves a projection: the
-// projection replaces it per node, up or down.
-//
-// The estimator's compute buffer (NeedInfo.DeviceMiB) is never added: the
-// projection holds the compute buffer. What it leaves out is the device
-// runtime: the node's measured residual for this llama build when there is
-// one, else device_overhead_mib (design 3.6).
-func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info NeedInfo, need int, scaleTo bool) ([]projShare, *projRow) {
-	if !c.projectionOn() || len(c.proj.rows) == 0 || len(pl.Nodes) == 0 {
+// projectedShares is the per-node figures of p on pl from its projection,
+// in placement order, and the row they come from; nil when there is none.
+// llama.cpp's buffers hold the compute buffer; what they leave out is the
+// device runtime: the node's measured residual, else device_overhead_mib
+// (runtimeOn). On the host node of a load hosted on a node whose memory is
+// its system memory, the host process's own buffers (the Host line, the
+// lazily read tensors charged host_lazy_resident_mib) join its share.
+func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info NeedInfo) ([]projShare, *projRow) {
+	if len(pl.Nodes) == 0 {
 		return nil, nil
 	}
 	row, in, why := c.projectionFor(p, pl, info.FileBytes)
 	if row == nil || why != "" {
+		if why == noProjectionYet {
+			c.wantProjection(p, pl, in.key)
+		}
 		return nil, nil
 	}
 	out := make([]projShare, len(pl.Nodes))
-	sum := 0
 	for i, d := range row.Doc.Devices { // --device order; in.order places line i
 		j := in.order[i]
 		rt, src := c.runtimeOn(pl.Nodes[j].ID)
@@ -62,13 +57,7 @@ func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info Nee
 			}
 		}
 		s.share = s.model + s.context + s.compute + s.runtime + s.host
-		out[j], sum = s, sum+s.share
-	}
-	if scaleTo && sum > 0 && sum < need {
-		for i := range out {
-			out[i].share = int(math.Ceil(float64(out[i].share)*float64(need)/float64(sum) - 1e-6))
-			out[i].scaled = true
-		}
+		out[j] = s
 	}
 	return out, row
 }
@@ -88,9 +77,6 @@ func (c *schedCore) runtimeOn(id core.NodeID) (int, string) {
 func (c *schedCore) projectedText(row *projRow, s projShare) string {
 	t := fmt.Sprintf("projected by llama.cpp (build %s, %s) for this node set and split: model %d + context %d + compute %d + runtime %d MiB (%s)",
 		shortBuild(row.Doc.LlamaBuild), dateOf(row.Doc.MeasuredAt), s.model, s.context, s.compute, s.runtime, runtimeWords(s.runtimeSrc))
-	if s.scaled {
-		t += ", raised to the measured need"
-	}
 	return t
 }
 

@@ -469,18 +469,16 @@ func hostMemorySentence(hm *scheduler.HostMemory) string {
 	return s + fmt.Sprintf(" (restore points %s MiB, prompt cache %s MiB)", commas(hm.CheckpointsMiB), commas(hm.PromptCacheMiB))
 }
 
-// needSource names where a plan's need comes from. A derived need is
-// placer.Measured too (needcount.go at), so derived is asked first: the
-// own slope (DerivedSlope) or the formula step from another context
-// (DerivedFromCtx).
+// needSource names where a plan's need comes from: llama.cpp's
+// projection of the shape (or a written needs_mib), else the model file.
 func needSource(r scheduler.PlanReport) string {
 	switch {
 	case r.NeedMiB <= 0:
 		return "unknown"
-	case r.DerivedFromCtx > 0 || r.DerivedSlope != nil:
-		return "derived"
+	case r.Measured && strings.HasPrefix(r.NeedBasis, string(scheduler.NeedFileSize)):
+		return "model file size, not projected yet"
 	case r.Measured:
-		return "measured for this shape"
+		return "projected for this shape"
 	}
 	return "estimate"
 }
@@ -490,12 +488,10 @@ func zonesSource(cp scheduler.CandidatePlan) string {
 	switch {
 	case !cp.ZonesNeedKnown:
 		return "unknown"
-	case scheduler.DerivedSource(cp.ZonesNeedSource):
-		return "derived"
 	case scheduler.MeasuredSource(cp.ZonesNeedSource):
-		return "measured for this shape"
+		return "projected for this shape"
 	}
-	return "estimate"
+	return "model file size, not projected yet"
 }
 
 // sourceWords is a need source in the row's words.

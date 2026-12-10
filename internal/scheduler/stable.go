@@ -72,24 +72,10 @@ func (c *schedCore) measuredFor(id core.NodeID, p *core.Profile) bool {
 	return false
 }
 
-// hostReadingFor: p is hosted on a node and the node has a measured host
-// overhead of p's shape (any device count) that planning would use, so the
-// host's row is measured, not the setting (hostoverhead.go hostOverheadOf).
-func (c *schedCore) hostReadingFor(id core.NodeID, p *core.Profile) bool {
-	if p == nil || p.Host != core.HostNode || c.cfg.Defaults.HostOverheadSettingOnly {
-		return false
-	}
-	shape := shapeOf(p)
-	setting := max(c.cfg.Defaults.HostOverheadMiB, 0)
-	for k, e := range c.hostOHs {
-		// as hostOverheadOf: a restored reading of another llama build is
-		// used only when it raises the setting
-		if k.shape == shape && k.node == id && !c.otherModelFile(p, e) && (!e.restored || c.buildsAgree(e.LlamaBuild) || e.MiB > setting) {
-			return true
-		}
-	}
-	return false
-}
+// hostReadingFor: p is hosted on node id and its host figure there is
+// measured. The per-shape host overheads are gone (the placer rewrite): a
+// host is charged its projection plus host_extra_mib.
+func (c *schedCore) hostReadingFor(core.NodeID, *core.Profile) bool { return false }
 
 // candidate is placer.FromNode with what the stable order needs. steady
 // false: budget is already a steady figure (a plan budget).

@@ -32,7 +32,7 @@ func TestParseDefaultsApplied(t *testing.T) {
 		SplitSkewMargin: 0.15, EstimateMargin: 0.05, LoadMemoryFloorMiB: 768,
 		Membership: MembershipAgents, WatchdogFloorMiB: 1000, WorkerStartTimeout: 15 * time.Second,
 		ReservedDriftWarnMiB: 500, FreeAverageWindow: 30 * time.Second,
-		HostOverheadMiB: 1024, PlacementToleranceMiB: 128, HostLazyResidentMiB: 1280,
+		HostOverheadMiB: 1024, PlacementToleranceMiB: 128, HostLazyResidentMiB: 1280, HostExtraMiB: 256,
 		CtxCheckpoints: 32, CountHostMemory: false, // NodeHostCacheRAMMiB 0; off: counted only for a profile carrying its own flags (opt-in)
 		NodeMemoryProjection: ProjectionOff, FitParamsBin: "llama-fit-params",
 	}

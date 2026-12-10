@@ -31,7 +31,7 @@ func DefaultDefaults() Defaults {
 		SplitSkewMargin: 0.15, EstimateMargin: 0.05, LoadMemoryFloorMiB: 768,
 		Membership: MembershipAgents, WatchdogFloorMiB: 1000, WorkerStartTimeout: 15 * time.Second,
 		ReservedDriftWarnMiB: 500, FreeAverageWindow: 30 * time.Second,
-		HostOverheadMiB: 1024, PlacementToleranceMiB: 128, HostLazyResidentMiB: 1280,
+		HostOverheadMiB: 1024, PlacementToleranceMiB: 128, HostLazyResidentMiB: 1280, HostExtraMiB: 256,
 		NodeHostCacheRAMMiB: 0, CtxCheckpoints: 32, CountHostMemory: false,
 		NodeMemoryProjection: ProjectionOff, FitParamsBin: "llama-fit-params",
 	}
@@ -438,6 +438,7 @@ type rawDefaults struct {
 	AutoHost                  bool     `yaml:"auto_host" json:"auto_host,omitempty"`
 	HostDeviceFirst           bool     `yaml:"host_device_first" json:"host_device_first,omitempty"`
 	HostLazyResidentMiB       int      `yaml:"host_lazy_resident_mib" json:"host_lazy_resident_mib,omitempty"`
+	HostExtraMiB              int      `yaml:"host_extra_mib" json:"host_extra_mib,omitempty"`
 }
 
 func rawDefaultsFrom(d Defaults) rawDefaults {
@@ -451,7 +452,7 @@ func rawDefaultsFrom(d Defaults) rawDefaults {
 		d.FillReserveKiBPerToken, d.PlacementUsesReserved, d.ReservedDriftWarnMiB, d.MarginMeasuredMiB,
 		d.MarginEstimatedPercent, d.MarginEstimatedMinMiB, d.MarginRefuses, duration(d.FreeAverageWindow),
 		d.HostOverheadMiB, d.HostOverheadSettingOnly, d.HostNoMmap, d.DeviceOverheadSettingOnly, d.PlacementToleranceMiB,
-		d.NodeHostCacheRAMMiB, d.CtxCheckpoints, d.CountHostMemory, d.NodeMemoryProjection, d.FitParamsBin, d.AutoHost, d.HostDeviceFirst, d.HostLazyResidentMiB}
+		d.NodeHostCacheRAMMiB, d.CtxCheckpoints, d.CountHostMemory, d.NodeMemoryProjection, d.FitParamsBin, d.AutoHost, d.HostDeviceFirst, d.HostLazyResidentMiB, d.HostExtraMiB}
 }
 
 func (r rawDefaults) value() Defaults {
@@ -466,7 +467,7 @@ func (r rawDefaults) value() Defaults {
 		r.FillReserveKiBPerToken, r.PlacementUsesReserved, r.ReservedDriftWarnMiB, r.MarginMeasuredMiB,
 		r.MarginEstimatedPercent, r.MarginEstimatedMinMiB, r.MarginRefuses, time.Duration(r.FreeAverageWindow),
 		r.HostOverheadMiB, r.HostOverheadSettingOnly, r.HostNoMmap, r.DeviceOverheadSettingOnly, r.PlacementToleranceMiB,
-		r.NodeHostCacheRAMMiB, r.CtxCheckpoints, r.CountHostMemory, r.NodeMemoryProjection, r.FitParamsBin, r.AutoHost, r.HostDeviceFirst, r.HostLazyResidentMiB}
+		r.NodeHostCacheRAMMiB, r.CtxCheckpoints, r.CountHostMemory, r.NodeMemoryProjection, r.FitParamsBin, r.AutoHost, r.HostDeviceFirst, r.HostLazyResidentMiB, r.HostExtraMiB}
 }
 
 type rawRecovery struct {

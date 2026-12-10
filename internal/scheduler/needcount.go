@@ -1,14 +1,12 @@
 package scheduler
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/release"
 )
 
@@ -117,17 +115,6 @@ func (c *schedCore) displayLearned(p *core.Profile) *learnedNeed {
 	return c.learnedAt(p, c.displayCount(p))
 }
 
-// learnedFig is what a NeedInfo keeps of one measurement of its shape.
-type learnedFig struct {
-	devices  int
-	total    int
-	restored bool
-	trusted  bool
-	at       time.Time
-	slope    *DerivedSlope // a figure read from the model's own line (ownslope.go)
-	formula  bool          // a figure derived by the formula step (derive.go)
-}
-
 // trusted: l was measured this run, or it was measured on the llama build
 // that runs now on both sides: the host program's build and the build the
 // served release names (the workers run the served release). It fails
@@ -140,123 +127,27 @@ func (c *schedCore) trusted(l *learnedNeed) bool {
 	return c.buildsAgree(l.build)
 }
 
-// buildsAgree reports whether b is the host program's build and the served
-// release's build, all three known.
+// buildsAgree reports whether b is the host program's llama build, both
+// known. A projection is keyed by that build, so a build change needs a
+// new pass and nothing else (no measurement is waited for).
 func (c *schedCore) buildsAgree(b string) bool {
-	return b != "" && c.llamaBuild != "" && c.servedBuild != "" &&
-		release.SameCommit(b, c.llamaBuild) && release.SameCommit(b, c.servedBuild)
+	return b != "" && c.llamaBuild != "" && release.SameCommit(b, c.llamaBuild)
 }
 
-// perDeviceCost is the estimator's cost of one more device: the fixed
-// device overhead plus the compute buffer (NeedInfo.DeviceMiB).
-func (c *schedCore) perDeviceCost(base NeedInfo) int {
-	return max(c.cfg.Defaults.DeviceOverheadMiB, 0) + max(base.DeviceMiB, 0)
+// perDeviceCost is what one more device of a placement costs beside its
+// projected buffers until the node's runtime is measured: device_overhead_mib.
+func (c *schedCore) perDeviceCost(NeedInfo) int {
+	return max(c.cfg.Defaults.DeviceOverheadMiB, 0)
 }
 
-// at is the need for a placement of k devices: needFor (needrule.go) over
-// the shape's measurements. Without a measurement of the shape, or with
-// k < 1, it is info itself.
-func (info NeedInfo) at(k int) NeedInfo {
-	if len(info.figs) == 0 || k < 1 {
-		return info
-	}
-	out := info
-	out.Devices, out.FromDevices, out.fromTotal, out.FromServer, out.DerivedFromCtx, out.Slope = k, 0, 0, false, 0, nil
-	out.Need, out.Source, out.MeasuredAt = info.baseNeed, info.baseSource, time.Time{}
-	// A line decides only on its own device count (ownslope.go): for k it
-	// is a row when it is on k, and it then outranks the formula step;
-	// lines on other counts take no part.
-	line := slices.ContainsFunc(info.figs, func(f learnedFig) bool { return f.slope != nil && f.devices == k })
-	figs := make([]learnedFig, 0, len(info.figs))
-	for _, f := range info.figs {
-		if (f.slope != nil && f.devices != k) || (line && f.formula) {
-			continue
-		}
-		figs = append(figs, f)
-	}
-	if len(figs) == 0 {
-		return out
-	}
-	rule := needRule{PerDevice: info.perDevice, Floor: info.baseNeed.Measured, Rows: make([]needRow, len(figs))}
-	if info.baseNeed.Measured { // a configured needs_mib
-		rule.Estimate = func(int) int { return info.baseNeed.MiB }
-	} else {
-		rule.Estimate = func(k int) int { return info.baseNeed.WithMargin() + k*info.perDevice }
-	}
-	for i, f := range figs {
-		rule.Rows[i] = needRow{Devices: f.devices, Total: f.total, Trusted: f.trusted}
-	}
-	fig, from := needFor(rule, k)
-	if from < 0 {
-		return out
-	}
-	src := figs[from]
-	out.Need, out.Source, out.MeasuredAt, out.FromDevices, out.fromTotal = placer.Measured(fig), NeedLearned, src.at, src.devices, src.total
-	out.FromServer = info.serverFigs
-	if src.restored {
-		out.Source = NeedRestored
-	}
-	if src.formula {
-		out.Source, out.DerivedFromCtx = NeedDerived, info.derive.ctx
-	}
-	if src.slope != nil {
-		out.Source, out.Slope = NeedOwnSlope, src.slope
-	}
-	return out
-}
+// at is the need for a placement of k devices. The need of a llama profile
+// is its projection's (reserve.go); this figure only sizes a placement, the
+// same on every device count.
+func (info NeedInfo) at(int) NeedInfo { return info }
 
 // needAt is p's need for a placement of k devices.
 func (c *schedCore) needAt(p *core.Profile, k int) (NeedInfo, error) {
-	info, err := c.need(p)
-	if err != nil {
-		return info, err
-	}
-	return info.at(k), nil
-}
-
-// withLearned adds p's measurements to info (the provider's figure with the
-// estimate margin applied) and returns the need for its display count.
-func (c *schedCore) withLearned(p *core.Profile, info, base NeedInfo) NeedInfo {
-	ls, server := c.planLearnedOf(p)
-	if len(ls) == 0 {
-		return c.withDerived(p, info, base) // derive.go: from the same model at another context
-	}
-	info.serverFigs = server
-	info.baseNeed, info.baseSource, info.perDevice = info.Need, info.Source, c.perDeviceCost(base)
-	info.figs = make([]learnedFig, 0, len(ls))
-	have := map[int]bool{}
-	for _, l := range ls {
-		if l.TotalMiB > 0 {
-			info.figs = append(info.figs, learnedFig{devices: l.count(), total: l.TotalMiB, restored: l.restored, trusted: c.trusted(l), at: l.at})
-			have[l.count()] = true
-		}
-	}
-	if !server { // a confirmed line on a count the shape has no row on joins its rows there (ownslope.go)
-		for _, f := range c.slopeFigs(p, base, false) {
-			if !have[f.devices] {
-				info.figs = append(info.figs, f)
-			}
-		}
-	}
-	if len(info.figs) == 0 {
-		return info
-	}
-	return info.at(max(c.displayCount(p), 1))
-}
-
-// countWords is how a figure measured on another device count was carried
-// over, for the need's basis; "" for one measured on the same count.
-func (info NeedInfo) countWords() string {
-	if info.FromDevices == 0 || info.FromDevices == info.Devices {
-		return ""
-	}
-	if info.FromDevices < info.Devices {
-		return fmt.Sprintf("; measured on %d devices, raised by %d MiB for each of %d more", info.FromDevices, info.perDevice, info.Devices-info.FromDevices)
-	}
-	if info.Need.MiB < info.fromTotal {
-		return fmt.Sprintf("; measured on %d devices, less %d MiB for each of %d fewer", info.FromDevices, info.perDevice, info.FromDevices-info.Devices)
-	}
-	return fmt.Sprintf("; measured on %d devices, kept for %d", info.FromDevices, info.Devices)
+	return c.need(p)
 }
 
 // LearnedRow is one stored measurement, for the admin listing (GET
@@ -294,22 +185,6 @@ type NeedsDoc struct {
 	Release     string
 	ServedBuild string
 	Rows        []LearnedRow
-	// DerivePairs is the check of derived needs (derive.go): every pair of
-	// one model's trusted measurements at two contexts, each predicted from
-	// the other; within DeriveToleranceMiB either way counts as validated.
-	DerivePairs        []DerivePair
-	DeriveToleranceMiB int
-	// HostOverheads are the measured host overheads (hostoverhead.go), with
-	// the setting they replace and host_overhead_setting_only.
-	HostOverheads           []HostOverheadRow
-	HostOverheadSettingMiB  int
-	HostOverheadSettingOnly bool
-	// DeviceOverheads are the measured per-device overheads
-	// (deviceoverhead.go), with the setting they replace and
-	// device_overhead_setting_only.
-	DeviceOverheads           []HostOverheadRow
-	DeviceOverheadSettingMiB  int
-	DeviceOverheadSettingOnly bool
 	// Projection is the node memory projections and the measured device
 	// runtime residuals (projplan.go); nil with
 	// defaults.node_memory_projection off.
@@ -359,7 +234,7 @@ func (c *schedCore) learnedRows() []LearnedRow {
 // forgetShape drops every measurement of a shape, in memory and in the
 // store; it reports whether there was one.
 func (c *schedCore) forgetShape(shape string) bool {
-	had := len(c.learned[shape]) > 0 || c.hasHostOverheads(shape) || c.hasProjections(shape)
+	had := len(c.learned[shape]) > 0 || c.hasProjections(shape)
 	if had {
 		c.dropLearned(shape, "", "forgotten by an operator") // and its host overheads
 	}

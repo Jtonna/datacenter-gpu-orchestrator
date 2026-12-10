@@ -15,12 +15,9 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 	d := c.cfg.Defaults
 	waiting := len(c.entries) > 0
 
-	// A host on a node whose overhead is due to be read (hostoverhead.go).
+	// A projected load whose runtime residuals are due to be read (projresidual.go).
 	for _, in := range c.insts {
-		if at := c.hostSettleAt(in); !at.IsZero() {
-			add(at)
-		}
-		if at := c.deviceSettleAt(in); !at.IsZero() { // deviceoverhead.go
+		if at := c.residualSettleAt(in); !at.IsZero() {
 			add(at)
 		}
 	}

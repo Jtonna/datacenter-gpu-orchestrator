@@ -348,7 +348,7 @@ func (c *schedCore) healthy(iid uint64, err error) {
 	c.learnNeed(in)
 	for _, n := range in.placement.Nodes {
 		ns := c.ns(n.ID)
-		ns.hasPF, ns.hasClaim = false, false // forgotten when a load on the node succeeds
+		ns.hasPF, ns.hasClaim = false, false      // forgotten when a load on the node succeeds
 		c.noteLastFile(n.ID, lastFileOf(in.prof)) // its file is now likely in the node's cache (lastfile.go)
 	}
 	c.emitState(in, RunningReady)
@@ -421,7 +421,6 @@ func (c *schedCore) removeInst(in *inst, settle bool) {
 		}
 	}
 	c.endPeakCycle(in) // reserve.go
-	c.endHostCycle(in) // hostoverhead.go
 	// workers launched or a child ran: something of ours may have held
 	// memory on the nodes even without a settling release (AS2)
 	mayHeld := in.workers || in.childRan

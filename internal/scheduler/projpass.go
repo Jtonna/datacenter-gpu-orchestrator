@@ -3,17 +3,16 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fitparams"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 )
@@ -112,23 +111,73 @@ func projectionEnv(base, set []string) []string {
 	return append(out, set...)
 }
 
-// projectionPlacement is where p's pass would run: its forced nodes, or
-// (node_memory_projection multi_node) the placer's choice over the free
-// nodes. ok is false when there is none.
+// projectionPlacement is the placement p's first decision would ask a
+// projection of: its forced nodes, else the placer's choice over the free
+// nodes (over every node when none fits there), hosted on its first node
+// for a node-hosted profile. ok is false when there is none.
 func (c *schedCore) projectionPlacement(p *core.Profile) (core.Placement, bool) {
+	var pl core.Placement
 	if len(p.ForceNodes) > 0 {
-		pl := c.hypotheticalPlacement(p)
-		return pl, len(pl.Nodes) == len(p.ForceNodes) && len(pl.Nodes) > 1
+		pl = c.hypotheticalPlacement(p)
+		if len(pl.Nodes) != len(p.ForceNodes) {
+			return core.Placement{}, false
+		}
+	} else {
+		req, _, err := c.request(p)
+		if err != nil {
+			return core.Placement{}, false
+		}
+		var perr error
+		pl, perr = placer.Place(req, c.freeCandidates(p))
+		if perr != nil || len(pl.Nodes) == 0 {
+			return core.Placement{}, false
+		}
 	}
-	if c.cfg.Defaults.NodeMemoryProjection != config.ProjectionMultiNode {
-		return core.Placement{}, false
+	if p.Host == core.HostNode {
+		pl.Host = pl.Nodes[0].ID
 	}
-	req, _, err := c.request(p)
-	if err != nil {
-		return core.Placement{}, false
+	return pl, len(pl.Nodes) > 0
+}
+
+// passStandIn is pl with every node swapped, where it is busy, for a free
+// node of the same device kind: a projection is keyed by device kind, so
+// any node of the kind measures it. ok is false when a kind has no free
+// node left.
+func (c *schedCore) passStandIn(pl core.Placement) (core.Placement, bool) {
+	used := map[core.NodeID]bool{}
+	for _, pn := range pl.Nodes {
+		if c.isFree(pn.ID) {
+			used[pn.ID] = true
+		}
 	}
-	pl, err := placer.Place(req, c.freeCandidates(p))
-	return pl, err == nil && len(pl.Nodes) > 1
+	q := pl
+	q.Nodes = slices.Clone(pl.Nodes)
+	for i, pn := range pl.Nodes {
+		if c.isFree(pn.ID) {
+			continue
+		}
+		n, ok := c.node(pn.ID)
+		if !ok || n.DeviceKind == "" {
+			return core.Placement{}, false
+		}
+		found := false
+		for _, id := range c.sortedNodeIDs() {
+			m, ok := c.node(id)
+			if !ok || used[id] || !c.isFree(id) || m.DeviceKind != n.DeviceKind || m.Local != n.Local {
+				continue
+			}
+			used[id], found = true, true
+			q.Nodes[i] = core.PlacedNode{ID: id, Addr: m.Addr, Local: m.Local, BudgetMiB: c.liveBudget(id, m), SplitMiB: pn.SplitMiB}
+			if pl.Host == pn.ID {
+				q.Host = id
+			}
+			break
+		}
+		if !found {
+			return core.Placement{}, false
+		}
+	}
+	return q, true
 }
 
 // projectionWanted is the pass input for p on pl, or why no pass runs
@@ -151,9 +200,6 @@ func (c *schedCore) projectionWanted(p *core.Profile, pl core.Placement) (projIn
 	info, err := c.needAt(p, len(pl.Nodes))
 	if err != nil || info.Need.MiB <= 0 {
 		return projInput{}, "the need is not known"
-	}
-	if c.learnedShares(p, pl, instance.SplitFractions(*p, pl), info.Need.WithMargin()) != nil {
-		return projInput{}, "per-node figures measured by a load on this node set and split are used"
 	}
 	row, in, why := c.projectionFor(p, pl, info.FileBytes)
 	switch {
@@ -180,31 +226,47 @@ func (c *schedCore) passOf(name string) *projPass {
 
 // projectionWaits is the queue step's projection: true while a pass for
 // e's profile runs, or when one was just started (the entry waits for its
-// outcome); false when no pass is wanted or its nodes are not all free
-// (today's path then decides, on the estimate).
+// outcome). A pass runs for the first placement a decision on the profile
+// found no projection of (missing), else for the placement its decision
+// would take first (projectionPlacement), on free nodes of the same device
+// kinds (passStandIn). False when no pass is wanted or none can run now:
+// the decision then refuses for want of a projection, with the reason.
 func (c *schedCore) projectionWaits(e *entry) bool {
 	p := e.prof
-	if !c.projectionOn() || !c.agents {
+	if !c.agents || p.Kind != core.KindLlama {
 		return false
 	}
 	if c.passOf(p.Name) != nil {
 		return true
 	}
-	pl, ok := c.projectionPlacement(p)
-	if !ok {
-		return false
+	var wants []projWant
+	for _, k := range slices.Sorted(maps.Keys(c.proj.missing[p.Name])) {
+		wants = append(wants, c.proj.missing[p.Name][k])
 	}
-	in, why := c.projectionWanted(p, pl)
-	if why != "" {
-		return false
+	if pl, ok := c.projectionPlacement(p); ok {
+		wants = append(wants, projWant{prof: p, pl: pl})
 	}
-	for _, pn := range pl.Nodes {
-		if !c.isFree(pn.ID) {
-			return false
+	for _, w := range wants {
+		in, why := c.projectionWanted(w.prof, w.pl)
+		if why != "" {
+			continue
 		}
+		q, ok := c.passStandIn(w.pl)
+		if !ok {
+			continue
+		}
+		if !slices.Equal(placementIDs(q), placementIDs(w.pl)) {
+			// the stand-in's own input: its addresses, the same key
+			qin, why := c.projectionWanted(w.prof, q)
+			if why != "" || qin.key != in.key {
+				continue
+			}
+			in = qin
+		}
+		c.startPass(p, q, in)
+		return true
 	}
-	c.startPass(p, pl, in)
-	return true
+	return false
 }
 
 // startPass marks pl's nodes and emits the pass.
@@ -421,4 +483,24 @@ func (c *schedCore) passReleased(id core.NodeID) bool {
 // is one the runtime residual can be read against (projresidual.go).
 func (c *schedCore) passSettling(id core.NodeID) bool {
 	return c.passReleased(id) && c.nodes[id].expectStop && c.justReleased(id)
+}
+
+// notProjectedWhy is why a llama placement is not decided yet: no
+// projection of pl is kept. Every llama fit is decided on one; the pass that
+// makes it runs when the placement's nodes are free (projectionWaits).
+func (c *schedCore) notProjectedWhy(p *core.Profile, pl core.Placement) string {
+	if why := c.toolReady(); why != "" {
+		return "no llama.cpp projection can be made: " + why
+	}
+	in, why := c.projectionWanted(p, pl)
+	switch {
+	case why != "" && strings.HasPrefix(why, "the projection failed"):
+		return why
+	case why != "":
+		return "waiting for llama.cpp's projection of this placement: " + why
+	case c.passOf(p.Name) != nil:
+		return "waiting for llama.cpp's projection of this placement: it runs now"
+	}
+	_ = in
+	return "waiting for llama.cpp's projection of this placement: it runs before the first load there, once one node of each device kind in it is free"
 }

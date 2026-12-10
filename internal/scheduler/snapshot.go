@@ -287,7 +287,7 @@ func (c *schedCore) planNeed(r *PlanReport, p *core.Profile) (placer.Request, Ne
 		return req, info, err
 	}
 	r.NeedMiB, r.Measured = info.Need.MiB, info.Need.Measured
-	r.FitNeedMiB, r.NeedBasis, r.DerivedFromCtx, r.DerivedSlope = info.Need.WithMargin(), c.needBasis(info), info.DerivedFromCtx, info.Slope
+	r.FitNeedMiB, r.NeedBasis = info.Need.WithMargin(), c.needBasis(info)
 	r.NeedBasis += c.writtenNeedDropped(p) // scoped.go
 	return req, info, nil
 }

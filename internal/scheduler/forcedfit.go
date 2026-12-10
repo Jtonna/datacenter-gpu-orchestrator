@@ -2,14 +2,12 @@ package scheduler
 
 import (
 	"fmt"
-	"math"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
 )
 
 // forcedFit is the outcome of defaults.forced_fit_check for one forced
@@ -224,64 +222,17 @@ func (f *forcedFit) err(profile string) *Error {
 }
 
 // expectShares is the memory each node of pl is expected to take, in
-// placement order (agent contract CR-9, expect_mib): the whole need on a
-// single node; else the node's share of the split, measured by a load of
-// this run with the same node set and split when there is one, else
-// need x fraction, with the split skew margin on a shared-memory node (the
-// figure the fit rules hold such a node to; a node with memory of its own is
-// held to the total only, so its share takes no margin), plus, for an
-// estimate, what every device holds beyond its share (deviceCostOn). Nil when
-// the need is unknown.
+// placement order (agent contract CR-9, expect_mib): the reserved figure
+// (reserve.go: llama.cpp's projection, runtime, fill reserve, or the stored
+// peak) plus the node's margin. Nil when there is no projection of pl.
 func (c *schedCore) expectShares(p *core.Profile, pl core.Placement) []int {
-	if c.newRules() {
-		// reserve.go: the reserved figure (need share + fill reserve, or the
-		// stored peak) plus the node's margin.
-		shares, _ := c.reservedShares(p, pl)
-		if shares == nil {
-			return nil
-		}
-		out := make([]int, len(shares))
-		for i, r := range shares {
-			out[i] = r.Total + c.counted(r.Margin) // tight.go
-		}
-		return out
-	}
-	info, err := c.needAt(p, len(pl.Nodes))
-	if err != nil || info.Need.MiB <= 0 || len(pl.Nodes) == 0 {
+	shares, _ := c.reservedShares(p, pl)
+	if shares == nil {
 		return nil
 	}
-	need := info.Need.WithMargin()
-	devs := make([]int, len(pl.Nodes)) // deviceoverhead.go: each node's own per-device cost
-	for i, pn := range pl.Nodes {
-		devs[i] = c.deviceCostOn(p, info, pn.ID, len(pl.Nodes))
-	}
-	if len(pl.Nodes) == 1 {
-		return []int{need + devs[0] + c.hostOverhead(p, pl, pl.Nodes[0].ID)}
-	}
-	fracs := instance.SplitFractions(*p, pl)
-	if len(fracs) != len(pl.Nodes) {
-		return nil
-	}
-	out := make([]int, len(pl.Nodes))
-	learned := c.learnedShares(p, pl, fracs, need)
-	var proj []projShare
-	if learned == nil {
-		proj, _ = c.projectedShares(p, pl, info, need, info.Need.Measured) // projshares.go
-	}
-	for i, pn := range pl.Nodes {
-		if learned != nil {
-			out[i] = learned[i] + c.hostOverhead(p, pl, pn.ID)
-			continue
-		}
-		if proj != nil {
-			out[i] = proj[i].share + c.hostOverhead(p, pl, pn.ID) // no split skew margin
-			continue
-		}
-		share := float64(need) * fracs[i]
-		if n, ok := c.node(pn.ID); ok && n.SharedMemory && c.marginCounts() {
-			share *= 1 + c.cfg.Defaults.SplitSkewMargin
-		}
-		out[i] = int(math.Ceil(share-1e-6)) + devs[i] + c.hostOverhead(p, pl, pn.ID) + c.outputLayerOn(p, pl, pn.ID) // deviceorder.go
+	out := make([]int, len(shares))
+	for i, r := range shares {
+		out[i] = r.Total + c.counted(r.Margin) // tight.go
 	}
 	return out
 }

@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"time"
+
 	"fmt"
 	"slices"
 
@@ -27,14 +29,11 @@ import (
 // (recordBaseFree); nil when it was not.
 func (c *schedCore) projAtCreate(in *inst) {
 	in.proj = nil
-	if len(in.placement.Nodes) < 2 {
-		return
-	}
 	info, err := c.needAt(in.prof, len(in.placement.Nodes))
 	if err != nil {
 		return
 	}
-	shares, _ := c.projectedShares(in.prof, in.placement, info, info.Need.WithMargin(), false)
+	shares, _ := c.projectedShares(in.prof, in.placement, info)
 	in.proj = shares
 }
 
@@ -163,4 +162,35 @@ func (c *schedCore) addResidual(in *inst, r deviceReading) {
 			c.nodeName(r.id), r.mib, in.prof.Name, why, c.cfg.Defaults.DeviceOverheadMiB),
 		map[string]any{"node": c.nodeName(r.id), "runtime_mib": r.mib, "in_force_mib": e.MiB, "rule": outcome,
 			"log_part_mib": r.logPart, "llama_build": c.llamaBuild, "setting_mib": c.cfg.Defaults.DeviceOverheadMiB})
+}
+
+// residualSettleAt is when in's runtime residuals are read: one full
+// average window after ready; zero when there is nothing to read.
+func (c *schedCore) residualSettleAt(in *inst) time.Time {
+	if in.prof.Kind != core.KindLlama || in.child == nil || in.readyAt.IsZero() || in.devMeasured || in.proj == nil || len(deviceWorkers(in)) == 0 {
+		return time.Time{}
+	}
+	return in.readyAt.Add(max(c.cfg.Defaults.FreeAverageWindow, 0))
+}
+
+// measureResiduals runs every step: it reads every settled projected
+// load's runtime residuals once per cycle.
+func (c *schedCore) measureResiduals() {
+	for _, in := range c.insts {
+		if in.state != stReady && in.state != stDraining {
+			continue
+		}
+		at := c.residualSettleAt(in)
+		if at.IsZero() || c.now.Before(at) {
+			continue
+		}
+		rs, wait := c.residualReadings(in)
+		if wait {
+			continue
+		}
+		in.devMeasured = true
+		for _, r := range rs {
+			c.addResidual(in, r)
+		}
+	}
 }

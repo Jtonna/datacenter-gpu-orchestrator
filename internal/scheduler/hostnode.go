@@ -81,12 +81,29 @@ func hostOf(p *core.Profile, pl core.Placement) core.NodeID {
 	return pl.Nodes[0].ID
 }
 
-// hostOverhead is what hosting adds on node id of pl (host_overhead_mib on
-// the host node, 0 elsewhere).
+// Values of PlanMemoryNode.HostOverheadSource and PlanReport.HostOverheadSource.
+const (
+	// HostExtraFromSetting: the host process is charged host_extra_mib
+	// beyond its projected buffers (a discrete-GPU host, whose Host line is
+	// in system RAM, or a plan without a projection yet).
+	HostExtraFromSetting = "host_extra_mib"
+	// HostFromProjection: llama.cpp's Host line on a shared-memory host,
+	// plus host_extra_mib.
+	HostFromProjection = "projected_host_line"
+)
+
+// hostExtraOn is what the host process takes on node id beyond its
+// projected buffers and the node's runtime: host_extra_mib.
+func (c *schedCore) hostExtraOn(core.NodeID) int {
+	return max(c.cfg.Defaults.HostExtraMiB, 0)
+}
+
+// hostOverhead is what hosting adds on node id of pl beyond the device
+// share (reserve.go reservedShares has the projected figure): the host
+// extra and the counted host-memory term on the host node, 0 elsewhere.
 func (c *schedCore) hostOverhead(p *core.Profile, pl core.Placement, id core.NodeID) int {
 	if h := hostOf(p, pl); h != "" && h == id {
-		mib, _, _ := c.hostOverheadOf(p, id, len(pl.Nodes)) // hostoverhead.go: measured for this device count, else the setting
-		return mib + c.hostTermOn(p, pl, id)                // hostmem.go: 0 unless count_host_memory
+		return c.hostExtraOn(id) + c.hostTermOn(p, pl, id) // hostmem.go: 0 unless count_host_memory
 	}
 	return 0
 }
@@ -177,7 +194,7 @@ func (c *schedCore) planHost(r *PlanReport, p *core.Profile, placed *core.Placem
 	if p.Host != core.HostNode {
 		return
 	}
-	r.Host, r.HostOverheadMiB, r.HostOverheadSource = core.HostNode, max(c.cfg.Defaults.HostOverheadMiB, 0), HostOverheadFromSetting
+	r.Host, r.HostOverheadMiB, r.HostOverheadSource = core.HostNode, c.hostExtraOn(""), HostExtraFromSetting
 	var pl core.Placement
 	switch {
 	case placed != nil && len(placed.Nodes) > 0:
@@ -196,7 +213,16 @@ func (c *schedCore) planHost(r *PlanReport, p *core.Profile, placed *core.Placem
 	if len(pl.Nodes) > 0 {
 		r.HostNode = pl.Nodes[0].ID
 	}
-	r.HostOverheadMiB, r.HostOverheadSource, r.HostOverheadMeasuredAt = c.hostOverheadOf(p, r.HostNode, len(pl.Nodes))
+	r.HostOverheadMiB, r.HostOverheadSource = c.hostExtraOn(r.HostNode), HostExtraFromSetting
+	if len(pl.Nodes) > 0 {
+		pl.Host = r.HostNode
+		if shares, _ := c.reservedShares(p, pl); shares != nil && shares[0].Proj != nil {
+			r.HostOverheadMiB = shares[0].Host
+			if shares[0].Proj.host > 0 {
+				r.HostOverheadSource = HostFromProjection
+			}
+		}
+	}
 	r.HostProblem = c.hostPlacementError(p, pl)
 }
 

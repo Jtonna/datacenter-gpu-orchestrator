@@ -528,12 +528,6 @@ type PlanReport struct {
 	// "measured this run".
 	FitNeedMiB int
 	NeedBasis  string
-	// DerivedFromCtx: the need is derived from a measurement of the same
-	// model at this other context (NeedBasis says so); 0 otherwise.
-	DerivedFromCtx int
-	// DerivedSlope: the need is read from the model's own line on one device
-	// count (NeedBasis says so); nil otherwise.
-	DerivedSlope *DerivedSlope
 	// Warning is set when defaults.forced_fit_check is warn and the forced
 	// nodes' free memory is below the need: the load would start anyway.
 	Warning string
@@ -657,24 +651,22 @@ type PlanMemoryNode struct {
 	MarginMiB      int
 	MarginRule     string
 	RemainsMiB     int
-	// HostOverheadMiB is host_overhead_mib on the node that hosts the load
-	// (in ContextMiB and WillTakeMiB already); 0 on any other node.
+	// HostOverheadMiB is what the host process takes on the node that hosts
+	// the load beside its device buffers: its projected Host line on a
+	// shared-memory node, plus host_extra_mib (in ContextMiB and WillTakeMiB
+	// already); 0 on any other node.
 	HostOverheadMiB int
 	// HostMemoryMiB is the host process's checkpoints and prompt cache on
 	// the host node when count_host_memory counts them (hostmem.go; in
 	// ContextMiB and WillTakeMiB already); 0 otherwise.
 	HostMemoryMiB int `view:"omitempty"`
-	// HostOverheadSource and HostOverheadMeasuredAt say, on the host row,
-	// which figure HostOverheadMiB is (as PlanReport's); empty elsewhere.
-	HostOverheadSource     string    `view:"omitempty"`
-	HostOverheadMeasuredAt time.Time `view:"omitempty"`
-	// DeviceOverheadMiB is, for an estimated need, the per-device overhead
-	// in WillTakeMiB on this node (device_overhead_mib, or the figure
-	// measured on this node for this shape and device count), with its
-	// source and date; zero and empty for a measured need.
-	DeviceOverheadMiB        int       `view:"omitempty"`
-	DeviceOverheadSource     string    `view:"omitempty"`
-	DeviceOverheadMeasuredAt time.Time `view:"omitempty"`
+	// HostOverheadSource says, on the host row, what HostOverheadMiB is
+	// (HostFromProjection or HostExtraFromSetting); empty elsewhere.
+	HostOverheadSource string `view:"omitempty"`
+	// ProjectedHostMiB is, on the host row of a shared-memory host, the Host
+	// line llama.cpp projects (the lazily read tensors charged
+	// host_lazy_resident_mib), part of HostOverheadMiB.
+	ProjectedHostMiB int `view:"omitempty"`
 	// On a row of basis projected: the model, context and compute buffers
 	// llama.cpp projects on the node and the device runtime added (the
 	// node's measured residual or device_overhead_mib, RuntimeSource);

@@ -53,15 +53,9 @@ type CandidatePlan struct {
 	ZonesNeedKnown  bool
 }
 
-// MeasuredSource: a need taken from a measurement of this very shape (this
-// run, restored, or a written needs_mib).
-func MeasuredSource(s NeedSource) bool {
-	return s == NeedLearned || s == NeedRestored || s == NeedConfigured
-}
-
-// DerivedSource: a need derived from other contexts of the model (the
-// formula step from another context, or the model's own slope).
-func DerivedSource(s NeedSource) bool { return s == NeedDerived || s == NeedOwnSlope }
+// MeasuredSource: a need llama.cpp projected for this very shape, or a
+// written needs_mib.
+func MeasuredSource(s NeedSource) bool { return s == NeedProjected || s == NeedConfigured }
 
 // PlanCandidates plans each profile read-only on the fleet as it is. The
 // profiles are not configured; nothing is stored or changed (the needs read
@@ -115,9 +109,6 @@ func (c *schedCore) zonesNeed(p *core.Profile, cpl *CandidatePlan) {
 		k = len(cpl.IdleZones)
 	}
 	at := info
-	if k > 0 && len(info.figs) > 0 {
-		at = info.at(k) // the placer's ByCount[k] (state.go request)
-	}
 	cpl.ZonesCount, cpl.ZonesNeedKnown = k, at.Need.MiB > 0
 	cpl.ZonesNeedMiB, cpl.ZonesNeedFitMiB = at.Need.MiB, at.Need.WithMargin()
 	cpl.ZonesNeedSource, cpl.ZonesNeedBasis = at.Source, c.needBasis(at)

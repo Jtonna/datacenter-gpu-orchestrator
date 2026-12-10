@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
@@ -58,6 +57,10 @@ type projState struct {
 	passes    map[uint64]*projPass    // running passes by job (projpass.go)
 	residuals map[residKey]*hostOH    // measured device runtime by node and build (projresidual.go)
 	stateOf   map[string]projectionAt // profile -> its last pass outcome, for the plan
+	// missing is, by profile, the placements a decision asked a projection
+	// of and found none (by key): the next passes run for them
+	// (projectionWaits).
+	missing map[string]map[string]projWant
 }
 
 // residKey is a residual's key: the node and the llama build.
@@ -92,11 +95,39 @@ type ProjectionStore interface {
 	PutResidual(needstore.Residual) error
 }
 
-// projectionOn: node_memory_projection is not off.
-func (c *schedCore) projectionOn() bool {
-	m := c.cfg.Defaults.NodeMemoryProjection
-	return m != "" && m != config.ProjectionOff
+// projWant is a placement a decision found no projection of, with the
+// profile it was asked for (a hosted copy is projected as itself).
+type projWant struct {
+	prof *core.Profile
+	pl   core.Placement
 }
+
+// maxWants bounds the placements kept per profile in missing.
+const maxWants = 8
+
+// wantProjection notes that a decision on p asked for a projection of pl
+// and found none.
+func (c *schedCore) wantProjection(p *core.Profile, pl core.Placement, key string) {
+	if key == "" || p.Kind != core.KindLlama {
+		return
+	}
+	if c.proj.missing == nil {
+		c.proj.missing = map[string]map[string]projWant{}
+	}
+	m := c.proj.missing[p.Name]
+	if m == nil {
+		m = map[string]projWant{}
+		c.proj.missing[p.Name] = m
+	}
+	if _, ok := m[key]; ok || len(m) >= maxWants {
+		return
+	}
+	m[key] = projWant{prof: p, pl: pl}
+}
+
+// projectionOn: every llama placement is decided on llama.cpp's
+// projection (the placer rewrite: node_memory_projection is no longer read).
+func (c *schedCore) projectionOn() bool { return true }
 
 // toolReady says why the tool cannot be used now, or "".
 func (c *schedCore) toolReady() string {
@@ -106,7 +137,7 @@ func (c *schedCore) toolReady() string {
 	case c.proj.bin == "" || c.proj.build == "":
 		return "llama-fit-params was not checked at start"
 	case !c.buildsAgree(c.proj.build):
-		return fmt.Sprintf("llama-fit-params is llama build %s, not the build the host program and the served release agree on", c.proj.build)
+		return fmt.Sprintf("llama-fit-params is llama build %s, not the host program's build %s", c.proj.build, c.llamaBuild)
 	}
 	return ""
 }
@@ -117,16 +148,12 @@ func (c *schedCore) toolReady() string {
 // live budgets; node_memory_projection forced takes forced placements only.
 func (c *schedCore) projectionScope(p *core.Profile, pl core.Placement) string {
 	switch {
-	case !c.projectionOn():
-		return "node_memory_projection is off"
 	case !c.agents:
 		return "only agents membership is projected"
 	case p.Kind != core.KindLlama:
 		return "only a llama profile is projected"
 	case len(pl.Nodes) == 0:
 		return "the placement has no nodes"
-	case c.cfg.Defaults.NodeMemoryProjection == config.ProjectionForced && len(p.ForceNodes) == 0:
-		return "node_memory_projection is forced and the profile has no force_nodes"
 	case !fixedSplit(p, pl):
 		return "the split follows the nodes' live budgets, so it is not known before the load (set tensor_split, or use stable placement)"
 	}
@@ -153,9 +180,9 @@ func fixedSplit(p *core.Profile, pl core.Placement) bool {
 // serves every node set of those kinds.
 type projKeyDoc struct {
 	Shape      string   `json:"shape"`
-	Kinds      []string `json:"kinds"`            // --device order
-	HostedAt   int      `json:"hosted_at"`        // the host's position in that order when hosted on a node, else -1
-	Argv       []string `json:"argv"`             // without the program; the model path relative, the RPC list as kinds
+	Kinds      []string `json:"kinds"`     // --device order
+	HostedAt   int      `json:"hosted_at"` // the host's position in that order when hosted on a node, else -1
+	Argv       []string `json:"argv"`      // without the program; the model path relative, the RPC list as kinds
 	Env        []string `json:"env"`
 	LlamaBuild string   `json:"llama_build"`
 	ModelBytes int64    `json:"model_bytes"`
@@ -271,12 +298,9 @@ func (c *schedCore) projectionFor(p *core.Profile, pl core.Placement, modelBytes
 	}
 	row := c.proj.rows[in.key]
 	if row == nil {
-		return nil, in, "no projection for this node set and split yet"
+		return nil, in, noProjectionYet
 	}
 	d := row.Doc
-	if !c.buildsAgree(d.LlamaBuild) {
-		return nil, in, fmt.Sprintf("the projection is of llama build %s, not the one in use", d.LlamaBuild)
-	}
 	if d.ModelBytes != modelBytes || len(d.Devices) != len(pl.Nodes) {
 		return nil, in, "the projection is of another model file or device count"
 	}
@@ -288,6 +312,10 @@ func (c *schedCore) projectionFor(p *core.Profile, pl core.Placement, modelBytes
 	return row, in, ""
 }
 
+// noProjectionYet is projectionFor's answer when no projection of the key
+// is kept.
+const noProjectionYet = "no projection for this node set and split yet"
+
 // putProjection keeps row and queues it for the store.
 func (c *schedCore) putProjection(row *projRow) {
 	if c.proj.rows == nil {
@@ -295,6 +323,9 @@ func (c *schedCore) putProjection(row *projRow) {
 	}
 	c.proj.rows[row.Key] = row
 	delete(c.proj.failed, row.Key)
+	for _, m := range c.proj.missing {
+		delete(m, row.Key)
+	}
 	c.changed = true
 	if c.persist {
 		pr := row.Projection
