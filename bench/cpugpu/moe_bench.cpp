@@ -52,6 +52,8 @@ struct opts {
     double seconds = 10;
     ggml_type gu = GGML_TYPE_Q4_K, dn = GGML_TYPE_Q6_K;
     bool repack = false;
+    bool gpu_host_weights = false;
+    int tokens = 1;
     int mv_mb = 200, mv_parts = 4, mv_reps = 4;
 };
 
@@ -109,13 +111,19 @@ static pool_t make_pool(const opts & o, ggml_backend_t be, bool is_cpu, const st
     p.gate = ggml_new_tensor_3d(p.ctx_a, o.gu, o.n_embd, o.n_ff, o.n_expert);
     p.up   = ggml_new_tensor_3d(p.ctx_a, o.gu, o.n_embd, o.n_ff, o.n_expert);
     p.down = ggml_new_tensor_3d(p.ctx_b, o.dn, o.n_ff, o.n_embd, o.n_expert);
-    ggml_backend_buffer_type_t buft_a = ggml_backend_get_default_buffer_type(be);
+    ggml_backend_buffer_type_t buft_d = ggml_backend_get_default_buffer_type(be);
+    if (!is_cpu && o.gpu_host_weights) {
+        // the Vulkan host (pinned, host-cached) buffer type: weights the CPU could share
+        buft_d = ggml_backend_dev_host_buffer_type(ggml_backend_get_device(be));
+        if (!buft_d) { fprintf(stderr, "no host buffer type\n"); exit(1); }
+    }
+    ggml_backend_buffer_type_t buft_a = buft_d;
     if (is_cpu && o.repack && o.gu == GGML_TYPE_Q4_K) {
         auto rb = cpu_repack_buft();
         if (rb) buft_a = rb; else fprintf(stderr, "no CPU_REPACK buffer type\n");
     }
     p.buf_a = ggml_backend_alloc_ctx_tensors_from_buft(p.ctx_a, buft_a);
-    p.buf_b = ggml_backend_alloc_ctx_tensors_from_buft(p.ctx_b, ggml_backend_get_default_buffer_type(be));
+    p.buf_b = ggml_backend_alloc_ctx_tensors_from_buft(p.ctx_b, buft_d);
     if (!p.buf_a || !p.buf_b) { fprintf(stderr, "weight allocation failed\n"); exit(1); }
     ggml_backend_tensor_set(p.gate, gq.data(), 0, ggml_nbytes(p.gate));
     ggml_backend_tensor_set(p.up,   gq.data(), 0, ggml_nbytes(p.up));
@@ -129,13 +137,14 @@ static ggml_tensor * ffn(ggml_context * ctx, const opts & o, ggml_tensor * x, co
     ggml_tensor * g = ggml_mul_mat_id(ctx, p.gate, x, ids);   // [n_ff, n_used, 1]
     ggml_tensor * u = ggml_mul_mat_id(ctx, p.up, x, ids);
     ggml_tensor * h = ggml_swiglu_split(ctx, g, u);
-    ggml_tensor * d = ggml_mul_mat_id(ctx, p.down, h, ids);   // [n_embd, n_used, 1]
-    ggml_tensor * acc = ggml_view_2d(ctx, d, o.n_embd, 1, d->nb[1], 0);
+    ggml_tensor * d = ggml_mul_mat_id(ctx, p.down, h, ids);   // [n_embd, n_used, T]
+    const int T = o.tokens;
+    ggml_tensor * acc = ggml_view_2d(ctx, d, o.n_embd, T, d->nb[2], 0);
     for (int e = 1; e < n_used; e++) {
-        acc = ggml_add(ctx, acc, ggml_view_2d(ctx, d, o.n_embd, 1, d->nb[1], e * d->nb[1]));
+        acc = ggml_add(ctx, acc, ggml_view_2d(ctx, d, o.n_embd, T, d->nb[2], e * d->nb[1]));
     }
-    if (n_used == 1) acc = ggml_scale(ctx, acc, 1.0f);
-    return ggml_reshape_3d(ctx, acc, o.n_embd, 1, 1);
+    if (n_used == 1) acc = ggml_cont(ctx, acc);
+    return ggml_reshape_3d(ctx, acc, o.n_embd, 1, T);
 }
 
 struct graph_t {
@@ -151,11 +160,11 @@ static graph_t build(const opts & o, ggml_backend_t be, const std::vector<pool_t
     graph_t g;
     g.ctx = new_ctx(64 * (l1 - l0) + 64);
     g.gf = ggml_new_graph_custom(g.ctx, 64 * (l1 - l0) + 64, false);
-    g.x = ggml_new_tensor_3d(g.ctx, GGML_TYPE_F32, o.n_embd, 1, 1);
+    g.x = ggml_new_tensor_3d(g.ctx, GGML_TYPE_F32, o.n_embd, 1, o.tokens);
     ggml_set_input(g.x);
     ggml_tensor * cur = g.x;
     for (int l = l0; l < l1; l++) {
-        ggml_tensor * ids = ggml_new_tensor_2d(g.ctx, GGML_TYPE_I32, n_used, 1);
+        ggml_tensor * ids = ggml_new_tensor_2d(g.ctx, GGML_TYPE_I32, n_used, o.tokens);
         ggml_set_input(ids);
         g.ids.push_back(ids);
         cur = ffn(g.ctx, o, cur, pools[l % pools.size()], ids, n_used);
@@ -207,6 +216,8 @@ int main(int argc, char ** argv) {
         else if (a == "--gu") o.gu = parse_type(next().c_str());
         else if (a == "--down") o.dn = parse_type(next().c_str());
         else if (a == "--repack") o.repack = true;
+        else if (a == "--gpu-host-weights") o.gpu_host_weights = true;
+        else if (a == "--tokens") o.tokens = std::stoi(next());
         else if (a == "--mv-mb") o.mv_mb = std::stoi(next());
         else if (a == "--mv-parts") o.mv_parts = std::stoi(next());
         else if (a == "--mv-reps") o.mv_reps = std::stoi(next());
@@ -229,8 +240,9 @@ int main(int argc, char ** argv) {
     }
     std::mt19937 rng(1234);
     const char * cpu_feat = ggml_cpu_has_avx2() ? "avx2" : (ggml_cpu_has_avx() ? "avx" : "sse");
-    printf("config mode=%s backend=%s n_gpu=%d n_cpu=%d threads=%d layers=%d pools=%d gu=%s down=%s repack=%d cpu_simd=%s\n",
-           o.mode.c_str(), o.backend.c_str(), o.n_gpu, o.n_cpu, o.threads, o.layers, o.pools, ggml_type_name(o.gu), ggml_type_name(o.dn), o.repack, cpu_feat);
+    printf("config mode=%s backend=%s n_gpu=%d n_cpu=%d threads=%d layers=%d pools=%d gu=%s down=%s repack=%d gpu_host_weights=%d tokens=%d cpu_simd=%s\n",
+           o.mode.c_str(), o.backend.c_str(), o.n_gpu, o.n_cpu, o.threads, o.layers, o.pools, ggml_type_name(o.gu), ggml_type_name(o.dn), o.repack, o.gpu_host_weights, o.tokens, cpu_feat);
+    if (o.tokens > 1 && o.mode != "gpu" && o.mode != "cpu") { fprintf(stderr, "--tokens only for gpu/cpu modes\n"); return 2; }
     fflush(stdout);
 
     if (o.mode == "matvec") {
@@ -294,10 +306,15 @@ int main(int argc, char ** argv) {
         ggml_backend_t be = is_gpu ? gpu : cpu;
         int n_used = is_gpu ? o.n_gpu : o.n_cpu;
         graph_t g = build(o, be, is_gpu ? gpools : cpools, 0, o.layers, n_used);
-        std::vector<int32_t> ids(n_used);
+        std::vector<int32_t> ids((size_t) n_used * o.tokens);
+        std::vector<float> xs((size_t) o.n_embd * o.tokens);
+        for (size_t i = 0; i < xs.size(); i++) xs[i] = xv[i % o.n_embd];
         auto set_inputs = [&]() {
-            for (auto * t : g.ids) { draw_ids(rng, o.n_expert, n_used, ids.data()); ggml_backend_tensor_set(t, ids.data(), 0, n_used * 4); }
-            ggml_backend_tensor_set(g.x, xv.data(), 0, o.n_embd * 4);
+            for (auto * t : g.ids) {
+                for (int k = 0; k < o.tokens; k++) draw_ids(rng, o.n_expert, n_used, ids.data() + (size_t) k * n_used);
+                ggml_backend_tensor_set(t, ids.data(), 0, ids.size() * 4);
+            }
+            ggml_backend_tensor_set(g.x, xs.data(), 0, xs.size() * 4);
         };
         for (int w = 0; w < 5; w++) { set_inputs(); ggml_backend_graph_compute(be, g.gf); }
         std::vector<double> t;
@@ -311,9 +328,15 @@ int main(int argc, char ** argv) {
             t.push_back(now_ms() - t0);
         }
         if (!std::isfinite(outv[0])) printf("warning: output not finite\n");
-        char label[64];
-        snprintf(label, sizeof label, "RESULT %s-graph n_used=%d", o.mode.c_str(), n_used);
+        char label[96];
+        snprintf(label, sizeof label, "RESULT %s-graph n_used=%d tokens=%d", o.mode.c_str(), n_used, o.tokens);
         report(label, o, t, expert_bytes * n_used * o.layers, o.layers, w0, wall_s());
+        if (o.tokens > 1) {
+            double mean = 0; for (double v : t) mean += v; mean /= t.size();
+            double flop = 2.0 * o.tokens * n_used * o.layers * (3.0 * o.n_embd * o.n_ff);
+            printf("PREFILL expert_token_rows_per_ms=%.1f GFLOPs=%.1f (tokens*n_used*layers / mean ms)\n",
+                   (double) o.tokens * n_used * o.layers / mean, flop / (mean / 1e3) / 1e9);
+        }
         return 0;
     }
 

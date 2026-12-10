@@ -17,7 +17,7 @@ read -r -a flags <<<"$FLAGS"
 
 glslc -mfmt=c /bench/rt.comp -o /tmp/rt.spv.h
 mkdir -p /out/bin
-gcc -O2 -I/tmp /bench/vk_roundtrip.c -lvulkan -o /out/bin/vk_roundtrip
+gcc -O2 -pthread -I/tmp /bench/vk_roundtrip.c -lvulkan -o /out/bin/vk_roundtrip
 gcc -O2 -mavx2 -pthread /bench/membw.c -o /out/bin/membw
 
 build() { # name extra-flags...
@@ -32,10 +32,10 @@ build() { # name extra-flags...
   grep -E '^GGML_(AVX|AVX2|FMA|F16C|BMI2|SSE42|NATIVE|OPENMP)[:=]' "/build-$name/CMakeCache.txt" > "/out/$name/cpu-flags.txt" || true
 }
 build prod
-build zen2 -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON
+# (a separate AVX2 build was identical to prod: the production flags already enable AVX2)
 
 git -C /src log -1 --format='llama %H %s' > /out/SOURCE
 gcc --version | head -1 >> /out/SOURCE
 echo "apt=$APT" >> /out/SOURCE
 chown -R "$HUID:$HGID" /out
-ls -la /out/bin /out/prod /out/zen2
+ls -la /out/bin /out/prod

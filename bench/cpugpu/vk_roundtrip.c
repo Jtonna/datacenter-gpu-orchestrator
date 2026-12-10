@@ -15,6 +15,32 @@
 #include <string.h>
 #include <time.h>
 #include <vulkan/vulkan.h>
+#include <pthread.h>
+
+// --- CPU read bandwidth from a mapping (pure read, 64-bit sums) -------------
+typedef struct { const uint64_t *p; size_t n; uint64_t sum; } rd_t;
+static void *rd_worker(void *a) {
+    rd_t *r = a; uint64_t s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+    for (size_t i = 0; i + 3 < r->n; i += 4) { s0 += r->p[i]; s1 += r->p[i+1]; s2 += r->p[i+2]; s3 += r->p[i+3]; }
+    r->sum = s0 + s1 + s2 + s3; return NULL;
+}
+static double now_s2(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; }
+// returns GB/s reading `bytes` from p with nt threads (best of reps; stops early when slow)
+static double read_bw(const void *p, size_t bytes, int nt) {
+    double best = 0;
+    for (int rep = 0; rep < 3; rep++) {
+        pthread_t th[16]; rd_t r[16];
+        size_t per = bytes / nt / 8;
+        double t0 = now_s2();
+        for (int i = 0; i < nt; i++) { r[i].p = (const uint64_t *)p + per * i; r[i].n = per; pthread_create(&th[i], NULL, rd_worker, &r[i]); }
+        for (int i = 0; i < nt; i++) pthread_join(th[i], NULL);
+        double dt = now_s2() - t0;
+        double g = bytes / dt / 1e9;
+        if (g > best) best = g;
+        if (dt > 2.0) break;
+    }
+    return best;
+}
 
 static const uint32_t spv[] =
 #include "rt.spv.h"
@@ -123,6 +149,37 @@ int main(int argc, char **argv) {
     double *lat = malloc(sizeof(double) * iters);
     float *host = malloc(bytes);
     float *tmp = malloc(bytes);
+
+    {
+        size_t rb = (size_t)(argc > 3 ? atoi(argv[3]) : 256) << 20;
+        printf("\nCPU read bandwidth from a mapping, %zu MiB, pure read (GB/s, best of up to 3)\n", rb >> 20);
+        void *h = aligned_alloc(4096, rb);
+        memset(h, 1, rb);
+        printf("malloc (ordinary host memory)                         1T %6.2f  6T %6.2f\n", read_bw(h, rb, 1), read_bw(h, rb, 6));
+        free(h);
+        for (uint32_t t = 0; t < mp.memoryTypeCount; t++) {
+            VkMemoryPropertyFlags f = mp.memoryTypes[t].propertyFlags;
+            if (!(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) || (f & 0xC0)) continue;
+            VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, rb, t};
+            VkDeviceMemory mem;
+            if (vkAllocateMemory(dev, &mai, NULL, &mem) != VK_SUCCESS) { printf("type %u: alloc failed\n", t); continue; }
+            void *m;
+            CK(vkMapMemory(dev, mem, 0, rb, 0, &m));
+            double t0 = now_s2();
+            memset(m, 1, rb);
+            double wbw = rb / (now_s2() - t0) / 1e9;
+            char fs[256];
+            flags_str(f, fs);
+            // uncached reads can be very slow: measure 1T on 16 MiB first and only go bigger if fast
+            size_t probe = rb < ((size_t)16 << 20) ? rb : ((size_t)16 << 20);
+            double r1 = read_bw(m, probe, 1);
+            double r6 = read_bw(m, r1 > 2.0 ? rb : probe, 6);
+            printf("type %-2u %-44s 1T %6.2f  6T %6.2f   (CPU write %5.2f)\n", t, fs, r1, r6, wbw);
+            fflush(stdout);
+            vkUnmapMemory(dev, mem);
+            vkFreeMemory(dev, mem, NULL);
+        }
+    }
 
     printf("\nround trip = CPU write %zu B -> submit -> fence -> CPU read %zu B; %d iterations after 500 warm-up\n", bytes, bytes, iters);
     printf("%-5s %-50s %-6s %9s %9s %9s %9s %9s\n", "type", "flags", "wait", "median_us", "p90_us", "p99_us", "max_us", "mean_us");

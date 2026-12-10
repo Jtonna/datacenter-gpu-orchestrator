@@ -86,6 +86,24 @@ for s in $steps; do
     run split "$MB --mode layers --n-gpu 6 --n-cpu 0 --seconds 8"
     for t in 2 4 6; do run split "$MB --mode layers --n-gpu 6 --n-cpu 2 -t $t --seconds 8"; done
     run split "$MB --mode layers --n-gpu 7 --n-cpu 1 -t 4 --seconds 8" ;;
+  readbw)
+    run readbw './vk_roundtrip 10 2048 256' ;;
+  cpuclk)
+    # CPU-side numbers, to repeat at both GPU clocks (the APU shares one power budget)
+    for t in 4 6; do run cpuclk "$MB --mode cpu --n-cpu 2 -t $t --seconds 6"; done
+    run cpuclk './membw 6 6' ;;
+  hostw)
+    # GPU reading expert weights from the Vulkan host (host-cached) buffer type instead of device-local
+    run hostw "$MB --mode gpu --n-gpu 8 --seconds 8 --gpu-host-weights"
+    run hostw "$MB --mode gpu --n-gpu 8 --seconds 8" ;;
+  prefill)
+    run prefill "$MB --mode gpu --n-gpu 8 --tokens 512 --layers 4 --seconds 10"
+    run prefill "$MB --mode gpu --n-gpu 8 --tokens 512 --layers 4 --seconds 10 --gpu-host-weights"
+    for t in 4 6 8; do run prefill "$MB --mode cpu --n-cpu 2 --tokens 512 --layers 4 -t $t --seconds 10"; done
+    run prefill "$MB --mode cpu --n-cpu 2 --tokens 512 --layers 4 -t 6 --seconds 10 --repack"
+    # concurrency: A = CPU long, GPU window inside; B = GPU long, CPU window inside
+    run prefill "$MB --mode cpu --n-cpu 2 --tokens 512 --layers 4 -t 6 --seconds 30 > cpu.out 2>&1 & sleep 8; $MB --mode gpu --n-gpu 8 --tokens 512 --layers 4 --seconds 10; wait; cat cpu.out"
+    run prefill "$MB --mode gpu --n-gpu 8 --tokens 512 --layers 4 --seconds 30 > gpu.out 2>&1 & sleep 8; $MB --mode cpu --n-cpu 2 --tokens 512 --layers 4 -t 6 --seconds 10; wait; cat gpu.out" ;;
   tbo)
     run tbo "./test-backend-ops perf -o MUL_MAT -b Vulkan0 -p type_a=q4_K 2>&1 | grep MUL_MAT | head -20" ;;
   esac
