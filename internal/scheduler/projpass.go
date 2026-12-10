@@ -463,7 +463,7 @@ func (c *schedCore) projected(e evProjected) {
 		Host:       host,
 		LlamaBuild: c.proj.build, Release: c.buildRelease, ModelBytes: ps.in.bytes, MeasuredAt: c.now, ToolMS: e.res.Took.Milliseconds(),
 		LazySplit: proj.LazySplit, FitBuild: proj.Build, Fit: proj.Raw,
-		ScratchKnown: proj.ScratchKnown, NCtx: proj.NCtx, FlashAttn: proj.FlashAttn}}}
+		ScratchKnown: proj.ScratchKnown, NCtx: proj.NCtx, FlashAttn: proj.FlashAttn, KVQuant: proj.KVQuant}}}
 	perNode := make([]map[string]any, 0, len(proj.Devices))
 	for i, d := range proj.Devices {
 		// in --device order, by kind: the row serves any node set of these kinds

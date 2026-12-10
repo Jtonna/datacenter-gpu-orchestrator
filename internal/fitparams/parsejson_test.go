@@ -198,3 +198,14 @@ func TestParseJSONScratch(t *testing.T) {
 		t.Fatalf("no scratch: known %v err %v", q.ScratchKnown, err)
 	}
 }
+
+func TestParseJSONKVQuant(t *testing.T) {
+	p, err := Parse(qwen4, []string{"CUDA0"}, qwen4Bytes)
+	if err != nil || !p.KVQuant {
+		t.Fatalf("q8_0: %v %v", p.KVQuant, err)
+	}
+	q, err := Parse(strings.ReplaceAll(qwen4, `"q8_0"`, `"f16"`), []string{"CUDA0"}, qwen4Bytes)
+	if err != nil || q.KVQuant {
+		t.Fatalf("f16: %v %v", q.KVQuant, err)
+	}
+}

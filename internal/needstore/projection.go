@@ -105,6 +105,7 @@ type ProjectionDoc struct {
 	ScratchKnown bool `json:"scratch_known,omitempty"`
 	NCtx         int  `json:"n_ctx,omitempty"`
 	FlashAttn    bool `json:"flash_attn,omitempty"`
+	KVQuant      bool `json:"kv_quant,omitempty"`
 	// FitBuild is the build commit the tool's JSON form named; Fit is that
 	// object as printed, fields this build does not read included.
 	FitBuild string          `json:"fit_build,omitempty"`

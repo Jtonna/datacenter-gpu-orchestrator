@@ -283,13 +283,14 @@ func TestProjectionKeyNamesTheTextForm(t *testing.T) {
 }
 
 // A build that prints the backends' scratch: each RPC worker is charged its
-// self plus the flash-attention dequant buffer (4 KiB per cell; the tool
+// self plus the flash-attention dequant buffer (4 KiB per cell when the
+// model header cannot be read, + 1 MiB for split-k; the tool
 // cannot see a remote backend's scratch) and the runtime as before.
 func TestProjectionJSON_ScratchAndWorkerDequant(t *testing.T) {
 	h := loopTight(t)
 	h.request("loop")
 	ef := h.lastProject()
-	out := strings.Replace(h.loopJSON(ef), `"n_ctx":4096,`, `"n_ctx":16384,"flash_attn":"enabled",`, 1)
+	out := strings.Replace(h.loopJSON(ef), `"n_ctx":4096,`, `"n_ctx":16384,"type_k":"q8_0","type_v":"q8_0","flash_attn":"enabled",`, 1)
 	out = strings.Replace(out, `"self":329}`, `"self":329,"scratch":40}`, 1)
 	h.step(evProjected{job: ef.job, res: fitparams.Result{Stdout: out, Took: time.Second}})
 	var row *projRow
@@ -301,7 +302,20 @@ func TestProjectionJSON_ScratchAndWorkerDequant(t *testing.T) {
 	}
 	h.passStopSeen()
 	ts := targets(h.lastLaunch())
-	if ts["a"].ExpectMiB != 2946+64+600 || ts["b"].ExpectMiB != 11255+64+600 {
+	if ts["a"].ExpectMiB != 2946+65+600 || ts["b"].ExpectMiB != 11255+65+600 {
 		t.Fatalf("expect_mib a %d b %d", ts["a"].ExpectMiB, ts["b"].ExpectMiB)
+	}
+}
+
+// Without a quantized KV cache a worker has no dequant buffer.
+func TestProjectionJSON_NoDequantForAFloatCache(t *testing.T) {
+	h := loopTight(t)
+	d := needstore.ProjectionDoc{NCtx: 65536, FlashAttn: true}
+	if got := h.c.workerDequantMiB(h.c.profile("loop"), d); got != 0 {
+		t.Fatalf("f16 cache: %d", got)
+	}
+	d.KVQuant = true
+	if got := h.c.workerDequantMiB(h.c.profile("loop"), d); got != 257 {
+		t.Fatalf("q8_0 cache: %d", got)
 	}
 }

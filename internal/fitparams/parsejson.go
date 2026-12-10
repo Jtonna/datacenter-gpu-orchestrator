@@ -24,6 +24,8 @@ type (
 		Devices   *[]jsonDevice `json:"devices"`
 		Host      *jsonHost     `json:"host"`
 		NCtx      int           `json:"n_ctx"`
+		TypeK     string        `json:"type_k"`
+		TypeV     string        `json:"type_v"`
 		FlashAttn string        `json:"flash_attn"`
 	}
 	jsonFigs struct {
@@ -89,6 +91,7 @@ func parseJSON(stdout string) (Projection, error) {
 		return Projection{}, fmt.Errorf("the JSON output cannot be read: %v", err)
 	}
 	p := Projection{LazySplit: true, Build: *o.Build.Commit, NCtx: max(o.NCtx, 0), FlashAttn: o.FlashAttn == "enabled" || o.FlashAttn == "on", Raw: compact.Bytes()}
+	p.KVQuant = quantType(o.TypeK) || quantType(o.TypeV)
 	p.ScratchKnown = o.Host.Scratch != nil
 	for _, d := range *o.Devices {
 		p.ScratchKnown = p.ScratchKnown || d.Scratch != nil
@@ -201,6 +204,15 @@ func selfAgrees(what string, self int, parts []int, draft *Draft) error {
 		return fmt.Errorf("%s: self %d MiB is not the sum of its parts (%d MiB, within %d)", what, self, sum, n)
 	}
 	return nil
+}
+
+// quantType: t names a quantized KV type (q8_0, q4_0, ...), not a float.
+func quantType(t string) bool {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "", "f32", "f16", "bf16":
+		return false
+	}
+	return true
 }
 
 // figure is one required figure in 0..MaxMiB.

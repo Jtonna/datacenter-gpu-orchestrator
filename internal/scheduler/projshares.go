@@ -30,10 +30,37 @@ const (
 // context (MTP, a draft model) on the device has its own.
 const cudaContextMiB = 66
 
-// workerDequantBytesPerCell is what an RPC worker allocates per KV cell
-// for flash attention's dequantized K/V (about 4 KiB per cell for a q8_0
-// cache, 256 MiB at 64k): the tool cannot see a remote backend's scratch.
-const workerDequantBytesPerCell = 4096
+// An RPC worker's flash-attention dequant buffer, which the tool cannot
+// see (a remote backend's scratch): with a quantized KV cache, one buffer
+// of (n_embd_k_gqa + n_embd_v_gqa) f16 values per KV cell of the largest
+// attention layer, over n_ctx (every slot), plus workerDequantSplitMiB for
+// split-k. workerDequantBytesPerCell stands in when the model's header
+// cannot be read (qwen3.8's 4 KiB).
+const (
+	workerDequantBytesPerCell = 4096
+	workerDequantSplitMiB     = 1
+)
+
+// DequantSizer gives the bytes per KV cell of a profile's worker dequant
+// buffer (ConfigNeeds; deps.go).
+type DequantSizer interface {
+	DequantCellBytes(p *core.Profile) (int, error)
+}
+
+// workerDequantMiB is the dequant buffer of p on an RPC worker for a
+// projection doc d; 0 without flash attention or a quantized cache.
+func (c *schedCore) workerDequantMiB(p *core.Profile, d needstore.ProjectionDoc) int {
+	if !d.FlashAttn || !d.KVQuant || d.NCtx <= 0 {
+		return 0
+	}
+	per := workerDequantBytesPerCell
+	if s, ok := c.needs.(DequantSizer); ok {
+		if b, err := s.DequantCellBytes(p); err == nil && b > 0 {
+			per = b
+		}
+	}
+	return int((int64(d.NCtx)*int64(per)+(1<<20-1))>>20) + workerDequantSplitMiB
+}
 
 // projShare is one node's share from a projection (design 3.5):
 //
@@ -86,9 +113,7 @@ func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info Nee
 		if row.Doc.ScratchKnown {
 			s.scratch = d.ScratchMiB + draftScratch(d.Draft)
 			if d.Backend == "RPC" {
-				if row.Doc.FlashAttn {
-					s.dequant = int((int64(row.Doc.NCtx)*workerDequantBytesPerCell + (1<<20 - 1)) >> 20)
-				}
+				s.dequant = c.workerDequantMiB(p, row.Doc)
 			} else if src == RuntimeFromSetting {
 				// a device in the host process: its scratch is reported, so
 				// the setting (sized for what a worker's process leaves out)

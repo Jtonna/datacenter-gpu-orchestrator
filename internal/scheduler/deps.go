@@ -201,6 +201,41 @@ func (c *ConfigNeeds) metaOf(path string) (*gguf.Meta, error) {
 	return meta, nil
 }
 
+// DequantCellBytes is the f16 bytes per KV cell of the largest attention
+// layer of p's model (n_embd_k_gqa + n_embd_v_gqa, times 2): an RPC
+// worker's flash-attention dequant buffer per cell (projshares.go).
+func (c *ConfigNeeds) DequantCellBytes(p *core.Profile) (int, error) {
+	if p == nil || p.Kind != core.KindLlama {
+		return 0, nil
+	}
+	path, err := modelpath.Join(c.Cfg.ModelsDir, p.Model)
+	if err != nil {
+		return 0, err
+	}
+	c.mu.Lock()
+	defer supervise.Unlocked("scheduler", c.mu.Unlock)
+	m, err := c.metaOf(path)
+	if err != nil {
+		return 0, err
+	}
+	best := 0
+	for il := 0; il < m.TrunkLayers(); il++ {
+		if !m.HasKV(il) {
+			continue
+		}
+		k, err := m.NEmbdKGqa(il)
+		if err != nil {
+			return 0, err
+		}
+		v, err := m.NEmbdVGqa(il)
+		if err != nil {
+			return 0, err
+		}
+		best = max(best, (k+v)*2)
+	}
+	return best, nil
+}
+
 // Forget drops the cached need of profile name (scoped.go: a scoped name
 // may come back with other settings).
 func (c *ConfigNeeds) Forget(name string) {

@@ -105,7 +105,10 @@ type Projection struct {
 	ScratchKnown bool   `json:"scratch_known,omitempty"`
 	NCtx         int    `json:"n_ctx,omitempty"`
 	FlashAttn    bool   `json:"flash_attn,omitempty"`
-	Raw          []byte `json:"-"`
+	// KVQuant: the KV cache's type_k or type_v is a quantized type (not
+	// f32, f16 or bf16), as the JSON form prints them.
+	KVQuant bool   `json:"kv_quant,omitempty"`
+	Raw     []byte `json:"-"`
 }
 
 // ModelMiB is the model buffers over every device and the host: the whole
