@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
 )
 
 // Transaction ids for tracing (observability plan, section e). A request
@@ -68,4 +70,24 @@ func (c *schedCore) instanceKeyOfSession(s string) string {
 		}
 	}
 	return ""
+}
+
+// historyPlacement records the placement chosen for a new instance, with its
+// key and the requests it is started for (history.TPlacementChosen).
+func (c *schedCore) historyPlacement(in *inst, budgets []int, need int, measured bool) {
+	ids := make([]string, len(in.placement.Nodes))
+	for i, n := range in.placement.Nodes {
+		ids[i] = string(n.ID)
+	}
+	data := map[string]any{"nodes": ids, "budgets_mib": budgets, "need_mib": need, "measured": measured}
+	if in.hostAuto != "" {
+		host := c.serverName()
+		if in.placement.Host != "" {
+			host = c.nodeName(in.placement.Host)
+		}
+		data["host_choice"] = map[string]any{"on_node": in.placement.Host != "", "host": host, "why": in.hostAuto}
+	}
+	causeData(in, data)
+	c.recordInst(in, history.TPlacementChosen, history.Info,
+		fmt.Sprintf("Placement chosen for %s: %s.", in.prof.Name, joinNames(c.placementNames(in))), data)
 }

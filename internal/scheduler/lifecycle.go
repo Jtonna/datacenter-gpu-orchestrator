@@ -564,6 +564,7 @@ func (c *schedCore) logPlacement(in *inst) {
 	}
 	c.log.Info("placement chosen", "profile", in.prof.Name, "nodes", nodeIDStrings(in.nodeIDs()), "budgets", budgets,
 		"need_mib", need, "measured", measured, "waiters", len(in.waiters))
+	c.historyPlacement(in, budgets, need, measured) // trace.go
 }
 
 func nodeIDStrings(ids []core.NodeID) []string {

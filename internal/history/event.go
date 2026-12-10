@@ -109,6 +109,14 @@ const (
 	// file, trash_id, size_bytes, reason (owner or clearing), profiles,
 	// deleted_at, removed_by. Model file: the file.
 	TModelRemoved = "modelRemoved"
+
+	// TPlacementChosen: a new instance was created on a placement, before any
+	// launch (scheduler/trace.go). Data: nodes (ids), budgets_mib, need_mib,
+	// measured, host_choice (when the host is chosen at load time),
+	// cause_request_id and request_ids (the requests it is started for). It
+	// carries the instance key, so a load that fails before its child starts
+	// still has its decision and its cause on record.
+	TPlacementChosen = "placementChosen"
 )
 
 // Event is one history record. Ts is unix milliseconds; Seq is monotonic per
