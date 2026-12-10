@@ -67,6 +67,7 @@ var potluckRelease = agentproto.Release
 const (
 	envTestAgentPort  = "LLM_SCHEDULER_TEST_AGENT_PORT"
 	envTestWorkerPort = "LLM_SCHEDULER_TEST_WORKER_PORT"
+	envTestProbePort  = "LLM_SCHEDULER_TEST_PROBE_PORT"
 )
 
 const (

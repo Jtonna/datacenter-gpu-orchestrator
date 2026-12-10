@@ -52,6 +52,8 @@ type launch struct {
 	// feed, set for a host launch (hostlaunch.go), takes the launch log's
 	// new bytes as they are copied: the remote child reads its output there.
 	feed func([]byte)
+	// probe: a probe (6.16, WorkerTarget.Probe), served on the probe routes.
+	probe bool
 
 	mu       sync.Mutex
 	st       agentproto.LaunchState
@@ -66,6 +68,14 @@ type launch struct {
 	changed  chan struct{}
 	cancel   context.CancelFunc
 	done     chan struct{}
+}
+
+// path is the launch's routes on the agent: /launch, or /probe for a probe.
+func (l *launch) path() string {
+	if l.probe {
+		return agentproto.PathProbe
+	}
+	return agentproto.PathLaunch
 }
 
 func (l *launch) stateName() string {
@@ -175,7 +185,7 @@ func (p *Pool) newLaunches(spec scheduler.WorkerLaunchSpec) (ls []*launch, refus
 			return nil, &scheduler.WorkerResult{Node: w.Node, Reason: ReasonAgentUnreachable, Message: "the node's agent is not registered or is lost"}, append([]*launch{}, ls...)
 		}
 		p.seq++
-		l := &launch{p: p, iid: spec.IID, node: w.Node, name: a.reg.Name, rpcAddr: w.Addr, profile: spec.Profile, key: spec.InstanceKey,
+		l := &launch{p: p, iid: spec.IID, node: w.Node, name: a.reg.Name, rpcAddr: w.Addr, profile: spec.Profile, key: spec.InstanceKey, probe: w.Probe,
 			id:      fmt.Sprintf("ln-%d-%d-%d", p.o.Clock().UnixMilli(), spec.IID, p.seq),
 			base:    p.agentBase(a), // the address the call-back check reached
 			changed: make(chan struct{}, 1), done: make(chan struct{})}
@@ -211,9 +221,9 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 			supervise.Point("pool.launch_send", spec.IID) // test hook, per load
 			req := agentproto.LaunchRequest{LaunchID: l.id, Role: agentproto.RoleWorker, Release: p.o.PotluckRelease,
 				Label: spec.Label, LeaseTTLS: LeaseTTL.Seconds(), MinMemAvailableMiB: spec.Workers[i].MinMemAvailableMiB,
-				Worker: &agentproto.WorkerSpec{ModelDir: cfg.Defaults.WorkerModelDir, ExtraArgs: []string{},
+				Worker: &agentproto.WorkerSpec{ModelDir: cfg.Defaults.WorkerModelDir && !l.probe, ExtraArgs: []string{},
 					ExpectMiB: spec.Workers[i].ExpectMiB}}
-			st, ref, err := p.postLaunch(ctx, l.base, req)
+			st, ref, err := p.postLaunch(ctx, l.base+l.path(), req)
 			if err == nil && ref == nil {
 				func() {
 					l.mu.Lock()
@@ -386,7 +396,7 @@ func (p *Pool) supervise(l *launch) {
 func (p *Pool) renew(ctx context.Context, l *launch) {
 	rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(rctx, http.MethodPost, l.base+agentproto.PathLaunch+"/"+l.id+"/lease", nil)
+	req, _ := http.NewRequestWithContext(rctx, http.MethodPost, l.base+l.path()+"/"+l.id+"/lease", nil)
 	resp, err := p.o.HTTP.Do(req)
 	if err != nil {
 		p.log.Debug("lease renewal failed", "launch", l.id, "node", l.node, "err", err)
@@ -402,7 +412,7 @@ func (p *Pool) renew(ctx context.Context, l *launch) {
 func (p *Pool) poll(ctx context.Context, l *launch) {
 	rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(rctx, http.MethodGet, l.base+agentproto.PathLaunch, nil)
+	req, _ := http.NewRequestWithContext(rctx, http.MethodGet, l.base+l.path(), nil)
 	resp, err := p.o.HTTP.Do(req)
 	if err != nil {
 		if ctx.Err() == nil { // not the launch's own stop
@@ -484,7 +494,7 @@ func (p *Pool) copyLog(ctx context.Context, l *launch) {
 	}()
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(rctx, http.MethodGet, l.base+agentproto.PathLaunchLog+"?since="+strconv.FormatInt(off, 10), nil)
+	req, _ := http.NewRequestWithContext(rctx, http.MethodGet, l.base+l.path()+"/log?since="+strconv.FormatInt(off, 10), nil)
 	resp, err := p.o.HTTP.Do(req)
 	if err != nil {
 		return
@@ -578,7 +588,7 @@ func (p *Pool) Exits(ctx context.Context, iid uint64) []scheduler.WorkerReport {
 // is another launch, or did not exit in time.
 func (p *Pool) ownExit(ctx context.Context, l *launch) *agentproto.ExitInfo {
 	for {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, l.base+agentproto.PathLaunch, nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, l.base+l.path(), nil)
 		if resp, err := p.o.HTTP.Do(req); err == nil {
 			var st agentproto.LaunchState
 			derr := json.NewDecoder(resp.Body).Decode(&st)
@@ -737,13 +747,16 @@ func (p *Pool) stopLaunch(l *launch, force, lost bool) (confirmed bool) {
 	ctx, done := context.WithTimeout(context.Background(), 30*time.Second)
 	defer done()
 	p.log.Info("stopping worker launch", "launch", l.id, "node", l.node, "force", force)
-	if err := p.deleteLaunch(ctx, l.base, l.id, force); err != nil {
+	if err := p.deleteLaunch(ctx, l.base+l.path(), l.id, force); err != nil {
 		p.log.Warn("stopping worker launch failed", "launch", l.id, "node", l.node, "err", err)
 	}
-	if force {
+	switch {
+	case force && !l.probe:
 		confirmed = p.forceTail(ctx, l.base, l.id, string(l.node))
-	} else {
-		confirmed = p.waitExited(ctx, l.base, l.id, stopExitWait)
+	case force: // a probe is never reset for: /reset would end the node's launch too
+		confirmed = p.waitExited(ctx, l.base+l.path(), l.id, ForceResetWait)
+	default:
+		confirmed = p.waitExited(ctx, l.base+l.path(), l.id, stopExitWait)
 	}
 	p.copyLog(ctx, l)
 	return confirmed
@@ -753,7 +766,7 @@ func (p *Pool) stopLaunch(l *launch, force, lost bool) (confirmed bool) {
 // agent. It reports whether the launch is known to have ended (exited, or the
 // reset was answered).
 func (p *Pool) forceTail(ctx context.Context, base, id, node string) bool {
-	if p.waitExited(ctx, base, id, ForceResetWait) {
+	if p.waitExited(ctx, base+agentproto.PathLaunch, id, ForceResetWait) {
 		return true
 	}
 	p.log.Warn("forced stop did not end the launch within 5 s; resetting the agent", "launch", id, "node", node)
@@ -785,13 +798,13 @@ func (p *Pool) forceTail(ctx context.Context, base, id, node string) bool {
 	return true
 }
 
-// waitExited polls GET /launch until the launch is exited (or another launch
-// or none is current), for at most d.
-func (p *Pool) waitExited(ctx context.Context, base, id string, d time.Duration) bool {
+// waitExited polls GET at (the agent's /launch or /probe) until the launch
+// is exited (or another launch or none is current), for at most d.
+func (p *Pool) waitExited(ctx context.Context, at, id string, d time.Duration) bool {
 	end := time.Now().Add(d)
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		req, _ := http.NewRequestWithContext(rctx, http.MethodGet, base+agentproto.PathLaunch, nil)
+		req, _ := http.NewRequestWithContext(rctx, http.MethodGet, at, nil)
 		resp, err := p.o.HTTP.Do(req)
 		if err == nil {
 			var st agentproto.LaunchState
@@ -838,7 +851,7 @@ func (p *Pool) ForceNode(node core.NodeID) {
 		defer p.stops.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := p.deleteLaunch(ctx, base, id, true); err != nil {
+		if err := p.deleteLaunch(ctx, base+agentproto.PathLaunch, id, true); err != nil {
 			p.log.Warn("forced stop failed", "node", node, "launch", id, "err", err)
 		}
 		p.forceTail(ctx, base, id, string(node))
@@ -847,16 +860,17 @@ func (p *Pool) ForceNode(node core.NodeID) {
 
 // ---- agent HTTP ----
 
-// postLaunch sends POST /launch. A refusal comes back as ref; err is a
-// transport failure or an answer that is neither.
-func (p *Pool) postLaunch(ctx context.Context, base string, lr agentproto.LaunchRequest) (agentproto.LaunchState, *agentproto.LaunchRefusal, error) {
+// postLaunch sends POST to at (the agent's /launch or /probe). A refusal
+// comes back as ref; err is a transport failure or an answer that is
+// neither.
+func (p *Pool) postLaunch(ctx context.Context, at string, lr agentproto.LaunchRequest) (agentproto.LaunchState, *agentproto.LaunchRefusal, error) {
 	b, _ := json.Marshal(lr)
 	// The agent may wait for a device read and a port, so the answer may take
 	// long; a connection that cannot be made fails after ConnectTimeout (the
 	// HTTP client's dialer).
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(rctx, http.MethodPost, base+agentproto.PathLaunch, bytes.NewReader(b))
+	req, _ := http.NewRequestWithContext(rctx, http.MethodPost, at, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := p.o.HTTP.Do(req)
 	if err != nil {
@@ -878,8 +892,9 @@ func (p *Pool) postLaunch(ctx context.Context, base string, lr agentproto.Launch
 	return agentproto.LaunchState{}, nil, fmt.Errorf("launch answered %d: %s", resp.StatusCode, clip(string(body)))
 }
 
-func (p *Pool) deleteLaunch(ctx context.Context, base, id string, force bool) error {
-	u := base + agentproto.PathLaunch + "/" + id
+// deleteLaunch sends DELETE at/id (at: the agent's /launch or /probe).
+func (p *Pool) deleteLaunch(ctx context.Context, at, id string, force bool) error {
+	u := at + "/" + id
 	if force {
 		u += "?force=1"
 	}

@@ -65,6 +65,19 @@ func (p *Pool) CanHostDeviceLast(id core.NodeID) bool {
 	return a != nil && !a.left && slices.Contains(a.reg.Capabilities, agentproto.CapHostDeviceLast)
 }
 
+// ProbeAddr is scheduler.ProbeGate: the rpc address of a probe (6.16) on
+// the node, false when its agent is not active or does not advertise
+// probe.
+func (p *Pool) ProbeAddr(id core.NodeID) (string, bool) {
+	p.mu.Lock()
+	defer supervise.Unlocked("pool", p.unlock)
+	a := p.agents[string(id)]
+	if a == nil || a.left || a.lost || !slices.Contains(a.reg.Capabilities, agentproto.CapProbe) {
+		return "", false
+	}
+	return net.JoinHostPort(a.reg.Addr, strconv.Itoa(p.o.ProbePort)), true
+}
+
 // ReasonHostNodeLost is the exit reason of a host launch whose node was
 // lost: nobody could ask the node what happened.
 const ReasonHostNodeLost = "node_lost"
@@ -90,7 +103,7 @@ func (p *Pool) StartHost(ctx context.Context, spec scheduler.HostLaunchSpec) (in
 	if req.Host.TensorSplit == nil {
 		req.Host.TensorSplit = []float64{}
 	}
-	st, ref, err := p.postLaunch(ctx, l.base, req)
+	st, ref, err := p.postLaunch(ctx, l.base+agentproto.PathLaunch, req)
 	switch {
 	case ref != nil:
 		p.forget(l, true)
@@ -270,7 +283,7 @@ func (h *hostRun) stop(mode instance.StopMode) {
 	defer cancel()
 	force := mode == instance.StopKill
 	p.log.Info("stopping host launch", "launch", l.id, "node", l.node, "force", force)
-	if err := p.deleteLaunch(ctx, l.base, l.id, force); err != nil {
+	if err := p.deleteLaunch(ctx, l.base+agentproto.PathLaunch, l.id, force); err != nil {
 		p.log.Warn("stopping host launch failed", "launch", l.id, "node", l.node, "err", err)
 	}
 	if force && !p.forceTail(ctx, l.base, l.id, string(l.node)) {

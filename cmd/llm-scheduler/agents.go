@@ -43,6 +43,7 @@ func newPool(ctx context.Context, svc *cfgsvc.Service, cs *cfgstore.Store, db *b
 	}
 	o.AgentPort = envPort(envTestAgentPort, log)
 	o.WorkerPort = envPort(envTestWorkerPort, log)
+	o.ProbePort = envPort(envTestProbePort, log)
 	log.Info("membership is agents: nodes come from potluck-agent registrations",
 		"release", potluckRelease, "programs_dir", cfg.ProgramsDir)
 	return pool.New(o)

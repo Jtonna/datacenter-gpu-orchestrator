@@ -191,7 +191,7 @@ func TestLaunchRequestConnectTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := time.Now()
-	_, ref, err := p.postLaunch(context.Background(), "http://192.0.2.1:50060", agentproto.LaunchRequest{LaunchID: "ln-1"})
+	_, ref, err := p.postLaunch(context.Background(), "http://192.0.2.1:50060"+agentproto.PathLaunch, agentproto.LaunchRequest{LaunchID: "ln-1"})
 	if err == nil || ref != nil {
 		t.Fatalf("answer without a connection: %v %v", ref, err)
 	}

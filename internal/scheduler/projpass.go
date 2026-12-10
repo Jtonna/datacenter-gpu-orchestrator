@@ -145,27 +145,39 @@ func (c *schedCore) projectionPlacement(p *core.Profile) (core.Placement, bool) 
 	return pl, len(pl.Nodes) > 0
 }
 
-// passStandIn is pl with every node swapped, where it is busy, for a free
-// node of the same device kind: a projection is keyed by device kind, so
-// any node of the kind measures it. ok is false when a kind has no free
-// node left.
-func (c *schedCore) passStandIn(pl core.Placement) (core.Placement, bool) {
+// passStandIn is pl with every node that is busy either probed (agent
+// contract 6.16: a probe runs beside the node's load, on the probe port,
+// so the node itself is measured and nothing waits) or, where its agent
+// cannot, swapped for a free node of the same device kind: a projection is
+// keyed by device kind, so any node of the kind measures it. probes are
+// the nodes the pass probes. ok is false when a kind has no free node left.
+// A free node keeps the ordinary pass launch: the tested path, and the
+// load that follows the pass goes to the same node.
+func (c *schedCore) passStandIn(pl core.Placement) (q core.Placement, probes map[core.NodeID]bool, ok bool) {
 	used := map[core.NodeID]bool{}
 	for _, pn := range pl.Nodes {
 		if c.isFree(pn.ID) {
 			used[pn.ID] = true
 		}
 	}
-	q := pl
+	q = pl
 	q.Nodes = slices.Clone(pl.Nodes)
 	for i, pn := range pl.Nodes {
 		if c.isFree(pn.ID) {
 			continue
 		}
+		if addr, ok := c.probeAddr(pn.ID); ok {
+			if probes == nil {
+				probes = map[core.NodeID]bool{}
+			}
+			used[pn.ID], probes[pn.ID] = true, true
+			q.Nodes[i].Addr = addr
+			continue
+		}
 		n, ok := c.node(pn.ID)
 		kind := c.kindOf(pn.ID)
 		if !ok || kind == "" {
-			return core.Placement{}, false
+			return core.Placement{}, nil, false
 		}
 		found := false
 		for _, id := range c.sortedNodeIDs() {
@@ -181,10 +193,36 @@ func (c *schedCore) passStandIn(pl core.Placement) (core.Placement, bool) {
 			break
 		}
 		if !found {
-			return core.Placement{}, false
+			return core.Placement{}, nil, false
 		}
 	}
-	return q, true
+	return q, probes, true
+}
+
+// ProbeGate is implemented by a view whose nodes' agents may take a probe
+// (agent contract 6.16, the pool): the probe's rpc address on the node,
+// false when its agent does not advertise probe or is not active.
+type ProbeGate interface {
+	ProbeAddr(id core.NodeID) (string, bool)
+}
+
+// probeAddr is the address of a probe on busy node id, false when none
+// may be sent there now: not an agent node, out of the pool's hands
+// (unreachable, quarantined, paused, unplaced), its agent without the
+// capability, or a probe of another pass running or not confirmed ended.
+func (c *schedCore) probeAddr(id core.NodeID) (string, bool) {
+	n, ok := c.node(id)
+	if !ok || n.Local || !c.agents || !c.eligible(id) || n.Paused || c.unplaced[id] != "" {
+		return "", false
+	}
+	if ns := c.nodes[id]; ns != nil && (ns.probing != 0 || c.now.Before(ns.probeHold)) {
+		return "", false
+	}
+	g, ok := c.view.(ProbeGate)
+	if !ok {
+		return "", false
+	}
+	return g.ProbeAddr(id)
 }
 
 // projectionWanted is the pass input for p on pl, or why no pass runs
@@ -258,11 +296,11 @@ func (c *schedCore) projectionWaits(e *entry) bool {
 		if why != "" {
 			continue
 		}
-		q, ok := c.passStandIn(w.pl)
+		q, probes, ok := c.passStandIn(w.pl)
 		if !ok {
 			continue
 		}
-		if !slices.Equal(placementIDs(q), placementIDs(w.pl)) {
+		if len(probes) > 0 || !slices.Equal(placementIDs(q), placementIDs(w.pl)) {
 			// the stand-in's own input: its addresses, the same key
 			qin, why := c.projectionWanted(w.prof, q)
 			if why != "" || qin.key != in.key {
@@ -270,7 +308,7 @@ func (c *schedCore) projectionWaits(e *entry) bool {
 			}
 			in = qin
 		}
-		c.startPass(p, q, in)
+		c.startPassWith(p, q, in, probes)
 		return true
 	}
 	return false
@@ -278,12 +316,23 @@ func (c *schedCore) projectionWaits(e *entry) bool {
 
 // startPass marks pl's nodes and emits the pass.
 func (c *schedCore) startPass(p *core.Profile, pl core.Placement, in projInput) {
+	c.startPassWith(p, pl, in, nil)
+}
+
+// startPassWith is startPass with the nodes in probes probed (agent
+// contract 6.16): they are busy with a load, which keeps them; they are
+// marked probing only, never projecting.
+func (c *schedCore) startPassWith(p *core.Profile, pl core.Placement, in projInput, probes map[core.NodeID]bool) {
 	job := c.next()
 	ps := &projPass{job: job, profile: p.Name, in: in, started: c.now}
 	spec := WorkerLaunchSpec{IID: job, Profile: p.Name, Label: "projection: " + path.Base(p.Model)}
 	for _, pn := range pl.Nodes {
 		ps.nodes = append(ps.nodes, pn.ID)
-		c.ns(pn.ID).projecting = job
+		if probes[pn.ID] {
+			c.ns(pn.ID).probing = job
+		} else {
+			c.ns(pn.ID).projecting = job
+		}
 		if pn.Local || !c.agents {
 			continue // fleet membership: the node's rpc-server is up already
 		}
@@ -293,7 +342,7 @@ func (c *schedCore) startPass(p *core.Profile, pl core.Placement, in projInput) 
 			floor = int64(n.WatchdogFloorMiB)
 		}
 		// no expect_mib: the agent makes no fit check, and nothing is loaded
-		spec.Workers = append(spec.Workers, WorkerTarget{Node: pn.ID, Addr: pn.Addr, MinMemAvailableMiB: floor})
+		spec.Workers = append(spec.Workers, WorkerTarget{Node: pn.ID, Addr: pn.Addr, MinMemAvailableMiB: floor, Probe: probes[pn.ID]})
 	}
 	if c.proj.passes == nil {
 		c.proj.passes = map[uint64]*projPass{}
@@ -302,7 +351,7 @@ func (c *schedCore) startPass(p *core.Profile, pl core.Placement, in projInput) 
 	c.setProjState(p.Name, ProjectionRunning, "")
 	c.changed = true
 	names := c.nodeNames(ps.nodes)
-	c.log.Info("projecting node memory with llama-fit-params", "profile", p.Name, "nodes", names, "key", in.key[:12], "argv", strings.Join(in.argv, " "))
+	c.log.Info("projecting node memory with llama-fit-params", "profile", p.Name, "nodes", names, "probed", len(probes), "key", in.key[:12], "argv", strings.Join(in.argv, " "))
 	c.record(history.TProjection, history.Info, p.Name,
 		fmt.Sprintf("Projecting the memory of %s on %s with llama-fit-params before its first load there.", p.Name, strings.Join(names, ", ")),
 		names, "", map[string]any{"key": in.key, "argv": in.stored, "env": in.env})
@@ -320,6 +369,16 @@ func (c *schedCore) projected(e evProjected) {
 	delete(c.proj.passes, e.job)
 	for _, id := range ps.nodes {
 		ns := c.nodes[id]
+		if ns != nil && ns.probing == e.job {
+			// a probe: the node's load and state are not touched; a probe
+			// not confirmed ended is not followed by another until its
+			// lease has run out
+			ns.probing = 0
+			if e.stopUnknown || slices.Contains(e.unstopped, id) {
+				ns.probeHold = c.now.Add(passStopHold)
+			}
+			continue
+		}
 		if ns == nil || ns.projecting != e.job {
 			continue
 		}

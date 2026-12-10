@@ -34,6 +34,9 @@ type WorkerTarget struct {
 	// ExpectMiB is the launch's expect_mib (CR-9): the node's share of the
 	// profile's need. 0 sends none.
 	ExpectMiB int64
+	// Probe sends the launch as a probe (agent contract 6.16): on the probe
+	// port, taken while the node runs another launch (projpass.go).
+	Probe bool
 }
 
 // WorkerLaunchSpec is every worker launch of one load.
