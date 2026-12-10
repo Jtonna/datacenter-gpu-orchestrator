@@ -44,20 +44,22 @@ func TestProjectionRank_ProjectedIsTheReservation(t *testing.T) {
 	}
 }
 
-// A residual measured on the node for the build in use replaces the setting.
+// A residual measured on the node for the build in use replaces the setting;
+// a node of the same device kind never measured borrows it.
 func TestProjectionRank_RuntimeIsTheResidualOnceMeasured(t *testing.T) {
 	h := projHarness(t)
 	h.c.putProjection(h.keyedRow("loop", loopFits))
 	h.c.proj.residuals = map[residKey]*hostOH{{"b", projBuild}: {}}
 	h.c.proj.residuals[residKey{"b", projBuild}].MiB = 188
 	rs := h.shares("loop")
-	if rs[1].Total != 10000+1051+203+188 || rs[1].Proj.runtimeSrc != RuntimeMeasured || rs[0].Total != 2684+150+111+600 {
+	if rs[1].Total != 10000+1051+203+188 || rs[1].Proj.runtimeSrc != RuntimeMeasured || rs[0].Total != 2684+150+111+188 || rs[0].Proj.runtimeSrc != RuntimeSameKind {
 		t.Fatalf("a %d b %d (%+v)", rs[0].Total, rs[1].Total, rs[1].Proj)
 	}
-	// a residual of another build is not used
+	// a residual of another build stands in until this build's is measured
 	h.c.proj.residuals = map[residKey]*hostOH{{"b", "bbbbbbb2"}: {}}
-	if rs := h.shares("loop"); rs[1].Proj.runtimeSrc != RuntimeFromSetting {
-		t.Fatalf("residual of another build used: %+v", rs[1].Proj)
+	h.c.proj.residuals[residKey{"b", "bbbbbbb2"}].MiB = 120
+	if rs := h.shares("loop"); rs[1].Proj.runtimeSrc != RuntimeOtherBuild || rs[1].Proj.runtime != 120 {
+		t.Fatalf("residual of another build not used: %+v", rs[1].Proj)
 	}
 }
 

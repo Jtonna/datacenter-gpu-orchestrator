@@ -206,7 +206,7 @@ func TestProjectionResidual_FileLoadWorkersWithoutWireBytes(t *testing.T) {
 }
 
 // A reading above needstore.MaxResidualMiB (1536) is not the runtime: it is
-// discarded and device_overhead_mib stays.
+// discarded, and a borrows b's figure (same device kind) instead.
 func TestProjectionResidual_AboveTheBoundIsDiscarded(t *testing.T) {
 	h := projectedDevHarnessWith(t, true)
 	projectedLoad(h, 0, map[core.NodeID]int{"a": 4200 + needstore.MaxResidualMiB + 1, "b": 4400})
@@ -214,11 +214,38 @@ func TestProjectionResidual_AboveTheBoundIsDiscarded(t *testing.T) {
 	if a := h.c.proj.residuals[residKey{"a", "aaaaaaa1"}]; a != nil {
 		t.Fatalf("a reading above the bound was kept: %+v", a)
 	}
-	if mib, src := h.c.runtimeOn("a"); mib != h.cfg.Defaults.DeviceOverheadMiB || src != RuntimeFromSetting {
-		t.Fatalf("runtime on a %d %s, want the setting", mib, src)
-	}
 	if b := h.c.proj.residuals[residKey{"b", "aaaaaaa1"}]; b == nil || b.MiB != 200 {
 		t.Fatalf("b %+v", b)
+	}
+	if mib, src := h.c.runtimeOn("a"); mib != 200 || src != RuntimeSameKind {
+		t.Fatalf("runtime on a %d %s, want b's 200 (same kind)", mib, src)
+	}
+}
+
+// The runtime in force: the node's figure for the build in use, else its
+// highest on any build, else the highest of its device kind on any build,
+// else device_overhead_mib. Wiping every figure leaves the setting.
+func TestProjectionResidual_RuntimeFallbackChain(t *testing.T) {
+	h := projectedDevHarnessWith(t, true)
+	if mib, src := h.c.runtimeOn("a"); mib != h.cfg.Defaults.DeviceOverheadMiB || src != RuntimeFromSetting {
+		t.Fatalf("nothing measured: %d %s", mib, src)
+	}
+	h.c.proj.residuals = map[residKey]*hostOH{}
+	h.c.proj.residuals[residKey{"b", "oldbuild"}] = &hostOH{HostOverhead: needstore.HostOverhead{MiB: 150}}
+	h.c.proj.residuals[residKey{"b", "olderbuild"}] = &hostOH{HostOverhead: needstore.HostOverhead{MiB: 210}}
+	if mib, src := h.c.runtimeOn("a"); mib != 210 || src != RuntimeSameKind {
+		t.Fatalf("same kind: %d %s", mib, src)
+	}
+	if mib, src := h.c.runtimeOn("b"); mib != 210 || src != RuntimeOtherBuild {
+		t.Fatalf("own, other build: %d %s", mib, src)
+	}
+	h.c.proj.residuals[residKey{"a", "oldbuild"}] = &hostOH{HostOverhead: needstore.HostOverhead{MiB: 90}}
+	if mib, src := h.c.runtimeOn("a"); mib != 90 || src != RuntimeOtherBuild {
+		t.Fatalf("own beats kind: %d %s", mib, src)
+	}
+	h.c.proj.residuals[residKey{"a", h.c.llamaBuild}] = &hostOH{HostOverhead: needstore.HostOverhead{MiB: 40}}
+	if mib, src := h.c.runtimeOn("a"); mib != 40 || src != RuntimeMeasured {
+		t.Fatalf("this build: %d %s", mib, src)
 	}
 }
 

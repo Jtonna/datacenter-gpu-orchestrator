@@ -10,6 +10,13 @@ import (
 const (
 	RuntimeFromSetting = "setting"  // device_overhead_mib, until a residual is measured
 	RuntimeMeasured    = "measured" // the node's measured residual for the llama build in use
+	// RuntimeOtherBuild: the highest residual the node measured on another
+	// llama build (a build change keeps the node's figure until it is
+	// measured again).
+	RuntimeOtherBuild = "measured_other_build"
+	// RuntimeSameKind: the highest residual measured on another node of the
+	// same device kind, on any build (a node never measured borrows it).
+	RuntimeSameKind = "measured_same_kind"
 )
 
 // projShare is one node's share from a projection (design 3.5):
@@ -63,11 +70,28 @@ func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info Nee
 }
 
 // runtimeOn is the device runtime a projected share adds on node id: the
-// node's measured residual for the llama build in use, else
-// device_overhead_mib.
+// node's measured residual for the llama build in use; else the highest the
+// node measured on any build; else the highest measured on a node of the
+// same device kind, on any build; else device_overhead_mib.
 func (c *schedCore) runtimeOn(id core.NodeID) (int, string) {
 	if e := c.proj.residuals[residKey{id, c.llamaBuild}]; e != nil && c.llamaBuild != "" && (!e.restored || c.buildsAgree(e.LlamaBuild)) {
 		return e.MiB, RuntimeMeasured
+	}
+	own, kin := -1, -1
+	kind := c.kindOf(id)
+	for k, e := range c.proj.residuals {
+		switch {
+		case k.node == id:
+			own = max(own, e.MiB)
+		case kind != "" && c.kindOf(k.node) == kind:
+			kin = max(kin, e.MiB)
+		}
+	}
+	switch {
+	case own >= 0:
+		return own, RuntimeOtherBuild
+	case kin >= 0:
+		return kin, RuntimeSameKind
 	}
 	return max(c.cfg.Defaults.DeviceOverheadMiB, 0), RuntimeFromSetting
 }
@@ -81,8 +105,13 @@ func (c *schedCore) projectedText(row *projRow, s projShare) string {
 }
 
 func runtimeWords(src string) string {
-	if src == RuntimeMeasured {
+	switch src {
+	case RuntimeMeasured:
 		return "measured on the node"
+	case RuntimeOtherBuild:
+		return "measured on the node on another llama build"
+	case RuntimeSameKind:
+		return "measured on a node of the same device kind"
 	}
 	return "device_overhead_mib"
 }
