@@ -35,9 +35,21 @@ func (c *schedCore) projectNow(name string) string {
 		return "not a llama profile: nothing to project"
 	case c.passOf(p.Name) != nil:
 		return ProjectRunning
+	}
+	if c.autoHost(p) {
+		// the layouts hosted on a node are projected too: asking the host
+		// choice notes each one it finds without a projection (missing)
+		if pl, ok := c.projectionPlacement(p); ok {
+			c.chooseHost(p, pl, false)
+		}
+	}
+	switch {
 	case c.projectionWaits(&entry{prof: p}):
 		c.changed = true
 		return ProjectStarted
+	}
+	if len(c.proj.missing[p.Name]) > 0 {
+		return noPrewarmNodes // a hosted layout waits for free nodes
 	}
 	pl, ok := c.projectionPlacement(p)
 	if !ok {

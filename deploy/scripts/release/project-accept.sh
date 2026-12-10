@@ -111,6 +111,13 @@ for p in $PROFILES $EXTRA; do
   echo "-- projection $p: $res"
 done
 rec "pre-warm done"
+# the last pass's nodes settle (about 30 s) before the plans are read
+for i in $(seq 1 30); do
+  [ "$(curl -s "$C/api/status" | jq '[.instances[]?] | length')" = 0 ] && [ -z "$(curl -s "$C/api/needs" | jq -r '.projection.prewarm.pending[]?')" ] && break
+  sleep 3
+done
+sleep 35
+echo "-- copy pre-warm state: $(curl -s "$C/api/needs" | jq -c '.projection.prewarm')"
 
 echo "== profile | today (live) | copy | same nodes"
 same=0; diff=0

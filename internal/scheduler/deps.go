@@ -249,7 +249,13 @@ func (c *ConfigNeeds) compute(p *core.Profile) (NeedInfo, error) {
 			all += fs.Size()
 		}
 	}
-	return NeedInfo{Need: placer.Measured(int((all + (1 << 20) - 1) >> 20)), FileBytes: st.Size(), Source: NeedFileSize}, nil
+	if all < st.Size() {
+		all = st.Size()
+	}
+	// FileBytes is the whole model, every shard: llama.cpp's model buffers
+	// add up to it (fitparams' plausibility rule) and a projection is keyed
+	// by it.
+	return NeedInfo{Need: placer.Measured(int((all + (1 << 20) - 1) >> 20)), FileBytes: all, Source: NeedFileSize}, nil
 }
 
 // modelFileErr says why the model file of p cannot be read; a missing file
