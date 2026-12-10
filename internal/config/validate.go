@@ -381,6 +381,9 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	if d.HostOverheadMiB < 0 || d.HostOverheadMiB > 16384 {
 		add("defaults: host_overhead_mib: must be between 0 and 16384, got %d", d.HostOverheadMiB)
 	}
+	if d.HostLazyResidentMiB < 0 || d.HostLazyResidentMiB > 16384 {
+		add("defaults: host_lazy_resident_mib: must be between 0 and 16384, got %d", d.HostLazyResidentMiB)
+	}
 	if d.FreeAverageWindow > 10*time.Minute {
 		add("defaults: free_average_window: must be at most 10m, got %v", d.FreeAverageWindow)
 	}

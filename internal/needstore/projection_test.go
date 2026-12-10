@@ -10,8 +10,8 @@ import (
 func projSample(key, shape string) Projection {
 	return Projection{Key: key, Shape: shape, Doc: ProjectionDoc{Schema: ProjectionSchema, Key: json.RawMessage(`{"shape":"` + shape + `"}`),
 		Profile: "q", Argv: []string{"--model", "m.gguf", "--fit-print", "on"}, Env: []string{"CUDA_VISIBLE_DEVICES="},
-		Devices: []ProjectionDevice{{Name: "RPC0", Node: "a", ProjectionFigures: ProjectionFigures{2684, 150, 111}},
-			{Name: "RPC1", Node: "b", ProjectionFigures: ProjectionFigures{10000, 1051, 203}}},
+		Devices: []ProjectionDevice{{Name: "RPC0", Kind: "vulkan-14912", Node: "a", ProjectionFigures: ProjectionFigures{2684, 150, 111}},
+			{Name: "RPC1", Kind: "vulkan-14912", Node: "b", ProjectionFigures: ProjectionFigures{10000, 1051, 203}}},
 		Host: ProjectionFigures{303, 0, 12}, LlamaBuild: "aaaaaaa1", Release: "0.1.12", ModelBytes: 13000 << 20, MeasuredAt: t0, ToolMS: 2100}}
 }
 
@@ -44,7 +44,7 @@ func TestProjection_OwnLedgerAndTheWayBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := ledger(t, db, "needs_projection_migrations"); !slices.Equal(v, []int{1}) {
+	if v := ledger(t, db, "needs_projection_migrations"); !slices.Equal(v, []int{1, 2}) {
 		t.Fatalf("ledger %v", v)
 	}
 	for _, p := range []Projection{projSample("k1", "S"), projSample("k2", "S"), projSample("k3", "T")} {
@@ -96,11 +96,11 @@ func TestProjection_RefusesAndSkipsUnusableRows(t *testing.T) {
 	}
 	bad := []func(*Projection){
 		func(p *Projection) { p.Key = "" },
-		func(p *Projection) { p.Doc.Schema = 2 },
-		func(p *Projection) { p.Doc.Devices = p.Doc.Devices[:1] },
+		func(p *Projection) { p.Doc.Schema = 1 },
+		func(p *Projection) { p.Doc.Devices = nil },
 		func(p *Projection) { p.Doc.LlamaBuild = "" },
 		func(p *Projection) { p.Doc.ModelBytes = 0 },
-		func(p *Projection) { p.Doc.Devices[0].Node = "" },
+		func(p *Projection) { p.Doc.Devices[0].Kind = "" },
 		func(p *Projection) { p.Doc.Devices[1].ComputeMiB = -1 },
 		func(p *Projection) { p.Doc.Host.ModelMiB = MaxProjectionMiB + 1 },
 	}

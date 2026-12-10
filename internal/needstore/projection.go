@@ -21,8 +21,10 @@ import (
 // Delete(shape) drops the shape's projections; DeleteResidual(node) a
 // node's residuals.
 
-// ProjectionSchema is the version of ProjectionDoc this build writes and reads.
-const ProjectionSchema = 1
+// ProjectionSchema is the version of ProjectionDoc this build writes and
+// reads. 2: keyed by device kind, not node (the placer rewrite); version 1
+// rows are deleted by migration 2.
+const ProjectionSchema = 2
 
 // MaxProjectionMiB bounds one figure of a projection (fitparams.MaxMiB).
 const MaxProjectionMiB = 1 << 20
@@ -34,10 +36,12 @@ type ProjectionFigures struct {
 	ComputeMiB int `json:"compute_mib"`
 }
 
-// ProjectionDevice is one device line with the node it stands for.
+// ProjectionDevice is one device line with the device kind it stands for
+// (core.Node.DeviceKind) and, for reading only, the node the pass ran on.
 type ProjectionDevice struct {
 	Name string `json:"name"`
-	Node string `json:"node"`
+	Kind string `json:"kind"`
+	Node string `json:"node,omitempty"`
 	ProjectionFigures
 }
 
@@ -102,6 +106,9 @@ CREATE TABLE needs_projection_residual (
   PRIMARY KEY (node, llama_build)
 );
 `),
+	// the placer rewrite: projections are keyed by device kind; the rows
+	// keyed by node are not read again
+	execMigration(`DELETE FROM needs_projection;`),
 }
 
 // usableProjection says why d cannot be used, or "".
@@ -109,13 +116,13 @@ func usableProjection(d ProjectionDoc) string {
 	if d.Schema != ProjectionSchema {
 		return fmt.Sprintf("document version %d, this build reads %d", d.Schema, ProjectionSchema)
 	}
-	if len(d.Devices) < 2 || d.LlamaBuild == "" || d.ModelBytes <= 0 {
+	if len(d.Devices) < 1 || d.LlamaBuild == "" || d.ModelBytes <= 0 {
 		return "no usable projection"
 	}
 	figs := []ProjectionFigures{d.Host}
 	for _, x := range d.Devices {
-		if x.Node == "" {
-			return "a device without a node"
+		if x.Kind == "" {
+			return "a device without a kind"
 		}
 		figs = append(figs, x.ProjectionFigures)
 	}

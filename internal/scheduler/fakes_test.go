@@ -158,10 +158,25 @@ func (v *fakeView) Nodes() []core.Node {
 	defer v.mu.Unlock()
 	out := make([]core.Node, 0, len(v.nodes))
 	for _, n := range v.nodes {
+		if n.DeviceKind == "" {
+			n.DeviceKind = testKind(n)
+		}
 		out = append(out, n)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// testKind is a test node's device kind when the fixture sets none: the
+// kind of its memory and total, as the pool view would give it.
+func testKind(n core.Node) string {
+	switch {
+	case n.Local:
+		return core.DeviceKindOf("local", int64(n.TotalMiB))
+	case n.SharedMemory:
+		return core.DeviceKindOf("vulkan", int64(n.TotalMiB))
+	}
+	return core.DeviceKindOf("cuda", int64(n.TotalMiB))
 }
 
 func (v *fakeView) Age() time.Duration {

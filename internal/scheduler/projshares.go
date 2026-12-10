@@ -22,8 +22,12 @@ type projShare struct {
 	model, context, compute int
 	runtime                 int
 	runtimeSrc              string
-	share                   int
-	scaled                  bool // raised to the measured need
+	// host is, on the node that hosts the load when its device memory is
+	// its system memory, the host process's own buffers as llama.cpp
+	// projects them (the tool's Host line), in share. 0 elsewhere.
+	host   int
+	share  int
+	scaled bool // raised to the measured need
 }
 
 // projectedShares is the per-node figures of p on pl from a trusted
@@ -39,20 +43,26 @@ type projShare struct {
 // runtime: the node's measured residual for this llama build when there is
 // one, else device_overhead_mib (design 3.6).
 func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info NeedInfo, need int, scaleTo bool) ([]projShare, *projRow) {
-	if !c.projectionOn() || len(c.proj.rows) == 0 || len(pl.Nodes) < 2 {
+	if !c.projectionOn() || len(c.proj.rows) == 0 || len(pl.Nodes) == 0 {
 		return nil, nil
 	}
-	row, _, why := c.projectionFor(p, pl, info.FileBytes)
+	row, in, why := c.projectionFor(p, pl, info.FileBytes)
 	if row == nil || why != "" {
 		return nil, nil
 	}
 	out := make([]projShare, len(pl.Nodes))
 	sum := 0
-	for i, d := range row.Doc.Devices {
-		rt, src := c.runtimeOn(pl.Nodes[i].ID)
+	for i, d := range row.Doc.Devices { // --device order; in.order places line i
+		j := in.order[i]
+		rt, src := c.runtimeOn(pl.Nodes[j].ID)
 		s := projShare{model: d.ModelMiB, context: d.ContextMiB, compute: d.ComputeMiB, runtime: rt, runtimeSrc: src}
-		s.share = s.model + s.context + s.compute + s.runtime
-		out[i], sum = s, sum+s.share
+		if i == in.hostedAt {
+			if n, ok := c.node(pl.Nodes[j].ID); ok && n.SharedMemory {
+				s.host = c.projectedHostMiB(p, row.Doc.Host)
+			}
+		}
+		s.share = s.model + s.context + s.compute + s.runtime + s.host
+		out[j], sum = s, sum+s.share
 	}
 	if scaleTo && sum > 0 && sum < need {
 		for i := range out {

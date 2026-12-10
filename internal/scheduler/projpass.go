@@ -273,11 +273,6 @@ func (c *schedCore) projected(e evProjected) {
 	if err == nil {
 		proj, err = fitparams.Parse(e.res.Stdout, ps.in.devices, ps.in.bytes)
 	}
-	if err == nil {
-		// the tool prints the devices in --device order; keep them in
-		// placement order, as every reader of a projection expects
-		proj.Devices = instance.Unpermute(proj.Devices, ps.in.order)
-	}
 	if err == nil && !c.buildsAgree(c.proj.build) {
 		err = fmt.Errorf("the llama build in use changed during the run")
 	}
@@ -306,8 +301,10 @@ func (c *schedCore) projected(e evProjected) {
 		LlamaBuild: c.proj.build, Release: c.buildRelease, ModelBytes: ps.in.bytes, MeasuredAt: c.now, ToolMS: e.res.Took.Milliseconds()}}}
 	perNode := make([]map[string]any, 0, len(proj.Devices))
 	for i, d := range proj.Devices {
-		row.Doc.Devices = append(row.Doc.Devices, needstore.ProjectionDevice{Name: d.Name, Node: string(ps.nodes[i]), ProjectionFigures: needstore.ProjectionFigures(d.Figures)})
-		perNode = append(perNode, map[string]any{"node": names[i], "device": d.Name, "model_mib": d.ModelMiB, "context_mib": d.ContextMiB, "compute_mib": d.ComputeMiB})
+		// in --device order, by kind: the row serves any node set of these kinds
+		node := ps.nodes[ps.in.order[i]]
+		row.Doc.Devices = append(row.Doc.Devices, needstore.ProjectionDevice{Name: d.Name, Kind: ps.in.kinds[i], Node: string(node), ProjectionFigures: needstore.ProjectionFigures(d.Figures)})
+		perNode = append(perNode, map[string]any{"node": c.nodeName(node), "kind": ps.in.kinds[i], "device": d.Name, "model_mib": d.ModelMiB, "context_mib": d.ContextMiB, "compute_mib": d.ComputeMiB})
 	}
 	c.putProjection(row)
 	c.setProjState(ps.profile, ProjectionUsed, "")

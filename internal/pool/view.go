@@ -178,7 +178,7 @@ func (p *Pool) rebuildLocked() {
 	}
 	if p.probeOK {
 		ln := core.Node{ID: p.localIDLocked(), Hostname: cfg.LocalNodeName(), Local: true, Online: true,
-			TotalMiB: p.probeTotal, FreeMiB: max(p.probeTotal-p.probeUsed, 0)}
+			TotalMiB: p.probeTotal, FreeMiB: max(p.probeTotal-p.probeUsed, 0), DeviceKind: core.DeviceKindOf("local", int64(p.probeTotal))}
 		if t, ok := cfg.MatchTier(ln.Hostname, "", "", true); ok {
 			ln.Priority, ln.HeadroomMiB, ln.SharedMemory, ln.LinkMBs, ln.Settle, ln.TierIndex = t.Priority, t.HeadroomMiB, t.SharedMemory, t.LinkMBs, t.Settle, t.Index
 			nodes = append(nodes, ln)
@@ -223,6 +223,7 @@ func (p *Pool) nodeFromAgentLocked(cfg *config.Config, a *agent) (core.Node, boo
 		return n, tiered
 	}
 	n.TotalMiB, n.FreeMiB, n.FreeUnknown = int(d.TotalMiB), int(max(d.FreeMiB, 0)), false
+	n.DeviceKind = core.DeviceKindOf(d.Backend, d.TotalMiB)
 	if len(a.mem) > 0 {
 		n.FigureAt = a.mem[len(a.mem)-1].at
 	}

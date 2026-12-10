@@ -3,6 +3,7 @@ package instance
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/llamaflags"
@@ -45,4 +46,58 @@ func ProjectArgs(p core.Profile, pl core.Placement, o BuildOptions, bin string) 
 	}
 	argv = append([]string{bin}, llamaflags.StripServerOnly(args)...)
 	return append(argv, FitPrintArgs...), devices, nil
+}
+
+// ProjectArgsHosted is ProjectArgs for p hosted on a node: placement node
+// host runs the model server with its own device, the others are its RPC
+// workers. The tool runs on the scheduler's machine, which cannot open the
+// host's device, so every node, the host too, is an RPC device here (the
+// pass starts a worker on the host node as on the others), in the order
+// the hosted load names them: the workers in placement order, then the
+// host's device when hostLast (the agent's host_device_last), else the
+// host's device first. noMmap adds --no-mmap, as the host launch does
+// (HostLaunchArgs), which changes what the host process holds.
+//
+// order maps line i of the tool's output to placement node order[i].
+func ProjectArgsHosted(p core.Profile, pl core.Placement, host int, hostLast, noMmap bool, o BuildOptions, bin string) (argv, devices []string, order []int, err error) {
+	if host < 0 || host >= len(pl.Nodes) {
+		return nil, nil, nil, errors.New("instance: the host is not a node of the placement")
+	}
+	if !hostLast {
+		order = append(order, host)
+	}
+	for i := range pl.Nodes {
+		if i != host {
+			order = append(order, i)
+		}
+	}
+	if hostLast {
+		order = append(order, host)
+	}
+	// the split as the hosted load weighs it (the host first in pl, its
+	// weight less HostReserveMiB), then moved with its nodes
+	w, err := splitWeights(p, pl)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	q := pl
+	q.Host, q.HostDeviceFirst, q.HostReserveMiB = "", true, 0
+	q.Nodes = Permute(slices.Clone(pl.Nodes), order)
+	for i := range q.Nodes {
+		q.Nodes[i].Local = false
+	}
+	q.TensorSplit = nil
+	if len(pl.Nodes) > 1 {
+		q.TensorSplit = Permute(w, order)
+	}
+	pp := p
+	pp.TensorSplit = nil
+	argv, devices, err = ProjectArgs(pp, q, o, bin)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if noMmap {
+		argv = append(argv, "--no-mmap")
+	}
+	return argv, devices, order, nil
 }

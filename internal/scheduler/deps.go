@@ -127,6 +127,8 @@ type ConfigNeeds struct {
 	inputs map[string]tensorEntry
 	// outputs: output-layer sizes by path (deviceorder.go)
 	outputs map[string]outputEntry
+	// lazies: the tensors the llama fork reads on demand, by path (lazyinput.go)
+	lazies map[string]lazyEntry
 	reads   int // headers read (tests)
 }
 

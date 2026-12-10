@@ -111,10 +111,10 @@ func (c *schedCore) toolReady() string {
 	return ""
 }
 
-// projectionScope says why placement pl of p is outside what this version
-// projects, or "": agents membership, a llama profile on two or more nodes,
-// hosted on the scheduler's machine, with a split that does not follow live
-// budgets; node_memory_projection forced takes forced placements only.
+// projectionScope says why placement pl of p is outside what is projected,
+// or "": agents membership, a llama profile, on one node or many, hosted on
+// the scheduler's machine or on a node, with a split that does not follow
+// live budgets; node_memory_projection forced takes forced placements only.
 func (c *schedCore) projectionScope(p *core.Profile, pl core.Placement) string {
 	switch {
 	case !c.projectionOn():
@@ -123,10 +123,8 @@ func (c *schedCore) projectionScope(p *core.Profile, pl core.Placement) string {
 		return "only agents membership is projected"
 	case p.Kind != core.KindLlama:
 		return "only a llama profile is projected"
-	case len(pl.Nodes) < 2:
-		return "a single node needs no projection"
-	case hostOf(p, pl) != "":
-		return "a host on a node is not projected in this version: the host process runs there and builds its own command line"
+	case len(pl.Nodes) == 0:
+		return "the placement has no nodes"
 	case c.cfg.Defaults.NodeMemoryProjection == config.ProjectionForced && len(p.ForceNodes) == 0:
 		return "node_memory_projection is forced and the profile has no force_nodes"
 	case !fixedSplit(p, pl):
@@ -138,7 +136,7 @@ func (c *schedCore) projectionScope(p *core.Profile, pl core.Placement) string {
 // fixedSplit: pl's split weights do not follow live budgets (instance
 // splitWeights): an explicit split, the profile's, or steady split weights.
 func fixedSplit(p *core.Profile, pl core.Placement) bool {
-	if len(pl.TensorSplit) > 0 || len(p.TensorSplit) > 0 {
+	if len(pl.Nodes) == 1 || len(pl.TensorSplit) > 0 || len(p.TensorSplit) > 0 {
 		return true
 	}
 	for _, n := range pl.Nodes {
@@ -150,11 +148,14 @@ func fixedSplit(p *core.Profile, pl core.Placement) bool {
 }
 
 // projKeyDoc is everything that changes a projection's answer; the key is
-// its hash.
+// its hash. It names device kinds, not nodes (core.Node.DeviceKind): nodes
+// of one kind in the same positions take the same buffers, so one pass
+// serves every node set of those kinds.
 type projKeyDoc struct {
 	Shape      string   `json:"shape"`
-	Nodes      []string `json:"nodes"` // device order
-	Argv       []string `json:"argv"`  // without the program; the model path relative, the RPC list as node ids
+	Kinds      []string `json:"kinds"`            // --device order
+	HostedAt   int      `json:"hosted_at"`        // the host's position in that order when hosted on a node, else -1
+	Argv       []string `json:"argv"`             // without the program; the model path relative, the RPC list as kinds
 	Env        []string `json:"env"`
 	LlamaBuild string   `json:"llama_build"`
 	ModelBytes int64    `json:"model_bytes"`
@@ -169,10 +170,14 @@ type projInput struct {
 	stored  []string // argv as stored and keyed
 	env     []string
 	devices []string // the --device list as passed (line order of the tool's output)
+	kinds   []string // the device kind of each line
 	// order maps line i of the tool's output to placement node order[i]
-	// (instance.DeviceOrder): the stored projection is in placement order.
+	// (instance.DeviceOrder, instance.ProjectArgsHosted). A stored
+	// projection is in device order; order places it on a placement.
 	order []int
-	bytes int64
+	// hostedAt is the line of the host's device for a host on a node, else -1.
+	hostedAt int
+	bytes    int64
 }
 
 // projectionInput builds the run of the tool for p on pl and its key.
@@ -182,22 +187,43 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 	if bin == "" {
 		bin = c.cfg.Defaults.FitParamsBin
 	}
-	pl = c.withDeviceOrder(p, pl) // deviceorder.go: the order the load would run with
-	argv, devices, err := instance.ProjectArgs(*p, pl, c.build, bin)
-	if err != nil {
-		return projInput{}, err
-	}
 	if modelBytes <= 0 {
 		return projInput{}, fmt.Errorf("the model file's size is not known")
 	}
-	in := projInput{shape: shapeOf(p), argv: argv, devices: devices, order: instance.DeviceOrder(*p, pl, c.build), bytes: modelBytes,
-		env: append(instance.ChildEnvOverrides(*p, pl), c.projectionFileLoadEnv(pl)...)}
+	in := projInput{shape: shapeOf(p), bytes: modelBytes, hostedAt: -1}
+	var argv []string
+	var err error
+	if h := hostOf(p, pl); h != "" {
+		// deviceorder.go: the hosted load names the host's device last
+		// when its agent can (host_device_last)
+		host := slices.IndexFunc(pl.Nodes, func(n core.PlacedNode) bool { return n.ID == h })
+		last := c.deviceOrderOf(p, pl) == DeviceOrderHostLast
+		argv, in.devices, in.order, err = instance.ProjectArgsHosted(*p, pl, host, last, c.cfg.Defaults.HostNoMmap, c.build, bin)
+		in.hostedAt = slices.Index(in.order, host)
+	} else {
+		pl = c.withDeviceOrder(p, pl) // deviceorder.go: the order the load would run with
+		argv, in.devices, err = instance.ProjectArgs(*p, pl, c.build, bin)
+		in.order = instance.DeviceOrder(*p, pl, c.build)
+	}
+	if err != nil {
+		return projInput{}, err
+	}
+	if len(in.order) != len(pl.Nodes) {
+		return projInput{}, fmt.Errorf("the device order does not cover the placement")
+	}
+	in.argv = argv
+	in.env = append(instance.ChildEnvOverrides(*p, pl), c.projectionFileLoadEnv(pl)...)
 	var remotes []string
-	ids := make([]string, len(pl.Nodes))
-	for i, n := range pl.Nodes {
-		ids[i] = string(n.ID)
-		if !n.Local {
-			remotes = append(remotes, string(n.ID))
+	for _, j := range in.order {
+		pn := pl.Nodes[j]
+		n, _ := c.node(pn.ID)
+		kind := n.DeviceKind
+		if kind == "" {
+			return projInput{}, fmt.Errorf("%s reports no device kind", c.nodeName(pn.ID))
+		}
+		in.kinds = append(in.kinds, kind)
+		if !pn.Local || in.hostedAt >= 0 {
+			remotes = append(remotes, kind)
 		}
 	}
 	in.stored = slices.Clone(argv[1:])
@@ -209,7 +235,7 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 			in.stored[i+1] = strings.Join(remotes, ",")
 		}
 	}
-	doc, err := json.Marshal(projKeyDoc{Shape: in.shape, Nodes: ids, Argv: in.stored, Env: in.env, LlamaBuild: c.llamaBuild, ModelBytes: modelBytes})
+	doc, err := json.Marshal(projKeyDoc{Shape: in.shape, Kinds: in.kinds, HostedAt: in.hostedAt, Argv: in.stored, Env: in.env, LlamaBuild: c.llamaBuild, ModelBytes: modelBytes})
 	if err != nil {
 		return projInput{}, err
 	}
@@ -255,8 +281,8 @@ func (c *schedCore) projectionFor(p *core.Profile, pl core.Placement, modelBytes
 		return nil, in, "the projection is of another model file or device count"
 	}
 	for i, dev := range d.Devices {
-		if dev.Node != string(pl.Nodes[i].ID) {
-			return nil, in, "the projection names other nodes"
+		if dev.Kind != in.kinds[i] {
+			return nil, in, "the projection names other device kinds"
 		}
 	}
 	return row, in, ""

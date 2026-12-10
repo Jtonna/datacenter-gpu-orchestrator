@@ -366,6 +366,14 @@ type Defaults struct {
 	// A host on a node gets the new order only from an agent that advertises
 	// host_device_last.
 	HostDeviceFirst bool
+	// HostLazyResidentMiB is what a host process is charged for an
+	// input-layer tensor that llama.cpp reads on demand from the mapped
+	// model file instead of loading it (per_layer_token_embd over 4 GiB,
+	// the fork's lazy read): the part of it that stays resident. Measured
+	// at 0.2 to 1.1 GB; default 1280. Not used with host_no_mmap or when
+	// the profile turns lazy reading or mapping off: then the tensor is
+	// charged in full.
+	HostLazyResidentMiB int
 }
 
 // Values of defaults.membership. MembershipAgents is the built-in default

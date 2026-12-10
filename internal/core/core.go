@@ -3,7 +3,11 @@
 // helpers and imports no other internal package.
 package core
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 // NodeID is the fleet manager's member id (its MAC when known).
 type NodeID string
@@ -27,6 +31,12 @@ type Node struct {
 	TierIndex int
 
 	TotalMiB int // total device memory
+	// DeviceKind is what a projection of llama.cpp's memory is keyed by
+	// instead of the node: the device's backend and its total memory
+	// rounded down to 64 MiB ("vulkan-14912"). Nodes of one kind take the
+	// same model, context and compute buffers for the same arguments and
+	// split. Empty when the node reports no device.
+	DeviceKind string
 	// SystemMiB is the machine's system memory (RAM) when known, 0 otherwise:
 	// where the file cache lives. Used only for the reload-from-cache figure.
 	SystemMiB int
@@ -102,6 +112,15 @@ type RecoveryOutcome struct {
 	Reason     string
 	Nonce      string
 	DurationMs int64
+}
+
+// DeviceKindOf is the DeviceKind of a device of backend with totalMiB of
+// memory.
+func DeviceKindOf(backend string, totalMiB int64) string {
+	if backend == "" || totalMiB <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s-%d", strings.ToLower(backend), totalMiB/64*64)
 }
 
 // LiveBudgetMiB is the memory the scheduler may use on a node nobody
