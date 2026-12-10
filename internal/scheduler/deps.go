@@ -281,7 +281,8 @@ func (c *ConfigNeeds) modelFileErr(p *core.Profile, err error) error {
 // estimateFromMeta is the estimated need of a kind: llama profile from its
 // model's GGUF metadata and file size (meta.FileSize): the weights plus the
 // KV cache for the profile's context and slots, and the per-device compute
-// buffer that grows with the context (DeviceMiB).
+// buffer that grows with the context (DeviceMiB), for the profile's
+// physical batch (-ub, at most -b; default 512).
 func estimateFromMeta(meta *gguf.Meta, p *core.Profile) (NeedInfo, error) {
 	elems, err := meta.KVElemsPerToken()
 	if err != nil {
@@ -297,5 +298,5 @@ func estimateFromMeta(meta *gguf.Meta, p *core.Profile) (NeedInfo, error) {
 		return NeedInfo{}, err
 	}
 	return NeedInfo{Need: placer.Estimated(estimate.NeedMiB(meta.FileSize, kv)), FileBytes: meta.FileSize,
-		DeviceMiB: estimate.ComputeMiB(p.Ctx * parallel), window: int(meta.WindowSize)}, nil
+		DeviceMiB: estimate.ComputeMiBAt(p.Ctx*parallel, ubatchOf(p)), window: int(meta.WindowSize)}, nil
 }

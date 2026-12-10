@@ -204,9 +204,11 @@ func TestHostOverhead_DiscreteLoadRowNotUsed(t *testing.T) {
 	}
 }
 
-// TestHostOverhead_DiscreteOtherBuildNotUsed: a cycle row of 300 with
-// another llama build on a discrete node with reserve on is not used.
-func TestHostOverhead_DiscreteOtherBuildNotUsed(t *testing.T) {
+// TestHostOverhead_DiscreteOtherBuildCarried: a cycle row of 300 with
+// another llama build on a discrete node with reserve on is carried
+// (placer design step 1, rewritten on purpose: it was not used before):
+// max(300 x 1.25, 300 + 256) = 556, below the setting.
+func TestHostOverhead_DiscreteOtherBuildCarried(t *testing.T) {
 	h := discreteOH(t)
 	reserveOnSettings(h)
 	h.viewChanged()
@@ -219,15 +221,24 @@ func TestHostOverhead_DiscreteOtherBuildNotUsed(t *testing.T) {
 	e.Readings[0].Cause = HostCauseCycleHigh
 
 	r := h.c.dryPlan("q")
-	if r.HostOverheadMiB != 1024 || r.HostOverheadSource != HostOverheadFromSetting {
-		t.Fatalf("expected 1024 %q, got %d %q", HostOverheadFromSetting, r.HostOverheadMiB, r.HostOverheadSource)
+	if r.HostOverheadMiB != 556 || r.HostOverheadSource != HostOverheadCarried {
+		t.Fatalf("expected 556 %q, got %d %q", HostOverheadCarried, r.HostOverheadMiB, r.HostOverheadSource)
 	}
 	rows := h.c.hostOverheadRows()
 	if len(rows) != 1 {
 		t.Fatalf("expected 1 row, got %d", len(rows))
 	}
-	if rows[0].Used || !strings.Contains(rows[0].Why, "another llama build") {
+	if !rows[0].Used || rows[0].Why != "" {
 		t.Fatalf("row Used=%v Why=%q", rows[0].Used, rows[0].Why)
+	}
+	if n := h.c.hostOverheadNote(q, "a", 1); !strings.Contains(n, "carried from 300 MiB") {
+		t.Fatalf("note %q", n)
+	}
+	// Reserve off: the carried figure keeps the below-setting rule.
+	h.cfg.Defaults.FillReserveKiBPerToken = 0
+	h.viewChanged()
+	if r := h.c.dryPlan("q"); r.HostOverheadMiB != 1024 || r.HostOverheadSource != HostOverheadFromSetting {
+		t.Fatalf("reserve off: %d %q", r.HostOverheadMiB, r.HostOverheadSource)
 	}
 }
 

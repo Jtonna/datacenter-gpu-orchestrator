@@ -44,7 +44,9 @@ import (
 // Like every measured constant it is keyed by shape + machine + device
 // count and never used across device counts. The figure in force follows
 // the keep-the-higher rule (needstore Add). A figure restored from another
-// llama build only raises the setting; one measured on a model file of
+// llama build below the setting is carried (carryMiB: plus 25 %, at least
+// plus 256 MiB, at most the setting) until a load measures again; one
+// above the setting is used as it is. One measured on a model file of
 // another size is not used. device_overhead_setting_only plans with the
 // setting again (the figures are kept). Forgetting the shape forgets them.
 //
@@ -58,6 +60,9 @@ import (
 const (
 	DeviceOverheadFromSetting = "setting"  // device_overhead_mib
 	DeviceOverheadMeasured    = "measured" // measured on that node for that shape and device count
+	// DeviceOverheadCarried: measured on another llama build, plus
+	// carryMiB's margin.
+	DeviceOverheadCarried = "carried_from_build"
 )
 
 // deviceMovingMiB: a node whose latest and average free figures differ by
@@ -134,8 +139,11 @@ func (c *schedCore) deviceOverheadOf(p *core.Profile, id core.NodeID, devices in
 	if !ok || c.otherModelFile(p, e) {
 		return setting, DeviceOverheadFromSetting, time.Time{}
 	}
-	if e.restored && !c.buildsAgree(e.LlamaBuild) && e.MiB <= setting {
-		return setting, DeviceOverheadFromSetting, time.Time{} // another llama build: it only raises the setting
+	if c.otherBuild(e) && e.MiB <= setting {
+		if v := carryMiB(e.MiB); v < setting {
+			return v, DeviceOverheadCarried, e.MeasuredAt // another llama build: carried
+		}
+		return setting, DeviceOverheadFromSetting, time.Time{}
 	}
 	return e.MiB, DeviceOverheadMeasured, e.MeasuredAt
 }

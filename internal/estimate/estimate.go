@@ -69,13 +69,29 @@ const maxInt = int(^uint(0) >> 1)
 // n_ubatch (512) x 8 bytes, which each device holds for its own layers.
 const ComputeBytesPerCtxToken = 4096
 
-// ComputeMiB is the context-dependent compute buffer of one device, rounded
-// up to whole MiB.
+// DefaultUBatch is llama.cpp's default physical batch (-ub), the one
+// ComputeBytesPerCtxToken was measured with.
+const DefaultUBatch = 512
+
+// ComputeMiB is the context-dependent compute buffer of one device at the
+// default physical batch, rounded up to whole MiB.
 func ComputeMiB(ctxTotal int) int {
+	return ComputeMiBAt(ctxTotal, DefaultUBatch)
+}
+
+// ComputeMiBAt is the context-dependent compute buffer of one device for a
+// physical batch of ubatch tokens (-ub): n_ctx x n_ubatch x 8 bytes, which is
+// ComputeBytesPerCtxToken at the default 512 (the attention scores of one
+// batch over the whole context). Measured: -ub 1024 gave 907 to 915 MiB
+// per console where 512 gave 466 to 470 MiB. ubatch <= 0 means the default.
+func ComputeMiBAt(ctxTotal, ubatch int) int {
 	if ctxTotal <= 0 {
 		return 0
 	}
-	return int((int64(ctxTotal)*ComputeBytesPerCtxToken + mib - 1) / mib)
+	if ubatch <= 0 {
+		ubatch = DefaultUBatch
+	}
+	return int((int64(ctxTotal)*int64(ubatch)*8 + mib - 1) / mib)
 }
 
 // NeedMiB is the estimated need: the model file size rounded up to MiB plus kvMiB.

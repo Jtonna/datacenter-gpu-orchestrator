@@ -28,11 +28,33 @@ import (
 // reading replaces it only when higher; it comes down only when the llama
 // build or the model file changed, or when three consecutive readings are
 // all lower (then to the highest of the three). A cycle that ends
-// abnormally gives its highest reading of the cycle, by the same rule. A
-// figure restored from another llama build may only raise the setting; one
+// abnormally gives its highest reading of the cycle, by the same rule. One
 // measured on a model file of another size is not used. Forgetting the
 // shape forgets its host overheads. host_overhead_setting_only plans every
 // host with the setting again (the figures are kept).
+//
+// What a plan charges when the shape has no usable figure on the node (the
+// fallback ladder, placer design step 1). Before, it was the setting: after
+// a llama change no figure was trusted, a profile that fit only with its
+// measured figure was never started, so it was never measured again (qwen4
+// on desktop-llm: 154 MiB measured, 1024 charged, 175 MiB short). Now:
+//
+//  1. the row of the shape, node and device count on the current build, as
+//     before;
+//  2. that row from another llama build: carried as carryMiB (the reading
+//     plus 25 %, at least plus 256 MiB) until a load measures again; a
+//     figure above the setting is still used as it is;
+//  3. on a discrete-GPU node with no row for the shape: the highest figure
+//     in force on that node over every shape and device count, carried the
+//     same way. There the figure is the driver's share, which does not
+//     follow the model (154 to 216 MiB on desktop-llm over three builds and
+//     two models);
+//  4. the setting (on a shared-memory node the setting plus the input
+//     layer, hostinput.go).
+//
+// Rungs 2 and 3 are capped at rung 4, so no plan charges more than before.
+// On a discrete-GPU node they keep the other rules of a below-setting figure
+// (a normal cycle that served requests, the fill reserve on).
 //
 // On a discrete-GPU host node (core.Node.SharedMemory false), the averaged
 // host overhead reading is not stored at settle time; instead the highest
@@ -66,7 +88,23 @@ const (
 	// HostOverheadInputUnreadable: the model's input layer could not be
 	// read, so a shared-memory node is not chosen as its host (hostinput.go).
 	HostOverheadInputUnreadable = "input_layer_unreadable"
+	// HostOverheadCarried: the shape's figure on that node measured on
+	// another llama build, plus carryMiB's margin (rung 2).
+	HostOverheadCarried = "carried_from_build"
+	// HostOverheadNodeHighest: no figure for the shape on that
+	// discrete-GPU node: the node's highest figure over all shapes, plus
+	// carryMiB's margin (rung 3).
+	HostOverheadNodeHighest = "node_highest"
 )
+
+// carryMiB is a figure measured elsewhere (another llama build, another
+// shape on the same discrete-GPU node) as a plan uses it until a load
+// measures again: the figure plus 25 %, at least plus 256 MiB. The terms it
+// is used for are small (0 to 320 MiB observed), so the margin costs tens of
+// MiB where the setting cost hundreds.
+func carryMiB(mib int) int {
+	return max((mib*5+3)/4, mib+256)
+}
 
 // HostOverheadStore keeps the measured host overheads (needstore.Store).
 // A NeedStore without it keeps them for the run only.
@@ -138,9 +176,11 @@ func (c *schedCore) discreteHost(id core.NodeID) bool {
 }
 
 // discreteLowerRefused returns "" when the below-setting measured figure e
-// may be used on a discrete-GPU host node. When c.discreteHost(id) &&
-// e.MiB < setting, it returns the first reason that applies, in this order:
-// wrong cause, wrong build, reserve off. Otherwise it returns "".
+// may be used on a discrete-GPU host node (as it is, or carried from
+// another llama build). When c.discreteHost(id) && e.MiB < setting, it
+// returns the first reason that applies, in this order: wrong cause,
+// reserve off. Otherwise it returns "". Another llama build is not a
+// reason: such a figure is carried (hostOverheadOf).
 func (c *schedCore) discreteLowerRefused(id core.NodeID, e *hostOH, setting int) string {
 	if !(c.discreteHost(id) && e.MiB < setting) {
 		return ""
@@ -148,43 +188,111 @@ func (c *schedCore) discreteLowerRefused(id core.NodeID, e *hostOH, setting int)
 	if e.Cause != HostCauseCycleHigh {
 		return "below host_overhead_mib on a discrete-GPU node: used only from a normal cycle that served requests"
 	}
-	if !c.buildsAgree(e.LlamaBuild) {
-		return "below host_overhead_mib on a discrete-GPU node: measured on another llama build"
-	}
 	if !c.reserveOn() {
 		return "below host_overhead_mib on a discrete-GPU node: used only while fill_reserve_kib_per_token is on"
 	}
 	return ""
 }
 
+// otherBuild: e was restored from another llama build than the one that
+// runs now (a figure measured in this run is always of the current build).
+func (c *schedCore) otherBuild(e *hostOH) bool {
+	return e.restored && !c.buildsAgree(e.LlamaBuild)
+}
+
 // hostOverheadOf is what hosting p on node id of a placement of devices
-// devices takes: the figure, where it comes from (HostOverheadFromSetting or
-// HostOverheadMeasured) and, for a measured one, the date of the reading in
-// force.
+// devices takes: the figure, where it comes from (a HostOverhead* source)
+// and, for one taken from a reading, the date of that reading. It walks the
+// fallback ladder (top of this file): the shape's figure on this build;
+// that figure from another build, carried; on a discrete-GPU node the
+// node's highest figure, carried; else hostOverheadUnmeasured. A carried
+// figure is never above what hostOverheadUnmeasured charges.
 //
-// On a discrete-GPU host node, a stored figure below host_overhead_mib
-// lowers the plan's charge only when (a) the figure came from a normal cycle
-// (HostCauseCycleHigh), (b) it was measured on the current llama build
-// (buildsAgree), and (c) the fill reserve is on (reserveOn). Otherwise the
-// plan uses host_overhead_mib. Shared-memory nodes and figures at or above
-// the setting behave as before. With no usable reading on the node, a
-// shared-memory node is charged hostOverheadUnmeasured (the input layer).
+// On a discrete-GPU host node a figure below host_overhead_mib, as it is or
+// carried, is used only when it came from a normal cycle
+// (HostCauseCycleHigh) and the fill reserve is on (discreteLowerRefused);
+// otherwise the plan uses host_overhead_mib, as before.
 func (c *schedCore) hostOverheadOf(p *core.Profile, id core.NodeID, devices int) (int, string, time.Time) {
 	setting := max(c.cfg.Defaults.HostOverheadMiB, 0)
 	if c.cfg.Defaults.HostOverheadSettingOnly || id == "" {
 		return setting, HostOverheadFromSetting, time.Time{}
 	}
 	e, ok := c.hostOverheadAt(shapeOf(p), id, devices)
-	if !ok || c.otherModelFile(p, e) {
-		return c.hostOverheadUnmeasured(p, id, setting)
+	if ok && !c.otherModelFile(p, e) {
+		if c.discreteLowerRefused(id, e, setting) != "" {
+			return setting, HostOverheadFromSetting, time.Time{}
+		}
+		other := c.otherBuild(e) || (c.discreteHost(id) && !c.buildsAgree(e.LlamaBuild))
+		if !other || e.MiB > setting {
+			return e.MiB, HostOverheadMeasured, e.MeasuredAt // rung 1 (or a figure above the setting)
+		}
+		capMiB, src, at := c.hostOverheadUnmeasured(p, id, setting)
+		if v := carryMiB(e.MiB); v < capMiB && src != HostOverheadInputUnreadable {
+			return v, HostOverheadCarried, e.MeasuredAt // rung 2
+		}
+		return capMiB, src, at
 	}
-	if e.restored && !c.buildsAgree(e.LlamaBuild) && e.MiB <= setting {
-		return c.hostOverheadUnmeasured(p, id, setting) // another llama build: it only raises the setting
+	capMiB, src, at := c.hostOverheadUnmeasured(p, id, setting)
+	if top, ok := c.nodeHighestHost(id); ok && src == HostOverheadFromSetting {
+		if v := carryMiB(top.MiB); v < capMiB {
+			return v, HostOverheadNodeHighest, top.MeasuredAt // rung 3
+		}
 	}
-	if c.discreteLowerRefused(id, e, setting) != "" {
-		return setting, HostOverheadFromSetting, time.Time{}
+	return capMiB, src, at
+}
+
+// nodeHighestHost is the highest host overhead in force on discrete-GPU
+// node id over every shape and device count that a plan may use there
+// (discreteLowerRefused), on any llama build; false when there is none or
+// id is not a discrete-GPU node.
+func (c *schedCore) nodeHighestHost(id core.NodeID) (*hostOH, bool) {
+	if !c.discreteHost(id) || !c.reserveOn() {
+		return nil, false
 	}
-	return e.MiB, HostOverheadMeasured, e.MeasuredAt
+	var top *hostOH
+	for k, e := range c.hostOHs {
+		if k.node != id || e.Cause != HostCauseCycleHigh || e.MiB <= 0 {
+			continue
+		}
+		if top == nil || e.MiB > top.MiB {
+			top = e
+		}
+	}
+	return top, top != nil
+}
+
+// hostOverheadNote is the part of a refusal that says how the host overhead
+// was charged when that was not the shape's own measurement on this build:
+// "" for a measured figure. It names the figure it could not use and why,
+// so a plan short only because of a fallback says so.
+func (c *schedCore) hostOverheadNote(p *core.Profile, id core.NodeID, devices int) string {
+	mib, src, _ := c.hostOverheadOf(p, id, devices)
+	setting := max(c.cfg.Defaults.HostOverheadMiB, 0)
+	switch src {
+	case HostOverheadMeasured, HostOverheadInputUnreadable:
+		return ""
+	case HostOverheadWithInput:
+		return fmt.Sprintf("; host overhead %d MiB is host_overhead_mib plus the input layer: not measured for this shape on this node yet", mib)
+	case HostOverheadCarried:
+		e, _ := c.hostOverheadAt(shapeOf(p), id, devices)
+		return fmt.Sprintf("; host overhead %d MiB carried from %d MiB measured on llama %q, until a load measures it on this build", mib, e.MiB, shortBuild(e.LlamaBuild))
+	case HostOverheadNodeHighest:
+		top, _ := c.nodeHighestHost(id)
+		return fmt.Sprintf("; host overhead %d MiB from the node's highest measured figure (%d MiB, %s), not yet measured for this shape", mib, top.MiB, top.Profile)
+	}
+	if c.cfg.Defaults.HostOverheadSettingOnly {
+		return fmt.Sprintf("; host overhead charged at host_overhead_mib (%d MiB): host_overhead_setting_only is on", setting)
+	}
+	if e, ok := c.hostOverheadAt(shapeOf(p), id, devices); ok {
+		why := c.discreteLowerRefused(id, e, setting)
+		if c.otherModelFile(p, e) {
+			why = "measured on a model file of another size"
+		}
+		if why != "" {
+			return fmt.Sprintf("; host overhead charged at the setting: the measured %d MiB is not used (%s)", e.MiB, why)
+		}
+	}
+	return fmt.Sprintf("; host overhead charged at the setting (%d MiB): not measured for this shape on this node yet", mib)
 }
 
 // hostOverheadUnmeasured is the host overhead of p on node id with no
@@ -474,12 +582,12 @@ func numberOf(v any) (int, bool) {
 }
 
 // HostOverheadRow is one measured host overhead in GET /api/needs. Used
-// says whether plans use it now (not with host_overhead_setting_only, not
-// when it was restored from another llama build and is not above the
-// setting, or on a discrete-GPU node with a below-setting figure from the
-// wrong cause, build, or without fill reserve); Profiles are the profiles
-// of its shape. Why explains why a below-setting measured figure is not used;
-// empty when the figure is used or when another rule decides.
+// says whether plans use it now, as it is or carried from another llama
+// build (not with host_overhead_setting_only, or on a discrete-GPU node
+// with a below-setting figure from the wrong cause or without fill
+// reserve); Profiles are the profiles of its shape. Why explains why a
+// below-setting measured figure is not used; empty when the figure is used
+// or when another rule decides.
 type HostOverheadRow struct {
 	Shape      string
 	Node       core.NodeID
@@ -522,7 +630,7 @@ func (c *schedCore) hostOverheadRows() []HostOverheadRow {
 		why := c.discreteLowerRefused(k.node, e, setting)
 		r := HostOverheadRow{Shape: k.shape, Node: k.node, NodeName: c.nodeName(k.node), Devices: k.devices, MiB: e.MiB, LogHostMiB: e.LogHostMiB,
 			MeasuredBy: e.Profile, MeasuredAt: e.MeasuredAt, Release: e.Release, LlamaBuild: e.LlamaBuild, Cause: e.Cause, Restored: e.restored,
-			Used:     !c.cfg.Defaults.HostOverheadSettingOnly && (!e.restored || c.buildsAgree(e.LlamaBuild) || e.MiB > setting) && why == "",
+			Used:     !c.cfg.Defaults.HostOverheadSettingOnly && why == "",
 			Readings: slices.Clone(e.Readings), Profiles: usersOf(k), Why: why}
 		if r.Readings == nil {
 			r.Readings = []needstore.HostReading{}

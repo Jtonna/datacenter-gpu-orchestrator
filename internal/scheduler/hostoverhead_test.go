@@ -106,14 +106,23 @@ func TestHostOverhead_SettingFirstThenTheMeasurementOnThatNodeOnly(t *testing.T)
 	if got := h2.c.expectShares(h2.c.cfg.Profiles["q"], onNode("a")); !slices.Equal(got, []int{4600}) {
 		t.Fatalf("restored: %v", got)
 	}
-	// Restored on another llama build: it may only raise the setting.
+	// Restored on another llama build: carried (placer design step 1,
+	// rewritten on purpose: before, it could only raise the setting):
+	// max(600 x 1.25, 600 + 256) = 856, below the setting.
 	h3 := ohHarness(t)
 	h3.c.llamaBuild, h3.c.servedBuild = "bbbbbbb2", "bbbbbbb2"
 	h3.c.restoreNeeds(st)
 	h3.c.servedBuild = "bbbbbbb2"
-	if r := h3.c.dryPlan("q"); r.HostOverheadMiB != 1024 || r.HostOverheadSource != HostOverheadFromSetting {
+	if r := h3.c.dryPlan("q"); r.HostOverheadMiB != 856 || r.HostOverheadSource != HostOverheadCarried {
 		t.Fatalf("other build: %d %q", r.HostOverheadMiB, r.HostOverheadSource)
 	}
+	// Capped at the setting: with host_overhead_mib 800 the carry (856)
+	// would charge more than before, so the setting is charged.
+	h3.cfg.Defaults.HostOverheadMiB = 800
+	if r := h3.c.dryPlan("q"); r.HostOverheadMiB != 800 || r.HostOverheadSource != HostOverheadFromSetting {
+		t.Fatalf("other build, capped: %d %q", r.HostOverheadMiB, r.HostOverheadSource)
+	}
+	h3.cfg.Defaults.HostOverheadMiB = 1024
 
 	// The way back without a rollback: host_overhead_setting_only.
 	h2.cfg.Defaults.HostOverheadSettingOnly = true

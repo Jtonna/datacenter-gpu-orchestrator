@@ -9,7 +9,9 @@
 #
 # env: POTLUCK_ROOT (default /srv/potluck), LIVE (default http://127.0.0.1:3122),
 #      PLAN_MODELS (space-separated models to ask POST /api/plan for on the copy),
-#      COPY_SETTINGS (JSON PATCHed to the copy's settings before those plans, to try a change).
+#      COPY_SETTINGS (JSON PATCHed to the copy's settings before those plans, to try a change),
+#      COPY_PROFILES (POST /api/config/profiles bodies, one JSON per line, created on the copy
+#      only before those plans, to try a profile that live does not have).
 set -u
 IMG=${1:?image}; PROG=${2:?programs root}; SRC=${3:?src tree}
 ROOT=${POTLUCK_ROOT:-/srv/potluck}; LIVE=${LIVE:-http://127.0.0.1:3122}
@@ -46,8 +48,13 @@ echo "-- /api/nodes"; curl -s "http://$IP:8080/api/nodes" | jq -r '.nodes[] | "\
 echo "-- profiles: $(curl -s "http://$IP:8080/api/profiles" | jq '.profiles|length')"
 echo "-- setting host_device_first: $(curl -s "http://$IP:8080/api/config/settings" | jq -c '.settings.host_device_first')"
 [ -n "${COPY_SETTINGS:-}" ] && { echo "-- copy settings $COPY_SETTINGS"; curl -s -X PATCH "http://$IP:8080/api/config/settings" -d "$COPY_SETTINGS" | jq -c '{revision, changes}'; }
+[ -n "${COPY_PROFILES:-}" ] && printf '%s\n' "$COPY_PROFILES" | while IFS= read -r body; do
+  [ -n "$body" ] || continue
+  echo "-- copy profile $(echo "$body" | jq -r .id)"; curl -s -X POST "http://$IP:8080/api/config/profiles" -d "$body" | jq -c '{revision, id, error}'
+done
+[ -n "${COPY_PROFILES:-}" ] && sleep 5
 for m in ${PLAN_MODELS:-}; do
-  echo "-- plan $m"; curl -s -X POST "http://$IP:8080/api/plan" -d "{\"model\":\"$m\"}" | jq -c '{action, host, host_node, need_basis, need_mib, host_overhead_mib, host_overhead_source, host_choice: (.host_choice // "" | .[0:900]), placement: [.placement[]? | {id, budget_mib}]}'
+  echo "-- plan $m"; curl -s -X POST "http://$IP:8080/api/plan" -d "{\"model\":\"$m\"}" | jq -c '{action, host, host_node, need_basis, need_mib, host_overhead_mib, host_overhead_source, reason: (.reason // "" | .[0:900]), host_choice: (.host_choice // "" | .[0:900]), placement: [.placement[]? | {id, budget_mib}]}'
 done
 echo "-- /ui/ $(curl -s -o /dev/null -w %{http_code} "http://$IP:8080/ui/")"
 echo "-- served UI"; NODE_DOCKER_NET=$NET UI_EXEC=$SRC/scripts/ui-exec.mjs "$HERE/ui-served.sh" "http://$IP:8080" 2>&1 | tail -15

@@ -246,7 +246,7 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 		}
 		r := rows[0]
 		if r.RemainsMiB < 0 {
-			nots = append(nots, fmt.Sprintf("%s has no room for the host (short by %d MiB with the host process's %d MiB (%s) and the margin)", name, -r.RemainsMiB, r.HostOverheadMiB, r.HostOverheadSource))
+			nots = append(nots, fmt.Sprintf("%s has no room for the host (short by %d MiB with the host process's %d MiB (%s) and the margin%s)", name, -r.RemainsMiB, r.HostOverheadMiB, r.HostOverheadSource, c.hostOverheadNote(hp, pn.ID, len(q.Nodes))))
 			continue
 		}
 		if w, short := shortWorker(rows[1:]); short > 0 {
@@ -400,7 +400,7 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 		}
 		r := rows[0]
 		if r.RemainsMiB < 0 {
-			reasons = append(reasons, fmt.Sprintf("%s has no room for host (short by %d MiB)", c.nodeName(n.ID), -r.RemainsMiB))
+			reasons = append(reasons, fmt.Sprintf("%s has no room for host (short by %d MiB%s)", c.nodeName(n.ID), -r.RemainsMiB, c.hostOverheadNote(hp, n.ID, len(q.Nodes))))
 			continue
 		}
 		if w, short := shortWorker(rows[1:]); short > 0 {
