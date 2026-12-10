@@ -44,6 +44,10 @@ type HostLaunchSpec struct {
 	MinMemAvailableMiB int64
 	// APIKey is the per-launch key the proxy then sends.
 	APIKey string
+	// HostDeviceLast asks the agent to name its own device after the
+	// workers (deviceorder.go); set only when it advertises host_device_last.
+	// Workers and TensorSplit stay host first.
+	HostDeviceLast bool
 }
 
 // HostLauncher is implemented by a WorkerLauncher that can start a host
@@ -133,6 +137,7 @@ func (c *schedCore) hostSpec(in *inst) HostLaunchSpec {
 		MinMemAvailableMiB: in.hostTarget.MinMemAvailableMiB,
 		RPCFileLoad:        "0",
 		APIKey:             newAPIKey(),
+		HostDeviceLast:     in.deviceOrder == DeviceOrderHostLast,
 	}
 	if c.cfg.Defaults.WorkerModelDir {
 		spec.RPCFileLoad = "required"

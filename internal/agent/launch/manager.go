@@ -590,13 +590,13 @@ func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agen
 		h := req.Host
 		args = append(args, "-m", modelPath, "-c", strconv.Itoa(h.Ctx*h.Parallel), "--parallel", strconv.Itoa(h.Parallel))
 		if len(h.Workers) > 0 {
-			ts := make([]string, len(h.TensorSplit))
+			split := make([]string, len(h.TensorSplit))
 			for i, v := range h.TensorSplit {
-				ts[i] = strconv.FormatFloat(v, 'f', -1, 64)
+				split[i] = strconv.FormatFloat(v, 'f', -1, 64)
 			}
-			devs := []string{dev.Name}
-			for i := range h.Workers {
-				devs = append(devs, "RPC"+strconv.Itoa(i))
+			devs, ts, err := hostDevices(dev.Name, len(h.Workers), split, h.HostDeviceLast)
+			if err != nil {
+				return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "%v", err)
 			}
 			args = append(args, "--rpc", strings.Join(h.Workers, ","), "--device", strings.Join(devs, ","),
 				"--tensor-split", strings.Join(ts, ","))
@@ -1583,3 +1583,26 @@ func (m *Manager) SetCUDA(on bool) { m.mu.Lock(); m.cfg.CUDA = on; m.mu.Unlock()
 
 func (m *Manager) bindAddr() string { m.mu.Lock(); defer m.mu.Unlock(); return m.cfg.BindAddr }
 func (m *Manager) cuda() bool       { m.mu.Lock(); defer m.mu.Unlock(); return m.cfg.CUDA }
+
+// hostDevices is a host launch's --device list and --tensor-split values:
+// the agent's own device (own) and the workers RPC0..RPC<workers-1>, with
+// split given own device first (HostSpec.TensorSplit). With last the own
+// device and its weight go after the workers (HostSpec.HostDeviceLast), so
+// llama.cpp puts the output layer on the host; the RPC names keep the
+// --rpc order either way. A split whose length is not workers+1 is an
+// error in either order: llama-server would fill the missing weights with
+// 0 and say nothing, putting layers on the wrong devices.
+func hostDevices(own string, workers int, split []string, last bool) (devs, ts []string, err error) {
+	if len(split) != workers+1 {
+		return nil, nil, fmt.Errorf("tensor_split needs %d entries (host first), got %d", workers+1, len(split))
+	}
+	rpc := make([]string, 0, workers)
+	for i := range workers {
+		rpc = append(rpc, "RPC"+strconv.Itoa(i))
+	}
+	if !last {
+		return append([]string{own}, rpc...), split, nil
+	}
+	ts = append(append([]string{}, split[1:]...), split[0])
+	return append(rpc, own), ts, nil
+}

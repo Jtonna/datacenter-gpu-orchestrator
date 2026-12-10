@@ -356,6 +356,16 @@ type Defaults struct {
 	// hosts, as before. host: server opts a profile out; host: node opts one
 	// in whatever this says. Off by default.
 	AutoHost bool
+	// HostDeviceFirst names the host's own device first in a split load's
+	// --device list, as before release 0.1.13 (and rotates --tensor-split
+	// with it). Off (the default): the host's device is named last, after
+	// the RPC workers, so llama.cpp puts the output layer there and the
+	// logits of every token stay on the host instead of crossing the
+	// network from the last worker (upstream llama.cpp's own default order).
+	// A profile can ask for the old order alone (core.Profile.HostDeviceFirst).
+	// A host on a node gets the new order only from an agent that advertises
+	// host_device_last.
+	HostDeviceFirst bool
 }
 
 // Values of defaults.membership. MembershipAgents is the built-in default

@@ -74,9 +74,10 @@ func TestCacheEvictNotAdvertisedWithoutTheCalls(t *testing.T) {
 	} {
 		e := newTenvWith(t, mod)
 		e.a.RecoverLaunch(context.Background())
-		// A node with a model folder still takes host launches (0.1.9); a
-		// push node advertises nothing at all.
-		want := 1
+		// A node with a model folder still takes host launches (0.1.9) and
+		// names its own device last when asked (0.1.13); a push node
+		// advertises nothing at all.
+		want := 2
 		if name == "push nodes" {
 			want = 0
 		}

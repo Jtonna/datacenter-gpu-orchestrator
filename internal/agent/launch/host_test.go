@@ -161,6 +161,79 @@ func TestHostNamesItsOwnDeviceFirst(t *testing.T) {
 	}
 }
 
+// Asked (host_device_last, 0.1.13), the host names its own device after the
+// workers and moves its weight (sent first) to the end of the split; the
+// RPC names keep the --rpc order.
+func TestHostNamesItsOwnDeviceLastWhenAsked(t *testing.T) {
+	ctx := context.Background()
+	e := hostEnv(t)
+	e.setProbe("192.0.2.122:50052", true)
+	e.setProbe("192.0.2.123:50052", true)
+	r := hostReq("h1", "192.0.2.122:50052", "192.0.2.123:50052")
+	r.Host.TensorSplit = []float64{0.2, 0.5, 0.3}
+	r.Host.HostDeviceLast = true
+	if _, ref := e.m.Start(ctx, r); ref != nil {
+		t.Fatal(ref)
+	}
+	got := strings.Join(e.runner.lastSpec().Args, " ")
+	if !strings.Contains(got, "--rpc 192.0.2.122:50052,192.0.2.123:50052 --device RPC0,RPC1,Vulkan0 --tensor-split 0.5,0.3,0.2") {
+		t.Fatal(got)
+	}
+	// Not asked: the order before.
+	e = hostEnv(t)
+	e.setProbe("192.0.2.122:50052", true)
+	r = hostReq("h2", "192.0.2.122:50052")
+	r.Host.TensorSplit = []float64{0.4, 0.6}
+	if _, ref := e.m.Start(ctx, r); ref != nil {
+		t.Fatal(ref)
+	}
+	if got := strings.Join(e.runner.lastSpec().Args, " "); !strings.Contains(got, "--device Vulkan0,RPC0 --tensor-split 0.4,0.6") {
+		t.Fatal(got)
+	}
+	// A single-node host names no device either way.
+	e = hostEnv(t)
+	r = hostReq("h3")
+	r.Host.HostDeviceLast = true
+	if _, ref := e.m.Start(ctx, r); ref != nil {
+		t.Fatal(ref)
+	}
+	if got := strings.Join(e.runner.lastSpec().Args, " "); strings.Contains(got, "--device") || strings.Contains(got, "--tensor-split") {
+		t.Fatal(got)
+	}
+}
+
+func TestHostDevices(t *testing.T) {
+	for _, tc := range []struct {
+		workers  int
+		split    []string
+		last     bool
+		devs, ts string
+	}{
+		{2, []string{"a", "b", "c"}, false, "CUDA0,RPC0,RPC1", "a,b,c"},
+		{2, []string{"a", "b", "c"}, true, "RPC0,RPC1,CUDA0", "b,c,a"},
+		{3, []string{"a", "b", "c", "d"}, true, "RPC0,RPC1,RPC2,CUDA0", "b,c,d,a"},
+	} {
+		devs, ts, err := hostDevices("CUDA0", tc.workers, tc.split, tc.last)
+		if err != nil || strings.Join(devs, ",") != tc.devs || strings.Join(ts, ",") != tc.ts {
+			t.Errorf("%+v: devices %v split %v err %v", tc, devs, ts, err)
+		}
+	}
+	// A split of the wrong length is refused in either order: llama-server
+	// would fill the missing weights with 0 without a word.
+	for _, last := range []bool{false, true} {
+		for _, split := range [][]string{{"a", "b"}, {"a", "b", "c", "d"}, nil} {
+			if _, _, err := hostDevices("CUDA0", 2, split, last); err == nil {
+				t.Errorf("last %v split %v: no error", last, split)
+			}
+		}
+	}
+	split := []string{"a", "b", "c"}
+	hostDevices("CUDA0", 2, split, true)
+	if strings.Join(split, ",") != "a,b,c" {
+		t.Fatalf("the caller's split was changed: %v", split)
+	}
+}
+
 func TestHostAPIKey(t *testing.T) {
 	ctx := context.Background()
 	e := hostEnv(t)

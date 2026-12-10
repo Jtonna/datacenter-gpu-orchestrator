@@ -841,7 +841,7 @@ func (a *Agent) RegisterRequest() agentproto.RegisterRequest {
 	// A host reads its model from the node's own model folder (share or
 	// dir); a push node has none and cannot host (6.2).
 	if a.opt.ModelSource.Kind != modelsrc.KindPush {
-		req.Capabilities = append(req.Capabilities, agentproto.CapHostLaunch)
+		req.Capabilities = append(req.Capabilities, agentproto.CapHostLaunch, agentproto.CapHostDeviceLast)
 	}
 	for _, g := range gpus {
 		req.GPUs = append(req.GPUs, g.GPU)

@@ -56,6 +56,7 @@ export const SETTINGS = {
   allow_tiers: { label: 'Allowed tiers', show: v => (list(v).length ? list(v).join(', ') : 'any tier'), def: () => 'any tier', dv: () => [] },
   force_nodes: { label: 'Forced zones', show: (v, x) => (list(v).length ? list(v).map(id => x.zone(id)).join(', ') : 'none: the scheduler picks'), def: () => 'none: the scheduler picks', dv: () => [] },
   host: { label: 'Hosted on', show: v => (v === 'node' ? 'a zone (its first forced zone)' : "the scheduler's machine"), def: () => "the scheduler's machine", dv: () => 'server' },
+  host_device_first: { label: "Host's device in the device list", show: v => (v ? 'first (the order before 0.1.13)' : 'last'), def: () => 'last (the setting decides)', dv: () => false },
   tensor_split: { label: 'Tensor split', show: v => list(v).join(' / '), mono: true, def: () => 'by memory (the default)', dv: () => [] },
   cmd: { label: 'Command', show: v => list(v).join(' '), mono: true },
   check_endpoint: { label: 'Readiness path', mono: true },

@@ -18,8 +18,9 @@ var FitPrintArgs = []string{"--fit-print", "on"}
 // memory of p placed on pl: bin, then the arguments BuildArgs would give the
 // model server (llamaArgs), less the server-only flags
 // (llamaflags.StripServerOnly), then FitPrintArgs. devices is the --device
-// list in placement order: line i of the tool's output is device i, and
-// device i is placement node i.
+// list as passed: line i of the tool's output is device i, and device i is
+// placement node DeviceOrder(p, pl, o)[i] (placement order unless the local
+// device is named last).
 //
 // A profile gets no projection (an error) when it is not kind: llama, when
 // its extra_args load a second model file (the plausibility rule compares

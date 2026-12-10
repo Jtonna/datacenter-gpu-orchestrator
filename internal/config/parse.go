@@ -306,9 +306,12 @@ type ProfileSpec struct {
 	StallTimeout     *duration `yaml:"stall_timeout" json:"stall_timeout,omitempty"`
 	LoadStallTimeout *duration `yaml:"load_stall_timeout" json:"load_stall_timeout,omitempty"`
 	Host             string    `yaml:"host" json:"host,omitempty"`
-	Description      string    `yaml:"description" json:"description,omitempty"`
-	Stage            string    `yaml:"stage" json:"stage,omitempty"`
-	DisplayName      string    `yaml:"display_name" json:"display_name,omitempty"`
+	// HostDeviceFirst: this profile's loads name the host's device first
+	// (written only when true; see core.Profile.HostDeviceFirst).
+	HostDeviceFirst *bool  `yaml:"host_device_first" json:"host_device_first,omitempty"`
+	Description     string `yaml:"description" json:"description,omitempty"`
+	Stage           string `yaml:"stage" json:"stage,omitempty"`
+	DisplayName     string `yaml:"display_name" json:"display_name,omitempty"`
 }
 
 func (r *ProfileSpec) toCore(name string) *core.Profile {
@@ -333,6 +336,9 @@ func (r *ProfileSpec) toCore(name string) *core.Profile {
 	}
 	if r.CtxAboveTrained != nil {
 		p.CtxAboveTrained = *r.CtxAboveTrained
+	}
+	if r.HostDeviceFirst != nil {
+		p.HostDeviceFirst = *r.HostDeviceFirst
 	}
 	if r.FlashAttn != nil {
 		p.FlashAttn = *r.FlashAttn
@@ -430,6 +436,7 @@ type rawDefaults struct {
 	NodeMemoryProjection      string   `yaml:"node_memory_projection" json:"node_memory_projection,omitempty"`
 	FitParamsBin              string   `yaml:"fit_params_bin" json:"fit_params_bin,omitempty"`
 	AutoHost                  bool     `yaml:"auto_host" json:"auto_host,omitempty"`
+	HostDeviceFirst           bool     `yaml:"host_device_first" json:"host_device_first,omitempty"`
 }
 
 func rawDefaultsFrom(d Defaults) rawDefaults {
@@ -443,7 +450,7 @@ func rawDefaultsFrom(d Defaults) rawDefaults {
 		d.FillReserveKiBPerToken, d.PlacementUsesReserved, d.ReservedDriftWarnMiB, d.MarginMeasuredMiB,
 		d.MarginEstimatedPercent, d.MarginEstimatedMinMiB, d.MarginRefuses, duration(d.FreeAverageWindow),
 		d.HostOverheadMiB, d.HostOverheadSettingOnly, d.HostNoMmap, d.DeviceOverheadSettingOnly, d.PlacementToleranceMiB,
-		d.NodeHostCacheRAMMiB, d.CtxCheckpoints, d.CountHostMemory, d.NodeMemoryProjection, d.FitParamsBin, d.AutoHost}
+		d.NodeHostCacheRAMMiB, d.CtxCheckpoints, d.CountHostMemory, d.NodeMemoryProjection, d.FitParamsBin, d.AutoHost, d.HostDeviceFirst}
 }
 
 func (r rawDefaults) value() Defaults {
@@ -458,7 +465,7 @@ func (r rawDefaults) value() Defaults {
 		r.FillReserveKiBPerToken, r.PlacementUsesReserved, r.ReservedDriftWarnMiB, r.MarginMeasuredMiB,
 		r.MarginEstimatedPercent, r.MarginEstimatedMinMiB, r.MarginRefuses, time.Duration(r.FreeAverageWindow),
 		r.HostOverheadMiB, r.HostOverheadSettingOnly, r.HostNoMmap, r.DeviceOverheadSettingOnly, r.PlacementToleranceMiB,
-		r.NodeHostCacheRAMMiB, r.CtxCheckpoints, r.CountHostMemory, r.NodeMemoryProjection, r.FitParamsBin, r.AutoHost}
+		r.NodeHostCacheRAMMiB, r.CtxCheckpoints, r.CountHostMemory, r.NodeMemoryProjection, r.FitParamsBin, r.AutoHost, r.HostDeviceFirst}
 }
 
 type rawRecovery struct {

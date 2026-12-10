@@ -326,6 +326,11 @@ const (
 	// its own device first (6.2). Potluck never sends a host launch to an
 	// agent without it.
 	CapHostLaunch = "host_launch"
+	// CapHostDeviceLast: the agent honours HostSpec.HostDeviceLast (release
+	// 0.1.13): its own device named after the workers. Potluck sets that
+	// field only for an agent that advertises this; an older agent names
+	// its own device first whatever the request says.
+	CapHostDeviceLast = "host_device_last"
 )
 
 // HasCapability reports whether the registration advertises c.
@@ -706,6 +711,13 @@ type HostSpec struct {
 	// only, never on the command line, and never reports or logs it. Empty:
 	// no key. 16 to 256 letters, digits, '.', '_' or '-'.
 	APIKey string `json:"api_key,omitempty"`
+	// HostDeviceLast (release 0.1.13, CapHostDeviceLast): name the host's own
+	// device after the workers in --device (RPC0,...,RPCn,<own>) and move
+	// its weight, TensorSplit[0], to the end of --tensor-split, so llama.cpp
+	// puts the output layer on the host and the logits never cross the
+	// network. TensorSplit is still sent host first. False: own device
+	// first, as before.
+	HostDeviceLast bool `json:"host_device_last,omitempty"`
 }
 
 // Values of HostSpec.RPCFileLoad.

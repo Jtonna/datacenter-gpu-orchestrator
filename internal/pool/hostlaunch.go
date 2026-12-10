@@ -30,8 +30,9 @@ import (
 // Stop, Exits and LoadDone are about workers; the host is the load's child.
 
 var (
-	_ scheduler.HostLauncher = (*Pool)(nil)
-	_ scheduler.HostGate     = (*Pool)(nil)
+	_ scheduler.HostLauncher       = (*Pool)(nil)
+	_ scheduler.HostGate           = (*Pool)(nil)
+	_ scheduler.HostDeviceLastGate = (*Pool)(nil)
 )
 
 // CanHost is scheduler.HostGate: only an agent that advertises
@@ -55,6 +56,15 @@ func (p *Pool) canHostLocked(id core.NodeID) (bool, string) {
 	return true, ""
 }
 
+// CanHostDeviceLast is scheduler.HostDeviceLastGate: the node's agent names
+// its own device last when asked (it advertises host_device_last).
+func (p *Pool) CanHostDeviceLast(id core.NodeID) bool {
+	p.mu.Lock()
+	defer supervise.Unlocked("pool", p.unlock)
+	a := p.agents[string(id)]
+	return a != nil && !a.left && slices.Contains(a.reg.Capabilities, agentproto.CapHostDeviceLast)
+}
+
 // ReasonHostNodeLost is the exit reason of a host launch whose node was
 // lost: nobody could ask the node what happened.
 const ReasonHostNodeLost = "node_lost"
@@ -76,7 +86,7 @@ func (p *Pool) StartHost(ctx context.Context, spec scheduler.HostLaunchSpec) (in
 		Host: &agentproto.HostSpec{Model: spec.Model, Ctx: spec.Ctx, Parallel: spec.Parallel,
 			Workers: nonNil(spec.Workers), TensorSplit: spec.TensorSplit, ExtraArgs: nonNil(spec.ExtraArgs),
 			StrictFileLoad: spec.RPCFileLoad == agentproto.RPCFileLoadRequired, RPCFileLoad: spec.RPCFileLoad,
-			ExpectMiB: spec.ExpectMiB, APIKey: spec.APIKey}}
+			ExpectMiB: spec.ExpectMiB, APIKey: spec.APIKey, HostDeviceLast: spec.HostDeviceLast}}
 	if req.Host.TensorSplit == nil {
 		req.Host.TensorSplit = []float64{}
 	}

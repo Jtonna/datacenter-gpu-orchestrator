@@ -18,6 +18,9 @@ import (
 type Tensor struct {
 	Name  string
 	Bytes int64
+	// Dims are the tensor's dimensions as the file lists them (ggml ne:
+	// ne[0] first), at most maxDims.
+	Dims []uint64
 }
 
 const maxDims = 8
@@ -68,6 +71,7 @@ func readTensors(r io.Reader, size int64) ([]Tensor, error) {
 	type info struct {
 		name string
 		off  int64
+		dims []uint64
 	}
 	infos := make([]info, 0, min(m.TensorCount, 1<<16))
 	for i := uint64(0); i < m.TensorCount; i++ {
@@ -82,7 +86,13 @@ func readTensors(r io.Reader, size int64) ([]Tensor, error) {
 		if nd > maxDims {
 			return nil, fmt.Errorf("tensor %q: %d dimensions", name, nd)
 		}
-		if err := p.discard(uint64(nd)*8 + 4); err != nil { // dims, type
+		dims := make([]uint64, nd)
+		for d := range dims {
+			if dims[d], err = p.u64(); err != nil {
+				return nil, err
+			}
+		}
+		if err := p.discard(4); err != nil { // type
 			return nil, err
 		}
 		off, err := p.u64()
@@ -92,7 +102,7 @@ func readTensors(r io.Reader, size int64) ([]Tensor, error) {
 		if off > uint64(size) {
 			return nil, fmt.Errorf("tensor %q: offset %d past the end of the file", name, off)
 		}
-		infos = append(infos, info{name, int64(off)})
+		infos = append(infos, info{name, int64(off), dims})
 	}
 	pos := cr.n - int64(p.r.Buffered())
 	start := (pos + align - 1) / align * align
@@ -103,7 +113,7 @@ func readTensors(r io.Reader, size int64) ([]Tensor, error) {
 		if i+1 < len(infos) {
 			end = infos[i+1].off
 		}
-		out[i] = Tensor{Name: t.name, Bytes: max(end-t.off, 0)}
+		out[i] = Tensor{Name: t.name, Bytes: max(end-t.off, 0), Dims: t.dims}
 	}
 	return out, nil
 }
@@ -123,6 +133,51 @@ func HostInputBytes(ts []Tensor) int64 {
 		n += t.Bytes
 	}
 	return n
+}
+
+// OutputBytes is the size of a model's output layer as llama.cpp places it
+// on the output device (the last device of --device): every tensor whose
+// name starts with "output" (output.weight, output_norm.weight, ...). A
+// model without output.weight ties its output to the token embeddings, and
+// llama.cpp then loads a copy of token_embd.weight there, so that size is
+// counted instead.
+func OutputBytes(ts []Tensor) int64 {
+	var n, embd int64
+	tied := true
+	for _, t := range ts {
+		switch {
+		case t.Name == "output.weight":
+			tied = false
+			n += t.Bytes
+		case strings.HasPrefix(t.Name, "output"):
+			n += t.Bytes
+		case t.Name == "token_embd.weight":
+			embd = t.Bytes
+		}
+	}
+	if tied {
+		n += embd
+	}
+	return n
+}
+
+// OutputVocab is the vocabulary size the output layer produces logits for:
+// the second dimension (ne[1]) of output.weight, else of token_embd.weight
+// (tied embeddings); 0 when neither lists one.
+func OutputVocab(ts []Tensor) int64 {
+	var embd int64
+	for _, t := range ts {
+		if len(t.Dims) < 2 {
+			continue
+		}
+		switch t.Name {
+		case "output.weight":
+			return int64(t.Dims[1])
+		case "token_embd.weight":
+			embd = int64(t.Dims[1])
+		}
+	}
+	return embd
 }
 
 var shardName = regexp.MustCompile(`^(.*)-(\d{5})-of-(\d{5})\.gguf$`)

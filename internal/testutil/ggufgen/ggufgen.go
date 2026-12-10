@@ -48,6 +48,9 @@ type Spec struct {
 type Tensor struct {
 	Name  string
 	Bytes uint64
+	// Dims, when set, are written as the tensor's dimensions instead of
+	// one dimension of Bytes elements (the data stays Bytes long).
+	Dims []uint64
 }
 
 const (
@@ -146,8 +149,15 @@ func Bytes(s Spec) []byte {
 	var off uint64
 	for _, t := range s.Tensors {
 		b.Write(str(t.Name))
-		b.Write(u32(1))       // one dimension
-		b.Write(u64(t.Bytes)) // of that many elements
+		if len(t.Dims) > 0 {
+			b.Write(u32(uint32(len(t.Dims))))
+			for _, d := range t.Dims {
+				b.Write(u64(d))
+			}
+		} else {
+			b.Write(u32(1))       // one dimension
+			b.Write(u64(t.Bytes)) // of that many elements
+		}
 		b.Write(u32(24))      // GGML_TYPE_I8: one byte each
 		b.Write(u64(off))
 		off = pad(off + t.Bytes)
