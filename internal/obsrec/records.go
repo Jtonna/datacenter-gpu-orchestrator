@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/usage"
 )
 
@@ -22,7 +23,11 @@ type Local struct {
 type IDOf func(name string) (id string, ok bool)
 
 func (l Local) base(source string) map[string]any {
-	rec := map[string]any{"source": source, "node_id": l.ID, "node_name": l.Name}
+	// The standard base fields (internal/logschema): a record is Potluck's
+	// own until a builder names the machine it is about.
+	rec := map[string]any{logschema.FieldSource: source, logschema.FieldNodeID: l.ID, logschema.FieldNodeName: l.Name,
+		logschema.FieldHost: l.Name, logschema.FieldService: logschema.ServicePotluck, logschema.FieldRole: logschema.RoleScheduler,
+		logschema.FieldLevel: string(logschema.LevelInfo), logschema.FieldLevelFrom: logschema.LevelFromDefault}
 	if l.Platform != "" {
 		rec["platform"] = l.Platform
 	}
@@ -42,7 +47,9 @@ func EventRecord(e history.Event, l Local, idOf IDOf) map[string]any {
 	rec["_time"] = msTime(e.Ts)
 	rec["_msg"] = e.Summary
 	rec["type"] = e.Type
-	rec["level"] = e.Severity
+	if lv, ok := logschema.ParseLevel(e.Severity); ok {
+		rec[logschema.FieldLevel] = string(lv)
+	}
 	rec["seq"] = e.Seq
 	put(rec, "profile", e.Profile)
 	put(rec, "model_file", e.ModelFile)
@@ -153,13 +160,17 @@ func RequestRecord(r usage.Request, l Local) map[string]any {
 		rec["node_roles"] = strings.Join(shares, ",")
 	}
 	if r.HostNode != "" {
-		rec["node_id"] = r.HostNode
+		rec[logschema.FieldNodeID] = r.HostNode
 		for _, n := range r.Nodes {
 			if n.ID == r.HostNode {
-				rec["node_name"] = n.Name
+				rec[logschema.FieldNodeName], rec[logschema.FieldHost] = n.Name, n.Name
 			}
 		}
 	}
+	if r.HostNode != "" || len(r.Nodes) > 0 || r.Instance > 0 {
+		rec[logschema.FieldRole] = logschema.RoleHost // the machine that served it
+	}
+	rec[logschema.FieldLevel] = string(requestLevel(r))
 	msg := fmt.Sprintf("%s %s", r.Status, r.Profile)
 	if r.Reason != "" {
 		msg += " (" + r.Reason + ")"
@@ -197,4 +208,18 @@ func intStr(v *int) string {
 		return "-"
 	}
 	return strconv.Itoa(*v)
+}
+
+// requestLevel: done is info; turned away or left by its client (or a 4xx
+// answer) is warn; anything else that ended (failed, a 5xx) is error.
+func requestLevel(r usage.Request) logschema.Level {
+	switch {
+	case r.Status == usage.StatusDone && r.HTTPStatus < 400:
+		return logschema.LevelInfo
+	case r.Status == usage.StatusRefused || r.Status == usage.StatusCancelled || (r.HTTPStatus >= 400 && r.HTTPStatus < 500):
+		return logschema.LevelWarn
+	case r.Status == usage.StatusQueued || r.Status == usage.StatusRunning:
+		return logschema.LevelInfo
+	}
+	return logschema.LevelError
 }

@@ -289,3 +289,27 @@ func TestEventRecordDropsNonFiniteFloats(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Every record has the standard base fields (internal/logschema).
+func TestRecordsCarryTheStandardBaseFields(t *testing.T) {
+	l := Local{ID: "omen-id", Name: "omen-runner"}
+	ev := EventRecord(history.Event{Ts: 1, Type: "loadFinished", Severity: "warn"}, l, nil)
+	if ev["host"] != "omen-runner" || ev["service"] != "potluck" || ev["role"] != "scheduler" || ev["level"] != "warn" || ev["level_from"] != "default" {
+		t.Fatalf("event base %v", ev)
+	}
+	ok := RequestRecord(usage.Request{ID: 1, Status: usage.StatusDone, HostNode: "mac-a", Nodes: []usage.Node{{ID: "mac-a", Name: "ps5-a", Role: "host"}}}, l)
+	if ok["host"] != "ps5-a" || ok["node_id"] != "mac-a" || ok["role"] != "host" || ok["level"] != "info" || ok["service"] != "potluck" {
+		t.Fatalf("request base %v", ok)
+	}
+	for st, want := range map[string]string{usage.StatusRefused: "warn", usage.StatusCancelled: "warn", usage.StatusFailed: "error"} {
+		r := RequestRecord(usage.Request{ID: 2, Status: st}, l)
+		if r["level"] != want || r["host"] != "omen-runner" || r["role"] != "scheduler" {
+			t.Fatalf("%s: %v", st, r)
+		}
+	}
+	for _, c := range []struct{ agent, phase, want string }{{"host", PhaseServing, "host"}, {"worker", PhaseServing, "worker"}, {"idle", PhaseIdle, "idle"}, {"", PhaseOff, "off"}, {"", PhaseDown, "off"}} {
+		if got := statsRole(c.agent, c.phase); got != c.want {
+			t.Fatalf("statsRole(%q,%q) = %q, want %q", c.agent, c.phase, got, c.want)
+		}
+	}
+}

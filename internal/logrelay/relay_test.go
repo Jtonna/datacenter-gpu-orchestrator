@@ -866,7 +866,7 @@ func TestTrace_RelayStampsInstanceKey(t *testing.T) {
 func TestRecordURL(t *testing.T) {
 	g := newRig(t)
 	u := g.relay.RecordURL()
-	if !strings.HasPrefix(u, g.store.URL+"/insert/jsonline?") || !strings.Contains(u, "_stream_fields=source%2Cnode_id") || strings.Contains(u, "ignore_fields") {
+	if !strings.HasPrefix(u, g.store.URL+"/insert/jsonline?") || !strings.Contains(u, "_stream_fields=host%2Cservice%2Csource") || strings.Contains(u, "ignore_fields") {
 		t.Fatalf("record url %q", u)
 	}
 	g.set(func() { g.cfg.Enabled = false })

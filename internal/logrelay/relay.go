@@ -28,6 +28,7 @@ import (
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/proxy"
 )
 
@@ -244,12 +245,12 @@ func (r *Relay) StoreOn() bool { return r.passOn() }
 
 // RecordURL is the store's intake address for Potluck's observability
 // records (internal/obsrec): every field is in the line itself, built by
-// Potluck, and the stream is source and node_id. "" while the store is off.
+// Potluck, and the stream is logschema.StreamFields (host, service, source). "" while the store is off.
 func (r *Relay) RecordURL() string {
 	if !r.passOn() {
 		return ""
 	}
-	return r.insert + "?" + url.Values{"_stream_fields": {"source,node_id"}}.Encode()
+	return r.insert + "?" + url.Values{"_stream_fields": {logschema.StreamFields}}.Encode()
 }
 
 // InsertURL is the store's intake address with these fields set for the whole

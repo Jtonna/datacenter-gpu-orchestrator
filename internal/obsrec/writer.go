@@ -26,14 +26,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
 )
 
 // Sources of the records (the store's source field).
 const (
-	SourceEvent   = "event"
-	SourceRequest = "request"
-	SourceStats   = "stats"
+	SourceEvent   = logschema.SourceEvent
+	SourceRequest = logschema.SourceRequest
+	SourceStats   = logschema.SourceStats
 )
 
 // Defaults.

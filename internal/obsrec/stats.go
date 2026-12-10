@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
 )
 
@@ -273,18 +274,24 @@ func (s *Sampler) phase(n *NodeSample, now time.Time) (string, float64, bool) {
 
 // record is the stats record of one machine.
 func (s *Sampler) record(n *NodeSample, st *agentproto.Stats, w *window, now time.Time) map[string]any {
-	rec := map[string]any{"source": SourceStats, "_time": now.UTC().Format(time.RFC3339Nano),
-		"node_id": n.ID, "node_name": n.Name}
+	rec := map[string]any{logschema.FieldSource: SourceStats, "_time": now.UTC().Format(time.RFC3339Nano),
+		logschema.FieldNodeID: n.ID, logschema.FieldNodeName: n.Name, logschema.FieldHost: n.Name,
+		logschema.FieldService: logschema.ServicePotluck, logschema.FieldLevel: string(logschema.LevelInfo),
+		logschema.FieldLevelFrom: logschema.LevelFromDefault}
 	put(rec, "platform", n.Platform)
 	put(rec, "release", n.Release)
 	put(rec, "group", n.Group)
 	put(rec, "zone_state", n.Zone)
-	put(rec, "role", n.Role)
+	put(rec, "agent_role", n.Role) // the agent's own word, as heartbeated
 	put(rec, "launch_id", n.LaunchID)
 	put(rec, "profile", n.Profile)
 	put(rec, "instance_key", n.InstanceKey)
 	ph, since, had := s.phase(n, now)
 	rec["phase"] = ph
+	rec[logschema.FieldRole] = statsRole(n.Role, ph)
+	if ph == PhaseDown {
+		rec[logschema.FieldLevel] = string(logschema.LevelWarn)
+	}
 	if had && since > 0 {
 		rec["since_load_end_s"] = math.Round(since)
 	}
@@ -407,3 +414,15 @@ func putNum(rec map[string]any, k string, v float64) {
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
 func msTime(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano) }
+
+// statsRole is the standard role of a machine in a stats record: what its
+// agent says it is (host, worker), off when it is off or down, else idle.
+func statsRole(agent, phase string) string {
+	switch {
+	case agent == logschema.RoleHost || agent == logschema.RoleWorker:
+		return agent
+	case phase == PhaseOff || phase == PhaseDown:
+		return logschema.RoleOff
+	}
+	return logschema.RoleIdle
+}
