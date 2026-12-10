@@ -421,7 +421,9 @@ func (s *Scheduler) runProjectionAt(ctx context.Context, w WorkerLauncher, ef ef
 		// agents' report that they ended is waited for: the load follows on
 		// the same nodes at once (projection-pass-then-load fix).
 		defer func() {
-			stopFrom = s.opts.Clock.Now()
+			if s.opts.Clock != nil { // a bare Scheduler (tests) has none
+				stopFrom = s.opts.Clock.Now()
+			}
 			unstopped = stopPass(w, ef)
 		}()
 		lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+5*time.Second)
