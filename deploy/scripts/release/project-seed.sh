@@ -24,16 +24,21 @@
 #
 # mode "sudo": the program runs on the seed node through sudo -n (a backend
 # that needs root); "docker:<container>": it runs in that container on the
-# seed node (docker exec). The first class whose glob matches a fake node's
+# seed node (docker exec). A mode ending in ",tunnel" binds the rpc-server
+# to 127.0.0.1 on the seed node and reaches it through an ssh -L tunnel run
+# by the forwarder (for a node whose firewall admits only its agent's ports;
+# the forwarder gets TUNNEL_KEY and known_hosts read-only). The first class whose glob matches a fake node's
 # name is its class; a fake node of no class is not mapped (a pass on it
 # fails, exit 3 of project-seed-fit.sh).
 #
 # env: SEEDS (required), LIVE (default http://127.0.0.1:3122),
-#      SEED_PORT (first port, default 50108), SEED_DIR (default ~/project-seed)
+#      SEED_PORT (first port, default 50108), SEED_DIR (default ~/project-seed),
+#      TUNNEL_KEY (default ~/.ssh/id_ed25519)
 set -u
 LIVE=${LIVE:-http://127.0.0.1:3122}
 PORT0=${SEED_PORT:-50108}; DIR=${SEED_DIR:-$HOME/project-seed}
 FWD=project-seed-fwd
+TKEY=${TUNNEL_KEY:-$HOME/.ssh/id_ed25519}
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 rec() { echo "RECORD $(date -u +%H:%M:%S) $*"; }
@@ -55,10 +60,12 @@ on() { local k=$1; shift
   ssh -n -o BatchMode=yes -o ConnectTimeout=5 ${OPTS[$k]} "${TARGET[$k]}" "$@"; }
 # in_prog <class index> <command>: run where the class's program runs
 in_prog() { local k=$1; shift
-  case "${MODE[$k]}" in
+  local m=${MODE[$k]%%,*}
+  case "$m" in
     sudo) on "$k" "sudo -n $*" ;;
-    docker:*) on "$k" "docker exec ${MODE[$k]#docker:} $*" ;;
+    docker:*) on "$k" "docker exec ${m#docker:} $*" ;;
   esac; }
+tunnel() { [[ ${MODE[$1]} == *,tunnel ]]; }
 
 check() {
   local ok=0 st k p
@@ -79,7 +86,7 @@ start() {
   mkdir -p "$DIR/seed"; : > "$DIR/state"; : > "$DIR/ports"; : > "$DIR/seed/map.txt"
   cp "$HERE/project-seed-fit.sh" "$DIR/seed/project-seed-fit.sh"; chmod 755 "$DIR/seed/project-seed-fit.sh"
   local -a next
-  local k i=0 fwdargs="" name addr host port pid r
+  local k i=0 fwdargs="" name addr host port pid r bind m tunnels=0
   for k in "${!GLOB[@]}"; do next[$k]=$PORT0; done
   while read -r name addr; do
     k=""
@@ -89,27 +96,40 @@ start() {
     done
     if [ -z "$k" ]; then rec "fake node $name ($addr) has no class: not mapped (a pass on it fails)"; continue; fi
     port=${next[$k]}; next[$k]=$((port + 1)); host=${TARGET[$k]#*@}
-    case "${MODE[$k]}" in
-      sudo) pid=$(on "$k" "sudo -n nohup ${PROG[$k]} -H 0.0.0.0 -p $port </dev/null >/dev/null 2>&1 & echo \$!") ;;
-      docker:*) on "$k" "docker exec -d ${MODE[$k]#docker:} ${PROG[$k]} -H 0.0.0.0 -p $port"; sleep 1
-        pid=$(in_prog "$k" "pgrep -f '^${PROG[$k]} -H 0.0.0.0 -p $port\$'" | head -1) ;;
+    bind=0.0.0.0; tunnel "$k" && bind=127.0.0.1
+    m=${MODE[$k]%%,*}
+    case "$m" in
+      sudo) pid=$(on "$k" "sudo -n nohup ${PROG[$k]} -H $bind -p $port </dev/null >/dev/null 2>&1 & echo \$!") ;;
+      docker:*) on "$k" "docker exec -d ${m#docker:} ${PROG[$k]} -H $bind -p $port"; sleep 1
+        pid=$(in_prog "$k" "pgrep -f '^${PROG[$k]} -H $bind -p $port\$'" | head -1) ;;
       *) echo "class ${GLOB[$k]}: unknown mode ${MODE[$k]}"; stop; exit 2 ;;
     esac
     echo "$k $host $pid $port" >> "$DIR/state"
     echo "$addr:50052 $((6000 + i))" >> "$DIR/ports"
-    rec "rpc-server ${PROG[$k]} (${MODE[$k]}) on $host:$port pid $pid, for fake $name $addr"
-    fwdargs="$fwdargs socat TCP-LISTEN:$((6000 + i)),fork,reuseaddr TCP:$host:$port &"
+    rec "rpc-server ${PROG[$k]} (${MODE[$k]}) on $host $bind:$port pid $pid, for fake $name $addr"
+    if tunnel "$k"; then
+      tunnels=1
+      fwdargs="$fwdargs ssh -F /dev/null -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/k/known_hosts -i /k/key -L 0.0.0.0:$((6000 + i)):127.0.0.1:$port ${TARGET[$k]} &"
+    else
+      fwdargs="$fwdargs socat TCP-LISTEN:$((6000 + i)),fork,reuseaddr TCP:$host:$port &"
+    fi
     i=$((i + 1))
   done < <(jq -r '.nodes[] | "\(.name) \(.addr)"' "$fakes")
   sleep 2
   local bad=0 id
   while read -r k host id port; do
-    if timeout 3 bash -c "</dev/tcp/$host/$port" 2>/dev/null; then rec "reachable $host:$port"
+    if tunnel "$k"; then
+      if on "$k" "timeout 3 bash -c '</dev/tcp/127.0.0.1/$port'" 2>/dev/null; then rec "listening $host 127.0.0.1:$port"
+      else echo "not listening on $host 127.0.0.1:$port"; bad=1; fi
+    elif timeout 3 bash -c "</dev/tcp/$host/$port" 2>/dev/null; then rec "reachable $host:$port"
     else echo "not reachable from here: $host:$port"; bad=1; fi
   done < "$DIR/state"
   [ $bad = 0 ] || { echo "an rpc-server is not reachable (firewall?); stopping"; stop; exit 1; }
   docker rm -f "$FWD" >/dev/null 2>&1
-  docker run -d --name "$FWD" --network bridge --restart no alpine:3 sh -c "apk add -q --no-cache socat && $fwdargs wait" </dev/null >/dev/null
+  local keys=()
+  [ $tunnels = 1 ] && keys=(-v "$TKEY:/k/key:ro" -v "$HOME/.ssh/known_hosts:/k/known_hosts:ro")
+  docker run -d --name "$FWD" --network bridge --restart no "${keys[@]}" alpine:3 \
+    sh -c "apk add -q --no-cache socat openssh-client && $fwdargs wait" </dev/null >/dev/null
   docker network connect "$net" "$FWD"
   sleep 5
   # the copy's tool reaches the forwarder by its address on the copy's network
@@ -117,6 +137,19 @@ start() {
   fip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$net\").IPAddress}}" "$FWD")
   [ -n "$fip" ] || { echo "forwarder has no address on $net; stopping"; stop; exit 1; }
   awk -v ip="$fip" '{ print $1, ip ":" $2 }' "$DIR/ports" > "$DIR/seed/map.txt"
+  # every mapped endpoint answers from the copy's network, end to end
+  local lp
+  local try ok
+  for lp in $(awk '{ print $2 }' "$DIR/ports"); do
+    ok=0
+    for try in 1 2 3 4 5 6; do
+      docker run --rm --network "$net" alpine:3 nc -z -w 5 "$fip" "$lp" >/dev/null 2>&1 && { ok=1; break; }
+      sleep 5
+    done
+    [ $ok = 1 ] || { echo "forwarder port $lp does not answer on $net"; bad=1; }
+  done
+  rec "all $i forwarder ports answer on $net"
+  [ $bad = 0 ] || { docker logs "$FWD" 2>&1 | tail -5; echo "stopping"; stop; exit 1; }
   rec "forwarder $FWD on bridge + $net ($fip), ports 6000-$((6000 + i - 1)); map $DIR/seed/map.txt ($i fake endpoints)"
 }
 
