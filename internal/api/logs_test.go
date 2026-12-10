@@ -225,7 +225,7 @@ func TestLogsThroughTheAPI(t *testing.T) {
 	got := store.stored()
 	if len(got) != 1 || got[0].path != "/insert/jsonline" || got[0].body != logLines ||
 		got[0].query["extra_fields"] != "node_id="+id+",node_name=console-1,platform=linux-amd64-vulkan,release=0.1.0,source=agent" ||
-		got[0].query["_stream_fields"] != "source,node_id,unit" || got[0].query["ignore_fields"] != "launch_id,profile,actor,client_addr" {
+		got[0].query["_stream_fields"] != "source,node_id,unit" || got[0].query["ignore_fields"] != "launch_id,profile,actor,client_addr,instance_key" {
 		t.Fatalf("store got %+v", got)
 	}
 	// Identified like the heartbeat.
@@ -243,7 +243,7 @@ func TestLogsThroughTheAPI(t *testing.T) {
 		t.Fatalf("client push: %d %s", st, b)
 	}
 	if g := store.stored()[1]; g.query["extra_fields"] != "source=client,client_addr=127.0.0.1,actor=build-bot" ||
-		g.query["ignore_fields"] != "node_id,node_name,platform,release,launch_id,profile" {
+		g.query["ignore_fields"] != "node_id,node_name,platform,release,launch_id,profile,instance_key" {
 		t.Fatalf("store got %+v", g)
 	}
 	if st, b, _ := e.ldo("GET", "/api/logs/config", ""); st != 200 || !strings.Contains(b, `"url":"/api/logs"`) {

@@ -96,9 +96,13 @@ type Request struct {
 
 	SchedID  uint64 `json:"sched_id,omitempty"` // the scheduler's request id (feed, events)
 	Instance uint64 `json:"instance,omitempty"`
-	Session  string `json:"session_id,omitempty"` // the load session
-	HostNode string `json:"host_node,omitempty"`  // "" when the scheduler's machine hosts
-	Nodes    []Node `json:"nodes"`
+	// InstanceKey is the instance's trace key (scheduler/trace.go). Not
+	// stored and not in the API's rows (a stored row could not give it
+	// back): only the observability record of the request carries it.
+	InstanceKey string `json:"-"`
+	Session     string `json:"session_id,omitempty"` // the load session
+	HostNode    string `json:"host_node,omitempty"`  // "" when the scheduler's machine hosts
+	Nodes       []Node `json:"nodes"`
 
 	Caller     string `json:"caller"`      // the agent key's name, else the default user
 	CallerKind string `json:"caller_kind"` // key or default
@@ -129,11 +133,12 @@ type Begin struct {
 
 // Placement is where an admitted request runs.
 type Placement struct {
-	SchedID  uint64
-	Instance uint64
-	Session  string
-	HostNode string
-	Nodes    []Node
+	SchedID     uint64
+	Instance    uint64
+	InstanceKey string
+	Session     string
+	HostNode    string
+	Nodes       []Node
 	// Ctx is the context per slot the instance runs with (the model
 	// server's own figure once read); 0 keeps the row's ctx.
 	Ctx int
@@ -205,6 +210,7 @@ type Recorder struct {
 
 	ended atomic.Uint64
 	watch atomic.Pointer[watcherBox]
+	sink  atomic.Pointer[func(Request)]
 	namer atomic.Pointer[func(file string) string]
 }
 
@@ -250,6 +256,20 @@ func (r *Recorder) SetWatcher(w Watcher) {
 		return
 	}
 	r.watch.Store(&watcherBox{w})
+}
+
+// SetSink sets a function that gets every final row once, as the request
+// ends (the observability records, internal/obsrec); nil: none. It is
+// called on the request's goroutine and must not block.
+func (r *Recorder) SetSink(f func(Request)) {
+	if r == nil {
+		return
+	}
+	if f == nil {
+		r.sink.Store(nil)
+		return
+	}
+	r.sink.Store(&f)
 }
 
 // notify tells the watcher, when anyone listens, of a change; row builds
@@ -379,6 +399,7 @@ func (t *Tracker) start(p Placement, src LiveSource) bool {
 	t.row.Status = StatusRunning
 	t.row.StartedAt = t.r.now().UnixMilli()
 	t.row.SchedID, t.row.Instance, t.row.Session, t.row.HostNode = p.SchedID, p.Instance, p.Session, p.HostNode
+	t.row.InstanceKey = p.InstanceKey
 	t.row.Nodes = append([]Node(nil), p.Nodes...)
 	if p.Ctx > 0 {
 		t.row.Ctx = p.Ctx
@@ -397,6 +418,9 @@ func (t *Tracker) Ended(e End) {
 	}
 	if final, ok := t.end(e); ok {
 		t.r.notify(ChangeEnded, func() Request { return final })
+		if f := t.r.sink.Load(); f != nil {
+			(*f)(t.r.namedOne(final))
+		}
 	}
 }
 

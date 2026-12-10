@@ -1,0 +1,191 @@
+package obsrec
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/usage"
+)
+
+// Local names Potluck's own machine on records that are about the fleet or
+// the scheduler (as source=scheduler lines do).
+type Local struct {
+	ID, Name, Platform, Release string
+}
+
+// IDOf resolves a node name to its id (MAC); ok false when unknown. Must
+// not block (pool.LogSnapshot).
+type IDOf func(name string) (id string, ok bool)
+
+func (l Local) base(source string) map[string]any {
+	rec := map[string]any{"source": source, "node_id": l.ID, "node_name": l.Name}
+	if l.Platform != "" {
+		rec["platform"] = l.Platform
+	}
+	if l.Release != "" {
+		rec["release"] = l.Release
+	}
+	return rec
+}
+
+// EventRecord is the record of one history event (S1). Its stream is
+// Potluck's own (node_id is the local node); the machines it names are in
+// nodes and node_ids. data is flattened one level: a scalar value becomes
+// data.<key>, anything else data.<key> as a JSON string (read it back with
+// unpack_json).
+func EventRecord(e history.Event, l Local, idOf IDOf) map[string]any {
+	rec := l.base(SourceEvent)
+	rec["_time"] = msTime(e.Ts)
+	rec["_msg"] = e.Summary
+	rec["type"] = e.Type
+	rec["level"] = e.Severity
+	rec["seq"] = e.Seq
+	put(rec, "profile", e.Profile)
+	put(rec, "model_file", e.ModelFile)
+	put(rec, "session_id", e.SessionID)
+	put(rec, "instance_key", e.InstanceKey)
+	if len(e.Nodes) > 0 {
+		rec["nodes"] = strings.Join(e.Nodes, ",")
+		var ids []string
+		for _, n := range e.Nodes {
+			if idOf != nil {
+				if id, ok := idOf(n); ok {
+					ids = append(ids, id)
+					continue
+				}
+			}
+			ids = append(ids, n) // already an id, or not known
+		}
+		rec["node_ids"] = strings.Join(ids, ",")
+	}
+	for k, v := range e.Data {
+		key := "data." + k
+		switch x := v.(type) {
+		case nil:
+		case string, bool, float64, float32, int, int64, uint64, int32, uint32, json.Number:
+			rec[key] = x
+		default:
+			if b, err := json.Marshal(x); err == nil {
+				rec[key] = string(b)
+			}
+		}
+	}
+	// The cause of a load as a plain field too, so a query need not know
+	// the data. prefix (trace section e).
+	if v, ok := e.Data["cause_request_id"]; ok {
+		rec["cause_request_id"] = fmt.Sprint(v)
+	}
+	return rec
+}
+
+// RequestRecord is the record of one finished request (S2): the row of the
+// request log, with no prompt, completion or header. node_id is the host
+// machine (the local node when the scheduler's machine hosts or the request
+// never ran).
+func RequestRecord(r usage.Request, l Local) map[string]any {
+	rec := l.base(SourceRequest)
+	if r.EndedAt > 0 {
+		rec["_time"] = msTime(r.EndedAt)
+	}
+	rec["request_id"] = strconv.FormatInt(r.ID, 10)
+	rec["status"] = r.Status
+	put(rec, "reason", r.Reason)
+	rec["kind"] = r.Kind
+	put(rec, "path", r.Path)
+	rec["stream"] = r.Stream
+	put(rec, "profile", r.Profile)
+	put(rec, "requested", r.Requested)
+	put(rec, "model_file", r.ModelFile)
+	put(rec, "short_name", r.ShortName)
+	if r.Ctx > 0 {
+		rec["ctx"] = r.Ctx
+	}
+	if r.HTTPStatus > 0 {
+		rec["http_status"] = r.HTTPStatus
+	}
+	if r.SchedID > 0 {
+		rec["sched_id"] = r.SchedID
+	}
+	if r.Instance > 0 {
+		rec["instance_id"] = r.Instance
+	}
+	put(rec, "instance_key", r.InstanceKey)
+	put(rec, "session_id", r.Session)
+	put(rec, "caller", r.Caller)
+	put(rec, "client", r.Client)
+	put(rec, "bench_run", r.BenchRun)
+	rec["queued_at"] = msTime(r.QueuedAt)
+	rec["wait_ms"] = r.WaitMS
+	rec["duration_ms"] = r.DurationMS
+	if r.FirstTokenAt > 0 && r.StartedAt > 0 {
+		rec["ttft_ms"] = r.FirstTokenAt - r.StartedAt
+		rec["ttft_from_queued_ms"] = r.FirstTokenAt - r.QueuedAt
+	}
+	putInt(rec, "tokens_in", r.TokensIn)
+	putInt(rec, "tokens_reused", r.TokensReused)
+	putInt(rec, "tokens_out", r.TokensOut)
+	putFloat(rec, "prefill_tps", r.PrefillTPS)
+	putFloat(rec, "decode_tps", r.DecodeTPS)
+	if len(r.Nodes) > 0 {
+		names, ids, shares := make([]string, len(r.Nodes)), make([]string, len(r.Nodes)), make([]string, len(r.Nodes))
+		for i, n := range r.Nodes {
+			names[i], ids[i] = n.Name, n.ID
+			s := n.Role
+			if n.Share > 0 {
+				s += ":" + strconv.FormatFloat(n.Share, 'f', 3, 64)
+			}
+			shares[i] = n.Name + "=" + s
+		}
+		rec["nodes"] = strings.Join(names, ",")
+		rec["node_ids"] = strings.Join(ids, ",")
+		rec["node_roles"] = strings.Join(shares, ",")
+	}
+	if r.HostNode != "" {
+		rec["node_id"] = r.HostNode
+		for _, n := range r.Nodes {
+			if n.ID == r.HostNode {
+				rec["node_name"] = n.Name
+			}
+		}
+	}
+	msg := fmt.Sprintf("%s %s", r.Status, r.Profile)
+	if r.Reason != "" {
+		msg += " (" + r.Reason + ")"
+	}
+	if r.TokensIn != nil || r.TokensOut != nil {
+		msg += fmt.Sprintf(" in=%s out=%s", intStr(r.TokensIn), intStr(r.TokensOut))
+	}
+	if v, ok := rec["ttft_ms"]; ok {
+		msg += fmt.Sprintf(" ttft=%dms", v)
+	}
+	rec["_msg"] = msg
+	return rec
+}
+
+func put(rec map[string]any, k, v string) {
+	if v != "" {
+		rec[k] = v
+	}
+}
+
+func putInt(rec map[string]any, k string, v *int) {
+	if v != nil {
+		rec[k] = *v
+	}
+}
+
+func putFloat(rec map[string]any, k string, v *float64) {
+	if v != nil {
+		rec[k] = round2(*v)
+	}
+}
+
+func intStr(v *int) string {
+	if v == nil {
+		return "-"
+	}
+	return strconv.Itoa(*v)
+}

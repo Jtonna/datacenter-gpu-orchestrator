@@ -26,10 +26,12 @@ import (
 type HostLaunchSpec struct {
 	IID     uint64
 	Profile string
-	Label   string // the model file, for the agent's logs and status
-	Node    core.NodeID
-	Model   string // file name relative to the node's model folder
-	Ctx     int    // per slot
+	// InstanceKey is the instance's trace key (trace.go).
+	InstanceKey string
+	Label       string // the model file, for the agent's logs and status
+	Node        core.NodeID
+	Model       string // file name relative to the node's model folder
+	Ctx         int    // per slot
 	// Parallel is the number of slots.
 	Parallel int
 	// Workers are the worker launches' rpc addresses, in device order after
@@ -130,7 +132,7 @@ func newAPIKey() string {
 func (c *schedCore) hostSpec(in *inst) HostLaunchSpec {
 	p, pl := in.prof, in.placement
 	parallel := max(p.Parallel, 1)
-	spec := HostLaunchSpec{IID: in.iid, Profile: p.Name, Label: path.Base(p.Model), Node: pl.Host,
+	spec := HostLaunchSpec{IID: in.iid, Profile: p.Name, InstanceKey: in.key, Label: path.Base(p.Model), Node: pl.Host,
 		Model: p.Model, Ctx: p.Ctx, Parallel: parallel,
 		ExtraArgs:          instance.HostLaunchArgs(*p, instance.HostOptionsFromConfig(c.cfg)),
 		ExpectMiB:          in.hostTarget.ExpectMiB,

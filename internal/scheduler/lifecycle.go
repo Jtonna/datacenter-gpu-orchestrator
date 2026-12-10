@@ -51,6 +51,7 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 	in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phPreflight, placement: pl,
 		created: c.now, waiters: waiters, entryCreated: e.created, entrySeq: e.seq, entryClock: e.clock,
 		gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error]), hostAuto: autoWhy}
+	in.key = instanceKey(c.now, in.iid)
 	if p != base {
 		in.baseProf = base // the configured (or scoped) profile; in.prof is its hosted copy
 	}
@@ -348,7 +349,7 @@ func (c *schedCore) healthy(iid uint64, err error) {
 	c.learnNeed(in)
 	for _, n := range in.placement.Nodes {
 		ns := c.ns(n.ID)
-		ns.hasPF, ns.hasClaim = false, false // forgotten when a load on the node succeeds
+		ns.hasPF, ns.hasClaim = false, false      // forgotten when a load on the node succeeds
 		c.noteLastFile(n.ID, lastFileOf(in.prof)) // its file is now likely in the node's cache (lastfile.go)
 	}
 	c.emitState(in, RunningReady)

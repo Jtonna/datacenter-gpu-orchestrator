@@ -40,8 +40,11 @@ type WorkerTarget struct {
 type WorkerLaunchSpec struct {
 	IID     uint64
 	Profile string
-	Label   string // the model file, for the agent's logs and status
-	Workers []WorkerTarget
+	// InstanceKey is the instance's trace key (trace.go); the pool stamps
+	// it on the launch's log lines. "" for a projection pass.
+	InstanceKey string
+	Label       string // the model file, for the agent's logs and status
+	Workers     []WorkerTarget
 }
 
 // WorkerResult is the outcome of WorkerLauncher.Launch. Reason empty means
@@ -221,7 +224,7 @@ func (c *schedCore) launchWorkers(in *inst) {
 	c.checkGated(in)
 	in.phase = phWorkers
 	in.workers = true
-	spec := WorkerLaunchSpec{IID: in.iid, Profile: in.prof.Name, Label: path.Base(in.prof.Model)}
+	spec := WorkerLaunchSpec{IID: in.iid, Profile: in.prof.Name, InstanceKey: in.key, Label: path.Base(in.prof.Model)}
 	expect := c.launchExpect(in) // tight.go
 	for i, pn := range in.placement.Nodes {
 		if pn.Local {

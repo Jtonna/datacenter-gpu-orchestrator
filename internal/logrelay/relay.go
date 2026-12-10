@@ -81,8 +81,14 @@ type Options struct {
 	// must not block. Nil: no node is known.
 	Node   func(id string) (Node, bool)
 	Launch func(launchID, nodeID string) (profile string, ok bool)
-	Logger *slog.Logger
-	Now    func() time.Time
+	// LaunchKey returns the instance key of a launch of that node ("" when
+	// not known); Current the one launch a node holds now (ok false for none
+	// or several). Both optional, both must not block: they add the trace
+	// fields (observability plan, section e).
+	LaunchKey func(launchID, nodeID string) string
+	Current   func(nodeID string) (launchID, profile, key string, ok bool)
+	Logger    *slog.Logger
+	Now       func() time.Time
 	// Transport replaces the relay's own transport to the store (tests).
 	Transport http.RoundTripper
 	// ForwardTimeout replaces ForwardTimeout (tests).
@@ -211,6 +217,16 @@ func (r *Relay) passOn() bool { return r.insert != "" && r.o.Config().Enabled }
 // StoreOn reports whether Potluck has a log store and logging_enabled is on:
 // then its own lines go to the store and the store's pages are served.
 func (r *Relay) StoreOn() bool { return r.passOn() }
+
+// RecordURL is the store's intake address for Potluck's observability
+// records (internal/obsrec): every field is in the line itself, built by
+// Potluck, and the stream is source and node_id. "" while the store is off.
+func (r *Relay) RecordURL() string {
+	if !r.passOn() {
+		return ""
+	}
+	return r.insert + "?" + url.Values{"_stream_fields": {"source,node_id"}}.Encode()
+}
 
 // InsertURL is the store's intake address with these fields set for the whole
 // request (and every other trusted field ignored), as the pass-through sends
@@ -365,6 +381,14 @@ func (r *Relay) ServeNode(w http.ResponseWriter, req *http.Request, id string) {
 	fields := []Field{{FieldNodeID, id}, {FieldNodeName, n.Name}, {FieldPlatform, n.Platform}, {FieldRelease, n.Release}, {FieldSource, source}}
 	switch source {
 	case agentproto.LogSourceAgent, agentproto.LogSourceJournal:
+		// Lines of a node that holds one launch belong to that load (a batch
+		// spans about a second, so a line at a launch's edge may be stamped
+		// with the launch next to it).
+		if r.o.Current != nil {
+			if lid, prof, key, ok := r.o.Current(id); ok {
+				fields = append(fields, Field{FieldLaunchID, lid}, Field{FieldProfile, prof}, Field{FieldInstanceKey, key})
+			}
+		}
 	case agentproto.LogSourceLaunch:
 		lid := q.Get("launch_id")
 		if !validLaunchID(lid) {
@@ -374,6 +398,9 @@ func (r *Relay) ServeNode(w http.ResponseWriter, req *http.Request, id string) {
 		fields = append(fields, Field{FieldLaunchID, lid})
 		if prof, ok := r.o.Launch(lid, id); ok {
 			fields = append(fields, Field{FieldProfile, prof})
+		}
+		if r.o.LaunchKey != nil {
+			fields = append(fields, Field{FieldInstanceKey, r.o.LaunchKey(lid, id)})
 		}
 	default:
 		r.refuseNode(w, req, id, http.StatusBadRequest, ReasonBadRequest, "source must be agent, launch or journal", 0)

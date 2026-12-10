@@ -1,0 +1,71 @@
+package scheduler
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// Transaction ids for tracing (observability plan, section e). A request
+// keeps the id the request log gave it at the front door (usage row id); an
+// instance gets an instance key when it is created, before any launch, so
+// every launch, event and request of that instance can carry it. A load
+// started for waiting requests names them as its cause. None of this changes
+// a scheduling decision.
+
+type requestIDKey struct{}
+
+// WithRequestID returns ctx carrying the request log's id of a request
+// (usage row id); AcquireFor copies it onto the waiter. 0 is no id.
+func WithRequestID(ctx context.Context, id int64) context.Context {
+	if id == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, requestIDKey{}, id)
+}
+
+// RequestIDFrom is the id WithRequestID put on ctx, 0 when none.
+func RequestIDFrom(ctx context.Context) int64 {
+	if ctx == nil {
+		return 0
+	}
+	id, _ := ctx.Value(requestIDKey{}).(int64)
+	return id
+}
+
+// instanceKey is unique across restarts: the instance's creation time in
+// unix ms plus its id (which restarts from 1 with the scheduler).
+func instanceKey(at time.Time, iid uint64) string {
+	return fmt.Sprintf("in-%d-%d", at.UnixMilli(), iid)
+}
+
+// causeData adds the requests a load was started for: cause_request_id (the
+// first waiter with a request id) and request_ids (every such waiter). A load
+// asked for by POST /api/load has none and gets neither field.
+func causeData(in *inst, data map[string]any) {
+	var ids []int64
+	for _, w := range in.waiters {
+		if w.reqID != 0 {
+			ids = append(ids, w.reqID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	data["cause_request_id"] = ids[0]
+	data["request_ids"] = ids
+}
+
+// instanceKeyOfSession is the key of the instance whose load session is s,
+// "" when none is current.
+func (c *schedCore) instanceKeyOfSession(s string) string {
+	if s == "" {
+		return ""
+	}
+	for _, in := range c.insts {
+		if in.sessionID == s {
+			return in.key
+		}
+	}
+	return ""
+}

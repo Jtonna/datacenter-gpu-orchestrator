@@ -751,6 +751,46 @@ Potluck, its `llama-server` children, every agent, each launch and each node's j
 - **Retention and disk cap** are start flags of the store in the compose file (`-retentionPeriod=14d`, `-retention.maxDiskSpaceUsageBytes=20GiB`). Keep the settings `logs_retention_days` and `logs_max_disk_gib` equal to them; `/api/status` warns when they differ. After a change: `docker compose up -d potluck-logs`.
 - **Wipe**: `docker compose stop potluck-logs && sudo rm -rf /srv/potluck/logs-store && docker compose up -d potluck-logs`.
 
+### Observability records and transaction ids
+
+Besides log lines, Potluck writes three kinds of structured records to the same store while central logging is on (`internal/obsrec`). Every one of them is made from what Potluck already holds in memory: no node is asked for anything, and the workers keep pushing to Potluck as before.
+
+- **`source:=event`**: every history event as it is recorded: `type`, `level` (severity), `summary` as `_msg`, `profile`, `session_id`, `instance_key`, `nodes` (names) and `node_ids` (MACs), and `data.<key>` for each data field (a nested value is a JSON string; read it with `unpack_json`). A load started for waiting requests also has `cause_request_id`.
+- **`source:=request`**: one record per finished `/v1` or `/upstream` request: `request_id` (the request log's id, as in `/api/requests/<id>`), `status`, `reason`, `profile`, `short_name`, `ctx`, `tokens_in`, `tokens_reused`, `tokens_out`, `ttft_ms` (start to first token), `wait_ms`, `duration_ms`, `prefill_tps`, `decode_tps`, `client`, `caller`, `instance_key`, `session_id`, `nodes`, `node_ids`, `node_roles`. `node_id` is the host machine. No prompt or completion text, and no header.
+- **`source:=stats`**: one record per machine every 10 s, from the agents' heartbeats (2 s): `phase` (`idle`, `loading`, `serving`, `loaded_idle`, `cooldown` within 15 min after a load, `down`, `off`), `since_load_end_s`, `zone_state`, `group`, `role`, `launch_id`, `profile`, `instance_key`; `gpu0_*`/`gpu1_*`: `temp_c` and the window's `temp_c_max`, `clock_mhz` and the window's `clock_mhz_min`, `power_w`/`power_w_max`, `util_pct` (window average), `fan_pct`, `mem_used_bytes`; `cpu_temp_c`/`cpu_temp_c_max`, `headline_temp_c`/`_max`, `temp_<sensor label>_c`, `fan<n>_duty_pct`/`_rpm`, `cpu_util_pct`, `load1`, `mem_available_bytes`, `net_rx_mbps`/`net_tx_mbps` (primary link), `stats_age_ms`.
+
+The stream fields are `source` and `node_id`. The ids are plain fields, cheap to match exactly:
+
+| Id | What it names | Where it is |
+|---|---|---|
+| `request_id` | one request, from the front door | request records; `cause_request_id` and `data.request_ids` of `loadStarted` |
+| `instance_key` (`in-<created ms>-<instance id>`) | one instance, from its creation (before any launch) to its unload | events, requests, stats, every node's `source:=launch` lines, and a node's `journal`/`agent` lines while it holds exactly one launch (a batch spans about a second, so a line at a launch's edge may carry the next launch's id) |
+| `session_id` (`ld-...`) | one load attempt of the instance | events, requests |
+| `launch_id` (`ln-...`) | one node's part of a load | launch, journal and agent lines, stats |
+
+The scheduler's own `llama-server` output (`source:=host`) carries `instance_id` (the instance id inside the key) and `profile`.
+
+```sh
+Q() { curl -s "$H/api/logs/query" --data-urlencode "query=$1" --data-urlencode "limit=${2:-200}"; }
+# one request: its instance, then everything about that instance in time order
+Q 'source:=request request_id:=1796918833783001 | fields instance_key, session_id, status, ttft_ms'
+Q 'instance_key:="in-1796918533432-56" | sort by (_time)' 1000
+# the load a request caused
+Q 'source:=event type:=loadStarted cause_request_id:=1796918833783001'
+# one instance's lifecycle, events only
+Q 'source:=event instance_key:="in-1796918533432-56" | sort by (_time) | fields _time, type, _msg'
+# every load that did not end ready
+Q 'source:=event type:=loadFinished -data.outcome:=ready | fields _time, profile, instance_key, data.outcome, data.reason, nodes'
+# hottest machine and lowest clock while serving, last day
+Q 'source:=stats phase:=serving _time:24h | stats by (node_name) max(gpu0_temp_c_max) peak_c, min(gpu0_clock_mhz_min) min_mhz'
+# cool-down: temperature by minutes since the load ended
+Q 'source:=stats phase:=cooldown _time:7d | math round(since_load_end_s/60) as min | stats by (node_name, min) avg(gpu0_temp_c) c | sort by (node_name, min)' 2000
+# kernel clock-limit lines per load and machine
+Q 'source:=journal "limiting the clock" | stats by (instance_key, node_name) count() n'
+```
+
+The writer keeps at most 4 MiB of records in RAM while the store does not answer (the oldest go first) and retries every 5 s to 60 s. With `logs_enabled` off nothing is made or kept. The volume is about 70 000 records a day for eight machines (4 to 10 MB a day stored).
+
 ### Benchmarks
 
 The scheduler runs benchmarks through its own API and keeps every result in the database. Define benchmarks and suites, run them, read and compare the runs: [benchmark-guide.md](benchmark-guide.md). The web UI has a Benchmarks page.

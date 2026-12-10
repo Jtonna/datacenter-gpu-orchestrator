@@ -36,7 +36,7 @@ func (c *schedCore) takeHistory() []history.Event {
 // record appends an event stamped with the step's time.
 func (c *schedCore) record(typ, sev, profile, summary string, nodes []string, session string, data map[string]any) {
 	e := history.Event{Ts: c.now.UnixMilli(), Type: typ, Severity: sev, Profile: profile, Nodes: nodes,
-		SessionID: session, Summary: summary, Data: data}
+		SessionID: session, InstanceKey: c.instanceKeyOfSession(session), Summary: summary, Data: data}
 	if p := c.profile(profile); p != nil {
 		e.ModelFile = p.Model
 	}
@@ -63,6 +63,7 @@ func (c *schedCore) recordInst(in *inst, typ, sev, summary string, data map[stri
 		data["bench_run"] = in.benchRun
 	}
 	c.record(typ, sev, in.prof.Name, summary, c.placementNames(in), in.sessionID, data)
+	c.hist[len(c.hist)-1].InstanceKey = in.key
 }
 
 // nodeName is the hostname of a node, else its id.
@@ -94,6 +95,7 @@ func secs(d time.Duration) float64 { return round(d.Seconds(), 1) }
 
 func (c *schedCore) historyLoadStarted(in *inst) {
 	data := map[string]any{"workers": append([]string{}, in.peers...), "bytes_total": in.remoteBytes}
+	causeData(in, data) // trace.go: the requests the load was started for
 	if info, err := c.needAt(in.prof, len(in.placement.Nodes)); err == nil {
 		data["need_mib"] = info.Need.MiB
 		data["need_basis"] = c.needBasis(info)
