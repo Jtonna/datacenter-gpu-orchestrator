@@ -101,6 +101,22 @@ type ProjectionDoc struct {
 	// object as printed, fields this build does not read included.
 	FitBuild string          `json:"fit_build,omitempty"`
 	Fit      json.RawMessage `json:"fit,omitempty"`
+	// SelfCheck is set when a load planned with this projection logged
+	// per-device buffers that disagreed with it (the scheduler's self-check
+	// after a load is ready): the key is planned with the logged figures
+	// from then on. The key holds the llama build, so a new build starts
+	// over. A build before it ignores the field.
+	SelfCheck *ProjectionSelfCheck `json:"self_check,omitempty"`
+}
+
+// ProjectionSelfCheck is a projection a load's log disagreed with: when,
+// which profile's load, why, and what the log put on each device, in the
+// row's device order (model, context and compute only).
+type ProjectionSelfCheck struct {
+	At      time.Time           `json:"at"`
+	Profile string              `json:"profile"`
+	Reason  string              `json:"reason"`
+	Devices []ProjectionFigures `json:"devices"`
 }
 
 // Projection is one stored row.
@@ -167,6 +183,12 @@ func usableProjection(d ProjectionDoc) string {
 			return "a device without a kind"
 		}
 		figs = append(figs, x.ProjectionFigures)
+	}
+	if sc := d.SelfCheck; sc != nil {
+		if len(sc.Devices) != len(d.Devices) {
+			return "a self-check of another device count"
+		}
+		figs = append(figs, sc.Devices...)
 	}
 	for _, f := range figs {
 		vs := []int{f.ModelMiB, f.ContextMiB, f.ComputeMiB, f.OutputMiB, f.SelfMiB, f.ResidentMiB, f.LazyMiB}

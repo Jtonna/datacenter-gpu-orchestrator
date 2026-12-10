@@ -242,6 +242,11 @@ type inst struct {
 	// (projresidual.go); nil when it was not. Such a load gives a runtime
 	// residual reading, not a per-device overhead reading.
 	proj []projShare
+	// projRow is the projection proj comes from and projOrder its line
+	// order on the placement (projInput.order): the self-check compares
+	// the load log with them once the load is ready (selfcheck.go).
+	projRow   *projRow
+	projOrder []int
 
 	benchRun   string // the bench run whose request started this instance (history records only)
 	served     int    // requests admitted (logged when the instance stops)
@@ -533,6 +538,8 @@ type schedCore struct {
 
 	// proj is the node memory projections (projection.go).
 	proj projState
+	// pre is the projection pre-warm queue (prewarm.go).
+	pre prewarmState
 }
 
 func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build instance.BuildOptions, log *slog.Logger) *schedCore {

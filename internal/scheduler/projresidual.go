@@ -28,13 +28,18 @@ import (
 // projAtCreate keeps on in the projected figures it was planned with
 // (recordBaseFree); nil when it was not.
 func (c *schedCore) projAtCreate(in *inst) {
-	in.proj = nil
+	in.proj, in.projRow, in.projOrder = nil, nil, nil
 	info, err := c.needAt(in.prof, len(in.placement.Nodes))
 	if err != nil {
 		return
 	}
-	shares, _ := c.projectedShares(in.prof, in.placement, info)
+	shares, row := c.projectedShares(in.prof, in.placement, info)
 	in.proj = shares
+	if row != nil {
+		if _, pin, _ := c.projectionFor(in.prof, in.placement, info.FileBytes); pin.key == row.Key {
+			in.projRow, in.projOrder = row, pin.order
+		}
+	}
 }
 
 // residualReadings reads the runtime residual on every worker node of in:

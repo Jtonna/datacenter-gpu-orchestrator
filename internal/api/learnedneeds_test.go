@@ -133,10 +133,14 @@ func TestNeedsProjectionOnlyWhenOn(t *testing.T) {
 	if _, ok := got["projection"]; code != 200 || !ok {
 		t.Fatalf("%d no projection part: %v", code, got)
 	}
+	if pw, ok := got["projection"].(map[string]any)["prewarm"].(map[string]any); !ok || pw["pending"] == nil {
+		t.Fatalf("no prewarm part with pending: %v", got["projection"])
+	}
 	b, _ := json.Marshal(jsonView(scheduler.NeedsProjection{Setting: "forced", ToolBin: "llama-fit-params", ToolBuild: "aaaaaaa1",
 		Projections: []scheduler.ProjectionRow{{Key: "k", Profile: "m", Nodes: []string{"a", "b"},
 			Devices: []scheduler.ProjectionRowDevice{{Name: "RPC0", Node: "a", ModelMiB: 1}}}},
-		Residuals: []scheduler.ResidualRow{{Node: "a", LlamaBuild: "aaaaaaa1", MiB: 188}}}))
+		Residuals: []scheduler.ResidualRow{{Node: "a", LlamaBuild: "aaaaaaa1", MiB: 188}},
+		Prewarm:   &scheduler.PrewarmDoc{Pending: []string{"m"}, Last: &scheduler.PrewarmLast{Profile: "m", Outcome: scheduler.ProjectStarted}}}))
 	var m map[string]any
 	json.Unmarshal(b, &m)
 	for _, k := range []string{"setting", "tool_bin", "tool_build", "tool_problem", "projections", "residuals"} {
@@ -149,6 +153,10 @@ func TestNeedsProjectionOnlyWhenOn(t *testing.T) {
 		if _, ok := p[k]; !ok {
 			t.Errorf("no %q in projection row %v", k, p)
 		}
+	}
+	pw := m["prewarm"].(map[string]any)
+	if pw["pending"].([]any)[0] != "m" || pw["last"].(map[string]any)["outcome"] != "started" {
+		t.Fatalf("prewarm %v", pw)
 	}
 	r := m["residuals"].([]any)[0].(map[string]any)
 	if r["mib"] != float64(188) || r["llama_build"] != "aaaaaaa1" {

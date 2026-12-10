@@ -41,10 +41,10 @@ func (c *schedCore) projectNow(name string) string {
 	}
 	pl, ok := c.projectionPlacement(p)
 	if !ok {
-		return "no placement for the profile now"
+		return noPrewarmPlacement
 	}
 	if _, why := c.projectionWanted(p, pl); why != "" {
 		return why
 	}
-	return "no free node of each device kind of the placement for the pass now"
+	return noPrewarmNodes
 }

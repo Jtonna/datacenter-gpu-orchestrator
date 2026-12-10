@@ -68,6 +68,12 @@ func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info Nee
 		if row.Doc.LazySplit { // the JSON form: self is the tool's own sum (in the text form it is the parts')
 			s.self = d.SelfMiB
 		}
+		if l, ok := selfChecked(row, i); ok {
+			// a load's log disagreed with the projection (selfcheck.go):
+			// the logged buffers, plus the output buffer the log leaves out
+			s.model, s.context, s.compute, s.self = l.ModelMiB, l.ContextMiB, l.ComputeMiB, 0
+			s.device = l.ModelMiB + l.ContextMiB + l.ComputeMiB + d.OutputMiB
+		}
 		if i == in.hostedAt {
 			if n, ok := c.node(pl.Nodes[j].ID); ok && n.SharedMemory {
 				s.host = c.projectedHostMiB(p, row.Doc)
@@ -115,6 +121,10 @@ func (c *schedCore) projectedText(row *projRow, s projShare) string {
 	}
 	if s.self > 0 && s.self != s.model+s.context+s.compute+s.output {
 		parts += fmt.Sprintf(" (%d as llama.cpp sums them)", s.self)
+	}
+	if sc := row.Doc.SelfCheck; sc != nil {
+		return fmt.Sprintf("logged by a load of %s on %s (llama.cpp's projection, build %s, disagreed with its log) for this node set and split: %s + runtime %d MiB (%s)",
+			sc.Profile, dateOf(sc.At), shortBuild(row.Doc.LlamaBuild), parts, s.runtime, runtimeWords(s.runtimeSrc))
 	}
 	return fmt.Sprintf("projected by llama.cpp (build %s, %s) for this node set and split: %s + runtime %d MiB (%s)",
 		shortBuild(row.Doc.LlamaBuild), dateOf(row.Doc.MeasuredAt), parts, s.runtime, runtimeWords(s.runtimeSrc))

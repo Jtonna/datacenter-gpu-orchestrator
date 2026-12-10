@@ -197,6 +197,8 @@ type NeedsProjection struct {
 	ToolBin, ToolBuild, ToolProblem string
 	Projections                     []ProjectionRow
 	Residuals                       []ResidualRow
+	// Prewarm is the projection pre-warm queue (prewarm.go).
+	Prewarm *PrewarmDoc
 }
 
 // learnedRows lists every measurement, by shape and device count.

@@ -292,6 +292,7 @@ func (c *schedCore) handle(ev event) {
 	c.measureResiduals()     // projresidual.go
 	c.pruneRecent()
 	c.runPasses()
+	c.prewarm()      // prewarm.go: after the queue, only when it is quiet
 	c.prunePins()    // pin.go
 	c.pruneScoped()  // scoped.go
 	c.watchFigures() // neverfits.go
