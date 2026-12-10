@@ -27,9 +27,15 @@ cp -a "$P/$REL" "$ST"
 for d in "$ST"/*/; do
   p=$(basename "$d"); [ "$p" = agent ] && continue
   [ -x "$DIST/$p/llama-server" ] && [ -x "$DIST/$p/rpc-server" ] || { echo "no programs for $p in $DIST: stop"; exit 1; }
+  # --version needs the platform's runtime libraries; without them the
+  # binary must still carry the commit.
   v=$("$DIST/$p/llama-server" --version 2>&1 | grep -o 'commit [0-9a-f]*' | head -1 || true)
-  case "$NEW" in ${v#commit }*) [ -n "${v#commit }" ] ;; *) false ;; esac \
-    || { echo "$p llama-server says '$v', not $NEW: stop"; exit 1; }
+  if [ -n "$v" ]; then
+    case "$NEW" in ${v#commit }*) ;; *) echo "$p llama-server says '$v', not $NEW: stop"; exit 1 ;; esac
+  else
+    v="--version not runnable here"
+    grep -a -q "${NEW:0:9}" "$DIST/$p/llama-server" || { echo "$p llama-server does not contain ${NEW:0:9}: stop"; exit 1; }
+  fi
   grep -a -q "${NEW:0:9}" "$DIST/$p/rpc-server" || { echo "$p rpc-server does not contain ${NEW:0:9}: stop"; exit 1; }
   install -m 0755 "$DIST/$p/llama-server" "$d/llama-server"
   install -m 0755 "$DIST/$p/rpc-server" "$d/rpc-server"
