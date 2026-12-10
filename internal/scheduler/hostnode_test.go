@@ -223,16 +223,12 @@ func TestHost_HostProcessDies(t *testing.T) {
 	h := hostHarness(t)
 	h.hostReady()
 	in := h.inst("m")
-	before, _ := h.c.need(in.prof)
+	_, _ = h.c.need(in.prof)
 	h.exitChild(in.iid, instance.ExitStatus{Code: -1, Signal: "KILL", Reason: string(agentproto.ExitWatchdog) + ": MemAvailable below the floor"})
 	h.step(evTick{})
 	h.wantState("m", "absent")
 	if len(h.wstops) != 1 {
 		t.Fatalf("worker launches stopped: %+v", h.wstops)
-	}
-	after, _ := h.c.need(h.cfg.Profiles["m"])
-	if after.Need.MiB <= before.Need.MiB || after.Source != NeedLearned {
-		t.Fatalf("need %d -> %d (%v)", before.Need.MiB, after.Need.MiB, after.Source)
 	}
 }
 

@@ -157,13 +157,14 @@ func (c *schedCore) passStandIn(pl core.Placement) (core.Placement, bool) {
 			continue
 		}
 		n, ok := c.node(pn.ID)
-		if !ok || n.DeviceKind == "" {
+		kind := c.kindOf(pn.ID)
+		if !ok || kind == "" {
 			return core.Placement{}, false
 		}
 		found := false
 		for _, id := range c.sortedNodeIDs() {
 			m, ok := c.node(id)
-			if !ok || used[id] || !c.isFree(id) || m.DeviceKind != n.DeviceKind || m.Local != n.Local {
+			if !ok || used[id] || !c.isFree(id) || c.kindOf(id) != kind || m.Local != n.Local {
 				continue
 			}
 			used[id], found = true, true
@@ -233,7 +234,7 @@ func (c *schedCore) passOf(name string) *projPass {
 // the decision then refuses for want of a projection, with the reason.
 func (c *schedCore) projectionWaits(e *entry) bool {
 	p := e.prof
-	if !c.agents || p.Kind != core.KindLlama {
+	if p.Kind != core.KindLlama {
 		return false
 	}
 	if c.passOf(p.Name) != nil {
@@ -277,8 +278,8 @@ func (c *schedCore) startPass(p *core.Profile, pl core.Placement, in projInput) 
 	for _, pn := range pl.Nodes {
 		ps.nodes = append(ps.nodes, pn.ID)
 		c.ns(pn.ID).projecting = job
-		if pn.Local {
-			continue
+		if pn.Local || !c.agents {
+			continue // fleet membership: the node's rpc-server is up already
 		}
 		n, _ := c.node(pn.ID)
 		floor := int64(c.cfg.Defaults.WatchdogFloorMiB)
@@ -372,35 +373,9 @@ func (c *schedCore) projected(e evProjected) {
 	c.setProjState(ps.profile, ProjectionUsed, "")
 	c.log.Info("node memory projected", "profile", ps.profile, "nodes", names, "per_node", perNode, "host_model_mib", proj.Host.ModelMiB, "tool_ms", e.res.Took.Milliseconds())
 	data := map[string]any{"key": ps.in.key, "per_node": perNode, "host": proj.Host, "tool_ms": e.res.Took.Milliseconds(), "llama_build": c.proj.build}
-	if far := c.farFromEstimate(ps.profile, proj); far != "" {
-		data["far_from_estimate"] = far
-		c.log.Warn("node memory projection is far from the estimate; the projection is used", "profile", ps.profile, "detail", far)
-	}
 	c.record(history.TProjection, history.Info, ps.profile,
-		fmt.Sprintf("Projected the memory of %s on %s with llama-fit-params; its loads there are planned with these figures until a load measures its own.",
+		fmt.Sprintf("Projected the memory of %s on %s with llama-fit-params; its loads on nodes of these device kinds are planned with these figures.",
 			ps.profile, strings.Join(names, ", ")), names, "", data)
-}
-
-// farFromEstimate says how the projected context and compute buffers differ
-// from the estimate by more than 2x, or "". It is noted, never a failure:
-// the estimate is the suspect (design 2.5, rule 6).
-func (c *schedCore) farFromEstimate(name string, proj fitparams.Projection) string {
-	base, ok := c.needs_[name]
-	if !ok || base.Need.MiB <= 0 || base.FileBytes <= 0 {
-		return ""
-	}
-	est := base.Need.MiB - int(base.FileBytes>>20) // the estimate's context part
-	got := 0
-	for _, d := range proj.Devices {
-		got += d.ContextMiB + d.ComputeMiB
-	}
-	if est <= 0 || got <= 0 {
-		return ""
-	}
-	if got > 2*est || est > 2*got {
-		return fmt.Sprintf("context and compute buffers %d MiB projected against %d MiB estimated", got, est)
-	}
-	return ""
 }
 
 // nodeNames is ids by their names.
@@ -410,18 +385,6 @@ func (c *schedCore) nodeNames(ids []core.NodeID) []string {
 		out[i] = c.nodeName(id)
 	}
 	return out
-}
-
-// projectionHeldNote is the sentence a refusal on the estimate adds when a
-// projection would run for p but its forced nodes are in use (decision 2).
-func (c *schedCore) projectionHeldNote(p *core.Profile, pl core.Placement) string {
-	if !c.projectionOn() || len(pl.Nodes) < 2 {
-		return ""
-	}
-	if _, why := c.projectionWanted(p, pl); why != "" {
-		return ""
-	}
-	return "; per-node figures are estimated from the split fraction: no projection has run for this node set and split because a projection needs the nodes free, and it never stops a load for that; it runs when they are free"
 }
 
 // runProjection is the pass's background job: the worker launches (always
@@ -489,6 +452,11 @@ func (c *schedCore) passSettling(id core.NodeID) bool {
 // projection of pl is kept. Every llama fit is decided on one; the pass that
 // makes it runs when the placement's nodes are free (projectionWaits).
 func (c *schedCore) notProjectedWhy(p *core.Profile, pl core.Placement) string {
+	if info, err := c.needAt(p, len(pl.Nodes)); err == nil {
+		if _, _, why := c.projectionFor(p, pl, info.FileBytes); why != "" && why != noProjectionYet {
+			return "no llama.cpp projection of this placement: " + why
+		}
+	}
 	if why := c.toolReady(); why != "" {
 		return "no llama.cpp projection can be made: " + why
 	}

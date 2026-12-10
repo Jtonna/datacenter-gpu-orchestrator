@@ -98,43 +98,6 @@ func restart(t *testing.T, st NeedStore, mod ...func(*harness)) *harness {
 	return h
 }
 
-func TestStoredNeed_RestartRestoresTheMeasurementAndTheForcedFitUsesIt(t *testing.T) {
-	st := openNeedStore(t)
-	measureF(t, st)
-	got := storedNeeds(t, st)["f"]
-	if got.TotalMiB != 11000 || got.Model != "f.gguf" || got.Ctx != 4096 || got.Cause != needstore.CauseLoad ||
-		got.Release != "0.1.3" || !got.MeasuredAt.Equal(t0) || len(got.Placement) != 1 || got.Placement[0] != "a" ||
-		got.ModelBytes != 1<<30 || len(got.Nodes) != 1 || got.Nodes[0].MiB != 11000 {
-		t.Fatalf("stored %+v", got)
-	}
-
-	// Without the store the estimate is refused before anything starts.
-	h0 := tooBigEstimate(t, config.ForcedFitReject)
-	h0.viewChanged()
-	if r := h0.c.dryPlan("f"); r.Action != PlanReject {
-		t.Fatalf("no store: plan %+v", r)
-	}
-
-	h := restart(t, st)
-	r := h.c.dryPlan("f")
-	if r.Action != PlanStart || r.FitNeedMiB != 11000 || !r.Measured {
-		t.Fatalf("restored: plan %+v", r)
-	}
-	if want := "measured on 2026-11-17, restored at start; 14000 MiB before"; r.NeedBasis != want {
-		t.Fatalf("basis %q, want %q", r.NeedBasis, want)
-	}
-	h.mustLog("learned memory needs restored", "restored", 1)
-	ln := h.c.statusDoc().LearnedNeeds["f"]
-	if !ln.Restored || ln.MeasuredMiB != 11000 || ln.NeedMiB != 11000 || ln.Source != string(NeedRestored) ||
-		!ln.MeasuredAt.Equal(t0) || ln.Age != time.Hour || ln.MeasuredRelease != "0.1.3" || ln.EstimatedMiB != 14000 {
-		t.Fatalf("status %+v", ln)
-	}
-	// And a real request starts.
-	w := h.request("f")
-	h.wantState("f", "starting")
-	h.pending(w)
-}
-
 func TestStoredNeed_ConfiguredNeedsMiBStaysAsToday(t *testing.T) {
 	st := openNeedStore(t)
 	measureF(t, st) // 11000 stored

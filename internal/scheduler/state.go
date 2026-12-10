@@ -465,6 +465,7 @@ type schedCore struct {
 	localMem localMemReading // the scheduler machine's MemAvailable (hostbudget.go)
 
 	raw           map[core.NodeID]core.Node // view this step
+	kinds         map[core.NodeID]string    // the last device kind each node's view reported (projection.go kindOf)
 	fresh         bool
 	age           time.Duration
 	seenReconnect time.Time
@@ -536,7 +537,7 @@ func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvide
 	if tr, ok := needs.(trainedCtxReader); ok {
 		cfg = realCtx(cfg, tr) // realctx.go: planned at the trained context
 	}
-	return &schedCore{
+	c := &schedCore{
 		cfg: cfg, clock: clock, view: view, needs: needs, build: build, log: log,
 		insts: map[string]*inst{}, entries: map[string]*entry{}, nodes: map[core.NodeID]*nodeState{},
 		backoffs: map[string]*backoff{}, waiters: map[uint64]*waiter{}, leases: map[uint64]*lease{}, runAvg: map[string]time.Duration{}, pins: map[*core.Profile][]string{}, scoped: map[string]*core.Profile{},
@@ -545,6 +546,12 @@ func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvide
 		recov: map[core.NodeID]*recoveryNode{}, memNext: map[core.NodeID]time.Time{}, refused: map[string]*refusal{}, lastRefusal: map[string]RefusalStatus{},
 		localSysMiB: localSystemMiB(), envFileLoad: os.Getenv(EnvRPCFileLoad),
 	}
+	if testProjectionOracle != nil {
+		c.proj.oracle = func(p *core.Profile, pl core.Placement, in projInput) *projRow {
+			return testProjectionOracle(c, p, pl, in)
+		}
+	}
+	return c
 }
 
 func (c *schedCore) next() uint64 { c.seq++; return c.seq }

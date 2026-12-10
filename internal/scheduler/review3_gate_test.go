@@ -2,9 +2,11 @@ package scheduler
 
 import (
 	"testing"
+	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 )
 
 // TN1 (third review): the launch check asserts the gate PASSED for the
@@ -65,3 +67,39 @@ func TestReview3_TN1_AnAgentsLocalOnlyLaunchIsChecked(t *testing.T) {
 	}()
 	h.c.startInstance(in.prof, in.placement, nil, nil)
 }
+
+// oneAndThree has PS5s a, b and c (12400 budgets), the tight settings, and
+// two profiles of one shape: "one" forced onto a, "three" forced onto a, b
+// and c. Their estimate is 8000 MiB (8400 with the margin) with a 400 MiB
+// compute buffer per device: 1000 MiB a device with the 600 overhead.
+func oneAndThree(t *testing.T) *harness {
+	h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400), psNode("c", 6, 12400))
+	reserveOnSettings(h)
+	for name, nodes := range map[string][]string{"one": {"a"}, "three": {"a", "b", "c"}} {
+		h.llama(name, 0, func(p *core.Profile) {
+			p.Model, p.Ctx, p.ForceNodes, p.LoadTimeout = "shared.gguf", 8192, nodes, time.Hour
+			if len(nodes) == 3 {
+				p.TensorSplit = []int{1, 1, 1}
+			}
+		})
+		h.needs[name] = NeedInfo{Need: placer.Measured(8000), FileBytes: 6 << 30}
+	}
+	h.viewChanged()
+	return h
+}
+
+// willTake is the plan's per-node "will take" figures of profile.
+func willTake(t *testing.T, h *harness, profile string) []int {
+	t.Helper()
+	r := h.c.dryPlan(profile)
+	if r.Memory == nil {
+		t.Fatalf("%s: no memory section: %+v", profile, r)
+	}
+	var out []int
+	for _, n := range r.Memory.Nodes {
+		out = append(out, n.WillTakeMiB)
+	}
+	return out
+}
+
+// SB1, the reviewer's probe: a 1-node load of the shape measuring 7600 MiB

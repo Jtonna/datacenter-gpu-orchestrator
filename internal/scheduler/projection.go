@@ -57,6 +57,9 @@ type projState struct {
 	passes    map[uint64]*projPass    // running passes by job (projpass.go)
 	residuals map[residKey]*hostOH    // measured device runtime by node and build (projresidual.go)
 	stateOf   map[string]projectionAt // profile -> its last pass outcome, for the plan
+	// oracle answers a projection no pass has made (tests only:
+	// testProjectionOracle).
+	oracle func(p *core.Profile, pl core.Placement, in projInput) *projRow
 	// missing is, by profile, the placements a decision asked a projection
 	// of and found none (by key): the next passes run for them
 	// (projectionWaits).
@@ -94,6 +97,10 @@ type ProjectionStore interface {
 	AllResidual() ([]needstore.Residual, error)
 	PutResidual(needstore.Residual) error
 }
+
+// testProjectionOracle, when set (by the package's tests, never in a
+// build), gives every new core an oracle: a projection no pass has made.
+var testProjectionOracle func(c *schedCore, p *core.Profile, pl core.Placement, in projInput) *projRow
 
 // projWant is a placement a decision found no projection of, with the
 // profile it was asked for (a hosted copy is projected as itself).
@@ -148,30 +155,12 @@ func (c *schedCore) toolReady() string {
 // live budgets; node_memory_projection forced takes forced placements only.
 func (c *schedCore) projectionScope(p *core.Profile, pl core.Placement) string {
 	switch {
-	case !c.agents:
-		return "only agents membership is projected"
 	case p.Kind != core.KindLlama:
 		return "only a llama profile is projected"
 	case len(pl.Nodes) == 0:
 		return "the placement has no nodes"
-	case !fixedSplit(p, pl):
-		return "the split follows the nodes' live budgets, so it is not known before the load (set tensor_split, or use stable placement)"
 	}
 	return ""
-}
-
-// fixedSplit: pl's split weights do not follow live budgets (instance
-// splitWeights): an explicit split, the profile's, or steady split weights.
-func fixedSplit(p *core.Profile, pl core.Placement) bool {
-	if len(pl.Nodes) == 1 || len(pl.TensorSplit) > 0 || len(p.TensorSplit) > 0 {
-		return true
-	}
-	for _, n := range pl.Nodes {
-		if n.SplitMiB <= 0 {
-			return false
-		}
-	}
-	return len(pl.Nodes) > 1
 }
 
 // projKeyDoc is everything that changes a projection's answer; the key is
@@ -218,6 +207,16 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 		return projInput{}, fmt.Errorf("the model file's size is not known")
 	}
 	in := projInput{shape: shapeOf(p), bytes: modelBytes, hostedAt: -1}
+	// a plan's placement may not carry the addresses: the key names device
+	// kinds, and a pass runs on the nodes' own addresses
+	pl.Nodes = slices.Clone(pl.Nodes)
+	for i, pn := range pl.Nodes {
+		if pn.Addr == "" && !pn.Local {
+			if n, ok := c.node(pn.ID); ok {
+				pl.Nodes[i].Addr = n.Addr
+			}
+		}
+	}
 	var argv []string
 	var err error
 	if h := hostOf(p, pl); h != "" {
@@ -243,8 +242,7 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 	var remotes []string
 	for _, j := range in.order {
 		pn := pl.Nodes[j]
-		n, _ := c.node(pn.ID)
-		kind := n.DeviceKind
+		kind := c.kindOf(pn.ID)
 		if kind == "" {
 			return projInput{}, fmt.Errorf("%s reports no device kind", c.nodeName(pn.ID))
 		}
@@ -297,6 +295,9 @@ func (c *schedCore) projectionFor(p *core.Profile, pl core.Placement, modelBytes
 		return nil, in, err.Error()
 	}
 	row := c.proj.rows[in.key]
+	if row == nil && c.proj.oracle != nil {
+		row = c.proj.oracle(p, pl, in)
+	}
 	if row == nil {
 		return nil, in, noProjectionYet
 	}
@@ -310,6 +311,30 @@ func (c *schedCore) projectionFor(p *core.Profile, pl core.Placement, modelBytes
 		}
 	}
 	return row, in, ""
+}
+
+// kindOf is node id's device kind (core.Node.DeviceKind): the backend and
+// total its agent reports, else (a node seen through the fleet view, or a
+// figure fetched without it) its memory kind and total; "" for an unknown
+// node.
+func (c *schedCore) kindOf(id core.NodeID) string {
+	n, ok := c.node(id)
+	if !ok {
+		return ""
+	}
+	if n.DeviceKind != "" {
+		return n.DeviceKind
+	}
+	if k, ok := c.kinds[id]; ok {
+		return k
+	}
+	switch {
+	case n.Local:
+		return core.DeviceKindOf("local", int64(n.TotalMiB))
+	case n.SharedMemory:
+		return core.DeviceKindOf("shared", int64(n.TotalMiB))
+	}
+	return core.DeviceKindOf("dedicated", int64(n.TotalMiB))
 }
 
 // noProjectionYet is projectionFor's answer when no projection of the key

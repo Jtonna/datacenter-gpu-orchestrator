@@ -27,7 +27,7 @@ func TestProjectionPlan_StatesAndRows(t *testing.T) {
 		t.Fatalf("used: %+v", pp)
 	}
 	if b.ProjectedModelMiB != 10000 || b.ProjectedContextMiB != 1051 || b.ProjectedComputeMiB != 203 || b.RuntimeMiB != 600 ||
-		b.RuntimeSource != RuntimeFromSetting || b.DeviceOverheadMiB != 0 {
+		b.RuntimeSource != RuntimeFromSetting {
 		t.Fatalf("row b %+v", b)
 	}
 	if !strings.HasPrefix(rep.Memory.Note, "weights are the model buffer llama.cpp projects") {

@@ -557,12 +557,11 @@ type PlanReport struct {
 	HostNode        core.NodeID
 	HostOverheadMiB int
 	// HostOverheadSource says which figure HostOverheadMiB is:
-	// HostOverheadFromSetting (host_overhead_mib) or HostOverheadMeasured
-	// (measured on the host node for this shape, at
-	// HostOverheadMeasuredAt; hostoverhead.go). Empty for the server.
-	HostOverheadSource     string    `view:"omitempty"`
-	HostOverheadMeasuredAt time.Time `view:"omitempty"`
-	HostProblem            string
+	// HostFromProjection (the projected Host line on a shared-memory host,
+	// plus host_extra_mib) or HostExtraFromSetting (host_extra_mib alone).
+	// Empty for the server.
+	HostOverheadSource string `view:"omitempty"`
+	HostProblem        string
 	// HostAuto: the host is chosen at load time among the placed nodes
 	// (hostauto.go: host: node without force_nodes, or auto_host). Host
 	// and HostNode are then the choice for this plan's placement, and

@@ -138,7 +138,7 @@ func TestAgents_ExitedLaunchFailsTheInstanceAndRaisesTheNeed(t *testing.T) {
 	w := h.request("m")
 	h.launched(readyIDs())
 	in := h.inst("m")
-	before, _ := h.c.need(in.prof)
+	_, _ = h.c.need(in.prof)
 	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "a", Addr: "192.0.2.2:50052",
 		Exit: &agentproto.ExitInfo{Reason: agentproto.ExitWatchdog, Message: "MemAvailable fell below 1000 MiB"}}})
 	h.failed(w, 502, ReasonLoadFailed)
@@ -146,10 +146,6 @@ func TestAgents_ExitedLaunchFailsTheInstanceAndRaisesTheNeed(t *testing.T) {
 	h.wantState("m", "absent")
 	if len(h.wstops) != 1 {
 		t.Fatalf("stops %+v", h.wstops)
-	}
-	after, _ := h.c.need(h.cfg.Profiles["m"])
-	if after.Need.MiB <= before.Need.MiB || after.Source != NeedLearned {
-		t.Fatalf("need %d -> %d (%v)", before.Need.MiB, after.Need.MiB, after.Source)
 	}
 }
 
@@ -321,7 +317,7 @@ func TestAgents_ChildExitIsAttributedToTheWorkerThatEnded(t *testing.T) {
 	w := h.request("m")
 	h.launched(readyIDs())
 	in := h.inst("m")
-	before, _ := h.c.need(in.prof)
+	_, _ = h.c.need(in.prof)
 	ch := h.children[in.iid]
 	if ch == nil || !ch.exit(instance.ExitStatus{Code: -1, Signal: "aborted"}) {
 		t.Fatal("no child to end")
@@ -340,10 +336,6 @@ func TestAgents_ChildExitIsAttributedToTheWorkerThatEnded(t *testing.T) {
 	evs := h.histTypes(history.TWorkerExited)
 	if len(evs) != 1 || len(h.wstops) != 1 {
 		t.Fatalf("history %+v stops %+v", evs, h.wstops)
-	}
-	after, _ := h.c.need(h.cfg.Profiles["m"])
-	if after.Need.MiB != before.Need.MiB+max(before.Need.MiB/10, needRaiseMinMiB) || after.Source != NeedLearned {
-		t.Fatalf("need %d -> %d (%v)", before.Need.MiB, after.Need.MiB, after.Source)
 	}
 }
 

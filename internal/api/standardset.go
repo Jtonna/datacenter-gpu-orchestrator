@@ -488,6 +488,8 @@ func zonesSource(cp scheduler.CandidatePlan) string {
 	switch {
 	case !cp.ZonesNeedKnown:
 		return "unknown"
+	case cp.ZonesNeedSource == scheduler.NeedConfigured:
+		return "needs_mib"
 	case scheduler.MeasuredSource(cp.ZonesNeedSource):
 		return "projected for this shape"
 	}

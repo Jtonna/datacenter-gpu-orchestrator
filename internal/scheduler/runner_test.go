@@ -55,7 +55,7 @@ func startScheduler(t *testing.T, nodes []core.Node, profiles ...*core.Profile) 
 			if p.Name == "upload" {
 				return NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1100 * mb}, nil
 			}
-			return NeedInfo{Need: placer.Measured(p.NeedsMiB)}, nil
+			return NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 30}, nil
 		}),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})

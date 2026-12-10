@@ -42,7 +42,7 @@ func TestProjectArgsLocalDeviceLast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(devices, []string{"RPC0", "RPC1", "CUDA0"}) || !strings.Contains(RenderCommand(argv), "--device RPC0,RPC1,CUDA0 --tensor-split 100,300,200") {
+	if !reflect.DeepEqual(devices, []string{"RPC0", "RPC1", "CUDA0"}) || !strings.Contains(RenderCommand(argv), "--device RPC0,RPC1,CUDA0 --tensor-split 5,16,11") {
 		t.Fatalf("devices %q argv %q", devices, argv)
 	}
 	if o := DeviceOrder(llamaProfile(), pl, testOpts); !reflect.DeepEqual(Unpermute(devices, o), []string{"RPC0", "CUDA0", "RPC1"}) {
@@ -58,7 +58,7 @@ func TestProjectArgsLocalDeviceKeepsPlacementOrderWithHostDeviceFirst(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(devices, []string{"RPC0", "CUDA0", "RPC1"}) || !strings.Contains(RenderCommand(argv), "--device RPC0,CUDA0,RPC1 --tensor-split 100,200,300") {
+	if !reflect.DeepEqual(devices, []string{"RPC0", "CUDA0", "RPC1"}) || !strings.Contains(RenderCommand(argv), "--device RPC0,CUDA0,RPC1 --tensor-split 5,11,16") {
 		t.Fatalf("devices %q argv %q", devices, argv)
 	}
 }

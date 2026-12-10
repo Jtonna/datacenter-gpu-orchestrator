@@ -190,12 +190,8 @@ func TestProjectionPass_NeverWithANodeInUse(t *testing.T) {
 	if h.c.projectionWaits(&entry{prof: p}) {
 		t.Fatal("a pass started on a node that is not free")
 	}
-	if note := h.c.projectionHeldNote(p, pl); !strings.Contains(note, "a projection needs the nodes free") {
-		t.Fatalf("note %q", note)
-	}
-	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionOff
-	if note := h.c.projectionHeldNote(p, pl); note != "" {
-		t.Fatalf("note with the setting off %q", note)
+	if why := h.c.reserveGate(p, pl, nil); !strings.Contains(why, "waiting for llama.cpp's projection") {
+		t.Fatalf("gate %q", why)
 	}
 }
 

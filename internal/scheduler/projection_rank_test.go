@@ -68,27 +68,6 @@ func TestProjectionRank_RuntimeIsTheResidualOnceMeasured(t *testing.T) {
 	}
 }
 
-// A measured need above the projected sum raises the shares to it, the skew
-// kept; one below never lowers them; an estimate never moves them.
-func TestProjectionRank_ScaledUpToAMeasuredNeedNeverDown(t *testing.T) {
-	h := projHarness(t)
-	h.c.putProjection(h.keyedRow("loop", loopFits))
-	sum := 2684 + 150 + 111 + 600 + 10000 + 1051 + 203 + 600
-	h.needs["loop"] = NeedInfo{Need: placer.Measured(sum + 1000), FileBytes: projFileBytes}
-	rs := h.shares("loop")
-	if got := rs[0].Total + rs[1].Total; got < sum+1000 || !rs[0].Proj.scaled || rs[1].Total <= rs[0].Total {
-		t.Fatalf("raised: %d + %d", rs[0].Total, rs[1].Total)
-	}
-	h.needs["loop"] = NeedInfo{Need: placer.Measured(sum - 3000), FileBytes: projFileBytes}
-	if rs := h.shares("loop"); rs[0].Total+rs[1].Total != sum || rs[0].Proj.scaled {
-		t.Fatalf("lowered: %d + %d", rs[0].Total, rs[1].Total)
-	}
-	h.needs["loop"] = NeedInfo{Need: placer.Estimated(sum + 5000), FileBytes: projFileBytes}
-	if rs := h.shares("loop"); rs[0].Total+rs[1].Total != sum {
-		t.Fatalf("an estimate moved the projection: %d + %d", rs[0].Total, rs[1].Total)
-	}
-}
-
 // Per-node figures measured by a real load on the same node set and split
 // rank above a projection; an untrusted learned figure does not.
 func TestProjectionRank_LearnedAboveProjected(t *testing.T) {

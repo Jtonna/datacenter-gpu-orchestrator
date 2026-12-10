@@ -243,7 +243,7 @@ func TestCapacity_EstimatedNeedUsesOverheadAndMargin(t *testing.T) {
 	h := newHarness(t).nodes(hostNode(8151+200-256), laptop("al", 7885-200+256))
 	// 7.2 worked check: Devstral 14K, estimated 14828, both laptops do not fit.
 	h.llama("devstral", 0)
-	h.needs["devstral"] = NeedInfo{Need: placer.Estimated(14828)}
+	h.needs["devstral"] = NeedInfo{Need: placer.Estimated(14828), FileBytes: 1 << 30}
 	h.c.nodes = map[core.NodeID]*nodeState{}
 	n1, _ := h.view.get("host-1")
 	n1.TotalMiB, n1.FreeMiB, n1.HeadroomMiB = 8151, 8151, 256

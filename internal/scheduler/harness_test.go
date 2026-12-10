@@ -3,7 +3,9 @@ package scheduler
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 )
 
@@ -78,6 +81,10 @@ func testConfig() *config.Config {
 	// The harness feeds nodes through a fake view, the legacy fleet way
 	// (membership fleet; the built-in default is agents since build-92).
 	d.Membership = config.MembershipFleet
+	// The harness's projection (needOracle) is the profile's needs_mib split
+	// by the placement's fractions, the whole of what a node takes: no
+	// device runtime beside it. Tests of the runtime set it.
+	d.DeviceOverheadMiB = 0
 	return &config.Config{
 		Fleet:     config.Fleet{LocalNode: "host-1", StaleAfter: 60 * time.Second},
 		ModelsDir: "/models",
@@ -518,3 +525,33 @@ func (h *harness) wantClaim(profile string, want ...core.NodeID) {
 var _ = http.StatusOK
 
 var _ fatalT = testing.TB(nil)
+
+// TestMain gives every core of the package's tests the needs oracle.
+func TestMain(m *testing.M) {
+	testProjectionOracle = needOracle
+	os.Exit(m.Run())
+}
+
+// needOracle is the tests' projection: the need (needs_mib, or the need
+// provider's figure) split by the placement's fractions as model buffers,
+// no context or compute, no Host line. Tests of projection passes clear
+// it (h.c.proj.oracle = nil).
+func needOracle(c *schedCore, p *core.Profile, pl core.Placement, in projInput) *projRow {
+	info, err := c.need(p)
+	if err != nil || info.BaseMiB <= 0 {
+		return nil
+	}
+	need := info.BaseMiB
+	fr := instance.SplitFractions(*p, pl)
+	doc := needstore.ProjectionDoc{Schema: needstore.ProjectionSchema, Profile: p.Name, LlamaBuild: c.llamaBuild, ModelBytes: in.bytes,
+		MeasuredAt: c.now}
+	for i, j := range in.order {
+		f := 1.0
+		if j < len(fr) {
+			f = fr[j]
+		}
+		doc.Devices = append(doc.Devices, needstore.ProjectionDevice{Name: in.devices[i], Kind: in.kinds[i],
+			ProjectionFigures: needstore.ProjectionFigures{ModelMiB: int(math.Ceil(float64(need)*f - 1e-6))}})
+	}
+	return &projRow{Projection: needstore.Projection{Key: in.key, Shape: in.shape, Doc: doc}}
+}

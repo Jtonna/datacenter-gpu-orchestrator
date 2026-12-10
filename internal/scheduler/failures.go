@@ -60,6 +60,12 @@ func (c *schedCore) refreshView() {
 	raw := map[core.NodeID]core.Node{}
 	for _, n := range c.view.Nodes() {
 		raw[n.ID] = n
+		if n.DeviceKind != "" {
+			if c.kinds == nil {
+				c.kinds = map[core.NodeID]string{}
+			}
+			c.kinds[n.ID] = n.DeviceKind
+		}
 	}
 	c.raw = raw
 	c.unplaced = nil

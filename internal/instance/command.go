@@ -317,7 +317,10 @@ func steadySplit(pl core.Placement) bool {
 
 // splitWeights returns the per-node tensor split weights in placement order:
 // the placement's explicit split, else the profile's, else the steady split
-// weights when every node has one, else the node budgets.
+// weights when every node has one, else the node budgets. Weights taken from
+// steady weights or budgets are rounded to SplitSteps steps (QuantizeSplit),
+// so the split llama.cpp projects before a load is the one the load uses,
+// and a budget that moves a little keeps the projection's key.
 // For a single node it returns that node's weight without validating it.
 func splitWeights(p core.Profile, pl core.Placement) ([]int, error) {
 	n := len(pl.Nodes)
@@ -336,6 +339,7 @@ func splitWeights(p core.Profile, pl core.Placement) ([]int, error) {
 			w[i] = node.SplitMiB
 		}
 		hostReserved(pl, w)
+		w = QuantizeSplit(w)
 	default:
 		w = make([]int, n)
 		for i, node := range pl.Nodes {
@@ -344,6 +348,7 @@ func splitWeights(p core.Profile, pl core.Placement) ([]int, error) {
 			w[i] = max(node.BudgetMiB, 1)
 		}
 		hostReserved(pl, w)
+		w = QuantizeSplit(w)
 	}
 	if len(w) != n {
 		return nil, fmt.Errorf("instance: tensor split has %d values for %d nodes", len(w), n)
@@ -359,6 +364,59 @@ func splitWeights(p core.Profile, pl core.Placement) ([]int, error) {
 		return nil, errors.New("instance: tensor split has no positive value")
 	}
 	return append([]int(nil), w...), nil
+}
+
+// SplitSteps is the number of steps a split from budgets or steady weights
+// is rounded to.
+const SplitSteps = 32
+
+// QuantizeSplit rounds positive weights w to integers summing to SplitSteps
+// (largest remainder, ties to the earlier node); a node rounded to 0 gets
+// 1, taken from the largest. Fewer than two weights, or more than
+// SplitSteps, are returned unchanged.
+func QuantizeSplit(w []int) []int {
+	n := len(w)
+	if n < 2 || n > SplitSteps {
+		return w
+	}
+	sum := 0
+	for _, v := range w {
+		sum += max(v, 0)
+	}
+	if sum <= 0 {
+		return w
+	}
+	out := make([]int, n)
+	rem := make([]int, n)
+	given := 0
+	for i, v := range w {
+		num := max(v, 0) * SplitSteps
+		out[i], rem[i] = num/sum, num%sum
+		given += num / sum
+	}
+	for ; given < SplitSteps; given++ {
+		best := 0
+		for i := range rem {
+			if rem[i] > rem[best] {
+				best = i
+			}
+		}
+		out[best]++
+		rem[best] = -1
+	}
+	for i := range out {
+		if out[i] == 0 {
+			big := 0
+			for j := range out {
+				if out[j] > out[big] {
+					big = j
+				}
+			}
+			out[big]--
+			out[i] = 1
+		}
+	}
+	return out
 }
 
 // hostReserved weighs the host node (Nodes[0] when pl.Host is set) at its

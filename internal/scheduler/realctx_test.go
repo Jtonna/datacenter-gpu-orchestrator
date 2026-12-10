@@ -154,8 +154,10 @@ func TestRealCtx_SlowPropsDoesNotHoldTheQueuedRequest(t *testing.T) {
 	t.Cleanup(release)
 	s, err := New(cfg, Options{Clock: clk, View: view, Prober: newFakeProber(view), WorkerProber: newFakeWorkerProber(),
 		Launcher: &fakeLauncher{nextPort: 5800, autoHealthy: true, autoExit: true},
-		Needs:    NeedFunc(func(p *core.Profile) (NeedInfo, error) { return NeedInfo{Need: placer.Measured(p.NeedsMiB)}, nil }),
-		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Needs: NeedFunc(func(p *core.Profile) (NeedInfo, error) {
+			return NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 30}, nil
+		}),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ReadSlotCtx: func(ctx context.Context, addr, key string) (int, error) {
 			started <- struct{}{}
 			select { // a /props that hangs until the test lets it fail
@@ -226,8 +228,10 @@ func TestRealCtx_RunnerReadsPropsAfterTheLoad(t *testing.T) {
 	var addrs []string
 	s, err := New(cfg, Options{Clock: clk, View: view, Prober: newFakeProber(view), WorkerProber: newFakeWorkerProber(),
 		Launcher: &fakeLauncher{nextPort: 5800, autoHealthy: true, autoExit: true},
-		Needs:    NeedFunc(func(p *core.Profile) (NeedInfo, error) { return NeedInfo{Need: placer.Measured(p.NeedsMiB)}, nil }),
-		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Needs: NeedFunc(func(p *core.Profile) (NeedInfo, error) {
+			return NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 30}, nil
+		}),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ReadSlotCtx: func(_ context.Context, addr, key string) (int, error) {
 			mu.Lock()
 			addrs = append(addrs, addr)

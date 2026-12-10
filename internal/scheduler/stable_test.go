@@ -8,7 +8,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 )
@@ -70,7 +69,7 @@ func stableRows(r PlanReport) string {
 	}
 	if r.Memory != nil {
 		for _, m := range r.Memory.Nodes {
-			out.Rows = append(out.Rows, row{m.ID, m.WeightsMiB, m.ContextMiB, m.FillReserveMiB, m.WillTakeMiB, m.MarginMiB, m.HostOverheadMiB, m.Basis, m.DeviceOverheadMiB})
+			out.Rows = append(out.Rows, row{m.ID, m.WeightsMiB, m.ContextMiB, m.FillReserveMiB, m.WillTakeMiB, m.MarginMiB, m.HostOverheadMiB, m.Basis, 0})
 		}
 	}
 	b, _ := json.Marshal(out)
@@ -564,37 +563,5 @@ func TestStable_MeasuredOnOtherConsolesStaysMeasured(t *testing.T) {
 	ids, take, basis = rows(same)
 	if !same.Measured || same.NeedMiB != 19000 || take != 2*9800 || basis[0] != BasisPeak {
 		t.Fatalf("on its own set %v: measured %v need %d will take %d basis %v", ids, same.Measured, same.NeedMiB, take, basis)
-	}
-}
-
-// A host: node profile placed automatically on equal consoles is hosted by
-// the console with a measured host overhead of its shape (the first node
-// of the placement), so its host row is measured, not the setting.
-func TestStable_HostReadingConsoleHosts(t *testing.T) {
-	h := newHarness(t)
-	h.cfg.Defaults.Membership = config.MembershipAgents
-	h.cfg.Defaults.WorkerProbeInterval = 0
-	h.c.agents = true
-	h.cfg.Defaults.PlacementToleranceMiB = stableTol
-	h.nodes(liveShapeFleet(nil, 0, 0)...)
-	q := h.llama("q", 16000, func(p *core.Profile) { p.Host = core.HostNode })
-	h.c.putHostOverhead(measured(shapeOf(q), "console-5", 2, 700, h.clk.Now(), h.c.llamaBuild))
-	h.viewChanged()
-	r := h.c.dryPlan("q")
-	if r.Action != PlanStart || len(r.Placement) != 2 || r.Placement[0].ID != "console-5" {
-		t.Fatalf("%s %+v", r.Action, r.Placement)
-	}
-	var host *PlanMemoryNode
-	for i := range r.Memory.Nodes {
-		if r.Memory.Nodes[i].ID == "console-5" {
-			host = &r.Memory.Nodes[i]
-		}
-	}
-	if host == nil || host.HostOverheadMiB != 700 || host.HostOverheadSource != HostOverheadMeasured {
-		t.Fatalf("host row %+v", host)
-	}
-	h.c.noPreferStored = true
-	if r := h.c.dryPlan("q"); r.Placement[0].ID != "console-1" {
-		t.Fatalf("without the preference the host is the first by name: %+v", r.Placement)
 	}
 }

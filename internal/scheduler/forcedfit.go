@@ -393,17 +393,12 @@ func (c *schedCore) forcedNeverFits(p *core.Profile) *Error {
 		pl.TensorSplit = slices.Clone(p.TensorSplit)
 	}
 	if e := c.forcedRefusalBeforeEvict(p, pl); e != nil {
-		e.Message += c.projectionHeldNote(p, pl) // projpass.go: decision 2
 		return e
 	}
 	if allFree { // a scoped profile: refused up front on the free zones it names, not at the pre-flight (fitRule)
 		return nil
 	}
-	e := c.shortEvenFreed(p, pl) // neverfits.go: the owner's case
-	if e != nil {
-		e.Message += c.projectionHeldNote(p, pl)
-	}
-	return e
+	return c.shortEvenFreed(p, pl) // neverfits.go: the owner's case
 }
 
 // refuseNeverFits logs a forcedNeverFits refusal; at says where it was made

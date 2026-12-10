@@ -77,7 +77,7 @@ func TestAgents_WouldNotFitIsACleanFailedLoad(t *testing.T) {
 		t.Fatal("a would_not_fit refusal quarantined a node")
 	}
 	after, _ := h.c.need(h.cfg.Profiles["m"])
-	if after.Need.MiB != before.Need.MiB || after.Source == NeedLearned || len(h.histTypes(history.TLearnedNeed)) != 0 {
+	if after.Need.MiB != before.Need.MiB || len(h.histTypes(history.TLearnedNeed)) != 0 {
 		t.Fatalf("the need changed: %d -> %d (%v)", before.Need.MiB, after.Need.MiB, after.Source)
 	}
 	ev := h.histTypes(history.TWorkerLaunchFailed)

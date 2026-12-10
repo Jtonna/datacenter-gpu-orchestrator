@@ -73,17 +73,17 @@ func TestBuildArgsLlama(t *testing.T) {
 		{"one remote q8 flash", q8, core.Placement{Nodes: []core.PlacedNode{remote("ps5", "192.0.2.2:50052", 14000)}},
 			cat(base("5801", "65536", "1"), []string{"--rpc", "192.0.2.2:50052", "--device", "RPC0", "-ctk", "q8_0", "-ctv", "q8_0", "--flash-attn", "on"})},
 		{"two remotes split from budgets", llamaProfile(), core.Placement{Nodes: []core.PlacedNode{remote("a", "192.0.2.2:50052", 14000), remote("b", "192.0.2.3:50052", 7000)}},
-			cat(base("5801", "8192", "1"), []string{"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1", "--tensor-split", "14000,7000"})},
+			cat(base("5801", "8192", "1"), []string{"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1", "--tensor-split", "21,11"})},
 		// The local device is named last (WantHostDeviceLast), its split
 		// weight moved with it; the RPC names keep the --rpc order.
 		{"local first in the placement, last on the command line", llamaProfile(), core.Placement{Nodes: []core.PlacedNode{local(7895), remote("a", "192.0.2.2:50052", 14000), remote("b", "192.0.2.3:50052", 7000)}},
-			cat(base("5801", "8192", "1"), []string{"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1,CUDA0", "--tensor-split", "14000,7000,7895"})},
+			cat(base("5801", "8192", "1"), []string{"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1,CUDA0", "--tensor-split", "15,8,9"})},
 		{"local in the middle counts only remotes and goes last", llamaProfile(), core.Placement{Nodes: []core.PlacedNode{remote("a", "192.0.2.2:50052", 100), local(200), remote("b", "192.0.2.3:50052", 300)}},
-			cat(base("5801", "8192", "1"), []string{"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1,CUDA0", "--tensor-split", "100,300,200"})},
+			cat(base("5801", "8192", "1"), []string{"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1,CUDA0", "--tensor-split", "5,16,11"})},
 		{"a forced split moves with the local device", forced, core.Placement{Nodes: []core.PlacedNode{local(1), remote("a", "192.0.2.2:50052", 1)}},
 			cat(base("5801", "8192", "1"), []string{"--rpc", "192.0.2.2:50052", "--device", "RPC0,CUDA0", "--tensor-split", "40,60"})},
 		{"profile asks for the host device first", first, core.Placement{Nodes: []core.PlacedNode{local(7895), remote("a", "192.0.2.2:50052", 14000), remote("b", "192.0.2.3:50052", 7000)}},
-			cat(base("5801", "8192", "1"), []string{"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "CUDA0,RPC0,RPC1", "--tensor-split", "7895,14000,7000"})},
+			cat(base("5801", "8192", "1"), []string{"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "CUDA0,RPC0,RPC1", "--tensor-split", "9,15,8"})},
 		{"parallel multiplies ctx", par, core.Placement{Nodes: []core.PlacedNode{local(7000)}},
 			cat(base("5801", "8192", "2"), []string{"--device", "CUDA0"})},
 		{"parallel zero means one", zeroPar, core.Placement{Nodes: []core.PlacedNode{local(7000)}},
@@ -119,8 +119,8 @@ func TestBuildArgsSettingHostDeviceFirst(t *testing.T) {
 		pl         core.Placement
 		dev, split string
 	}{
-		{core.Placement{Nodes: []core.PlacedNode{local(7895), remote("a", "192.0.2.2:50052", 14000), remote("b", "192.0.2.3:50052", 7000)}}, "CUDA0,RPC0,RPC1", "7895,14000,7000"},
-		{core.Placement{Nodes: []core.PlacedNode{remote("a", "192.0.2.2:50052", 100), local(200), remote("b", "192.0.2.3:50052", 300)}}, "RPC0,CUDA0,RPC1", "100,200,300"},
+		{core.Placement{Nodes: []core.PlacedNode{local(7895), remote("a", "192.0.2.2:50052", 14000), remote("b", "192.0.2.3:50052", 7000)}}, "CUDA0,RPC0,RPC1", "9,15,8"},
+		{core.Placement{Nodes: []core.PlacedNode{remote("a", "192.0.2.2:50052", 100), local(200), remote("b", "192.0.2.3:50052", 300)}}, "RPC0,CUDA0,RPC1", "5,11,16"},
 	} {
 		argv, err := BuildArgs(llamaProfile(), tc.pl, 1, o)
 		if err != nil {
@@ -144,7 +144,7 @@ func TestBuildArgsHostReserveBeforeReorder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := RenderCommand(argv); !strings.Contains(s, "--device RPC0,RPC1,CUDA0 --tensor-split 6000,5000,7000") {
+	if s := RenderCommand(argv); !strings.Contains(s, "--device RPC0,RPC1,CUDA0 --tensor-split 11,9,12") {
 		t.Fatalf("%s", s)
 	}
 }
@@ -325,9 +325,9 @@ func TestBuildArgsBudgetSplitClampedToOne(t *testing.T) {
 		want    string
 	}{
 		// the local device (first budget) is named last, its weight with it
-		{[2]int{-300, 5000}, "5000,1"},
-		{[2]int{0, 0}, "1,1"},
-		{[2]int{7000, -1}, "1,7000"},
+		{[2]int{-300, 5000}, "31,1"},
+		{[2]int{0, 0}, "16,16"},
+		{[2]int{7000, -1}, "1,31"},
 	} {
 		pl := core.Placement{Nodes: []core.PlacedNode{local(tc.budgets[0]), remote("a", "x:1", tc.budgets[1])}}
 		argv, err := BuildArgs(llamaProfile(), pl, 1, testOpts)
