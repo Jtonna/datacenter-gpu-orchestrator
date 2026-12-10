@@ -775,12 +775,12 @@ Q() { curl -s "$H/api/logs/query" --data-urlencode "query=$1" --data-urlencode "
 # one request: its instance, then everything about that instance in time order
 Q 'source:=request request_id:=1796918833783001 | fields instance_key, session_id, status, ttft_ms'
 Q 'instance_key:="in-1796918533432-56" | sort by (_time)' 1000
-# the load a request caused
-Q 'source:=event type:=loadStarted cause_request_id:=1796918833783001'
+# the load a request caused (placementChosen always; loadStarted once the host child starts)
+Q 'source:=event cause_request_id:=1796918833783001 | fields _time, type, instance_key, data.nodes, data.host_choice'
 # one instance's lifecycle, events only
 Q 'source:=event instance_key:="in-1796918533432-56" | sort by (_time) | fields _time, type, _msg'
-# every load that did not end ready
-Q 'source:=event type:=loadFinished -data.outcome:=ready | fields _time, profile, instance_key, data.outcome, data.reason, nodes'
+# every load that failed: ended other than ready, or failed at a worker launch (before its child started)
+Q 'source:=event (type:=loadFinished -data.outcome:=ready OR type:=workerLaunchFailed) | fields _time, type, profile, instance_key, data.outcome, data.reason, nodes'
 # hottest machine and lowest clock while serving, last day
 Q 'source:=stats phase:=serving _time:24h | stats by (node_name) max(gpu0_temp_c_max) peak_c, min(gpu0_clock_mhz_min) min_mhz'
 # cool-down: temperature by minutes since the load ended
