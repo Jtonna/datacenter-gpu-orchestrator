@@ -2,6 +2,16 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 programs refresh (v114) — llama potluck-llama-v0.4.3, fused Vulkan ops for Qwen4 decode
+
+The release stays 0.1.12: no agent, wire, setting, table or migration change. The llama programs and the scheduler image's own `llama-server` move together to `a335cea85e9c8ca24b07a5b8cc321db6f5c201a3` (the potluck-llama-v0.4.3 candidate). The scheduler code is v113's.
+
+- **What the llama build brings.** v0.4.2 plus two fork changes, neither of which changes the RPC protocol. Change 13: five more fused Vulkan ops for Qwen4 decode on the consoles (the fork's A/B: 19.05 to 18.31 ms per token on short prompts, -3.9 %; one console stage 4.28 to 4.00 ms of GPU time). Change 12: `llama-fit-params --fit-print json`, not used by this scheduler yet.
+- **Output.** Greedy text from Vulkan workers differs from v0.4.2 from the first tokens on (rounding order only). A check on a cached 26.7k-token document gave 20 of 20 answers and 10 of 10 tool calls, against 20 of 20 and 9 of 10 on v0.4.2. Setting `GGML_VK_DISABLE_FUSION_MAT_VEC_POST`, `_MAT_VEC_GLU`, `_MAT_VEC_GATE_ADD`, `_MOE_SUM` and `_RMS_NORM_SCALE` on a worker gives v0.4.2's output from the new program.
+- **Hand canary of the programs before the switch.** qwen4-35b layout (desktop-llm host, three consoles): `build 13222 (a335cea85)`, decode 18.3 ms per token on short prompts, 20.1 ms at 27.6k, 21.0 ms at 51.9k. qwen3.6 layout hosted on a console: 13.9 ms per token.
+- **Status.** Built and staged; not live at the time of this commit. The live date, the Potluck canaries and the measured-figures step are added when it is switched.
+- **Going back.** `llm-scheduler:v113-bc5ca09` together with `programs/0.1.12-pre-v114`.
+
 ## Scheduler v113 — observability records and transaction ids
 
 The release stays 0.1.12: scheduler only. The agent, the programs, the wire, the settings and the tables do not change (the agent rebuilt bit-identical, bb67eb56).
