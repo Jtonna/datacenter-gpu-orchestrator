@@ -17,7 +17,7 @@
 #   docker update --restart unless-stopped potluck-agent; docker start potluck-agent
 set -u
 T=${1:?ssh target}; BIN=${2:?agent binary}; NEWTAG=${3:?image tag}
-REL=$("$BIN" --version | head -1); SUM=$(sha256sum "$BIN" | cut -c1-64)
+REL=$("$BIN" version | head -1); SUM=$(sha256sum "$BIN" | cut -c1-64)
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=10 $T"
 date -u +"start %FT%TZ $T release $REL sha256 $SUM"
 $SSH "test -f ~/potluck-agent-run-$REL.sh" || { echo "no ~/potluck-agent-run-$REL.sh on $T: stop"; exit 1; }
@@ -33,7 +33,7 @@ CUR=\$(docker inspect potluck-agent --format '{{.Config.Image}}')
 echo \"running image \$CUR, args \$(docker inspect potluck-agent --format '{{json .Args}}')\"
 printf 'FROM %s\nCOPY potluck-agent-linux-amd64 /usr/local/bin/potluck-agent\n' \"\$CUR\" > Dockerfile
 docker build -q -t potluck-agent:$NEWTAG . </dev/null
-docker run --rm --entrypoint /usr/local/bin/potluck-agent potluck-agent:$NEWTAG --version | head -1
+docker run --rm --entrypoint /usr/local/bin/potluck-agent potluck-agent:$NEWTAG version | head -1
 docker rename potluck-agent potluck-agent-pre-$NEWTAG
 docker update --restart no potluck-agent-pre-$NEWTAG >/dev/null
 docker stop potluck-agent-pre-$NEWTAG >/dev/null

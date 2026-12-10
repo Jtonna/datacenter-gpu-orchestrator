@@ -35,7 +35,7 @@ docker image inspect "$IMG" --format "scheduler image $IMG {{.Id}}"
 docker run --rm -v "$D":/src:ro -v "$O":/out -v potluck-gocache:/root/.cache -v potluck-gomod:/go/pkg/mod \
   -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false golang:1.25 \
   go build -ldflags '-s -w' -o /out/potluck-agent-linux-amd64 ./cmd/potluck-agent </dev/null
-REL=$("$O/potluck-agent-linux-amd64" --version | head -1)
+REL=$("$O/potluck-agent-linux-amd64" version | head -1)
 echo "agent release $REL sha256 $(sha256sum "$O/potluck-agent-linux-amd64" | cut -c1-64)"
 
 P=$ROOT/programs; N=$O/programs
