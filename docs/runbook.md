@@ -785,9 +785,13 @@ Q 'source:=event (type:=loadFinished -data.outcome:=ready OR type:=workerLaunchF
 Q 'source:=stats phase:=serving _time:24h | stats by (node_name) max(gpu0_temp_c_max) peak_c, min(gpu0_clock_mhz_min) min_mhz'
 # cool-down: temperature by minutes since the load ended
 Q 'source:=stats phase:=cooldown _time:7d | math round(since_load_end_s/60) as min | stats by (node_name, min) avg(gpu0_temp_c) c | sort by (node_name, min)' 2000
-# kernel clock-limit lines per load and machine
-Q 'source:=journal "limiting the clock" | stats by (instance_key, node_name) count() n'
+# PS5 clock-limiter lines per load and machine. The kernel rate-limits them: a
+# "ps5_gpufreq_thermal: K callbacks suppressed" line follows a burst, so the
+# number of events is the printed lines plus the K values (read them from _msg)
+Q 'source:=journal ("limiting the clock" OR "ps5_gpufreq_thermal" "callbacks suppressed") | stats by (instance_key, node_name) count() lines'
 ```
+
+The stats records do not show the PS5 clock limiter itself: it pulls the GPU clock down for 0.1 to 0.3 s at a time (from 2230 to about 2150-2200 MHz), and the agent scrapes every 2 s or more, so `gpu0_clock_mhz_min` misses almost all of it. The journal lines above are the limiter's record; `gpu0_temp_c_max` near the module's `temp_limit` (85 C) shows when it is likely.
 
 The writer keeps at most 4 MiB of records in RAM while the store does not answer (the oldest go first) and retries every 5 s to 60 s. With `logs_enabled` off nothing is made or kept. The volume is about 70 000 records a day for eight machines (4 to 10 MB a day stored).
 
