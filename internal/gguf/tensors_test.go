@@ -173,3 +173,36 @@ func TestShardPaths(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// The tensor dimensions are read; the vocabulary is output.weight's ne[1],
+// else token_embd.weight's (tied embeddings).
+func TestReadTensorsDimsAndOutputVocab(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "m.gguf")
+	spec := ggufgen.Spec{Tensors: []ggufgen.Tensor{
+		{Name: "token_embd.weight", Bytes: 1000, Dims: []uint64{64, 1000}},
+		{Name: "blk.0.attn_q.weight", Bytes: 64},
+		{Name: "output.weight", Bytes: 500, Dims: []uint64{64, 900}},
+	}}
+	if err := ggufgen.Write(path, spec); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := gguf.ReadTensors(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := gguf.OutputVocab(ts); v != 900 {
+		t.Fatalf("vocab %d", v)
+	}
+	for _, x := range ts {
+		if x.Name == "blk.0.attn_q.weight" && (len(x.Dims) != 1 || x.Dims[0] != 64 || x.Bytes < 64) {
+			t.Fatalf("%+v", x)
+		}
+	}
+	tied := slices.DeleteFunc(ts, func(x gguf.Tensor) bool { return x.Name == "output.weight" })
+	if v := gguf.OutputVocab(tied); v != 1000 {
+		t.Fatalf("tied vocab %d", v)
+	}
+	if v := gguf.OutputVocab([]gguf.Tensor{{Name: "output.weight", Bytes: 1}}); v != 0 {
+		t.Fatalf("no dims: %d", v)
+	}
+}

@@ -3,6 +3,7 @@ package needstore
 import (
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,6 +202,51 @@ func TestStoreDeviceOrder(t *testing.T) {
 	}
 	if got[0].Shape() != sample("new").Shape() {
 		t.Fatal("the device order is not part of the shape")
+	}
+}
+
+// A host_last row keeps its per-node figures (and peaks) under
+// nodes_host_last, in both tables, so an older build (which reads "nodes"
+// and ignores device_order) sees a total only and plans by split fraction;
+// this build reads them back. A row of the old order is stored as before.
+func TestStoreHostLastNodesUnderTheirOwnKey(t *testing.T) {
+	db := openDB(t)
+	st, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := sample("new")
+	r.DeviceOrder = "host_last"
+	r.Nodes[0].PeakMiB = 7000
+	if err := st.Put(r); err != nil {
+		t.Fatal(err)
+	}
+	// what an older build decodes: Record's fields without the methods
+	type oldRecord struct {
+		TotalMiB int    `json:"total_mib"`
+		Nodes    []Node `json:"nodes"`
+	}
+	for _, q := range []string{`SELECT record FROM needs_by_placement`, `SELECT record FROM learned_needs`} {
+		var doc string
+		if err := db.DB().QueryRow(q).Scan(&doc); err != nil {
+			t.Fatal(q, err)
+		}
+		var old oldRecord
+		if err := json.Unmarshal([]byte(doc), &old); err != nil || len(old.Nodes) != 0 || old.TotalMiB != r.TotalMiB {
+			t.Fatalf("%s: an older build reads %+v (%v) from %s", q, old, err, doc)
+		}
+		if !strings.Contains(doc, `"nodes_host_last"`) {
+			t.Fatalf("%s: %s", q, doc)
+		}
+	}
+	got, _, err := st.All()
+	if err != nil || len(got) != 1 || len(got[0].Nodes) != len(r.Nodes) || got[0].Nodes[0].PeakMiB != 7000 || got[0].Nodes[1].MiB != r.Nodes[1].MiB {
+		t.Fatalf("read back %+v err %v", got, err)
+	}
+	// the old order is stored under "nodes", as before
+	b, _ := json.Marshal(sample("x"))
+	if !strings.Contains(string(b), `"nodes":[`) || strings.Contains(string(b), "nodes_host_last") {
+		t.Fatalf("old-order row %s", b)
 	}
 }
 

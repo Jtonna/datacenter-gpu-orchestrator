@@ -521,7 +521,7 @@ func (c *schedCore) sharedShortfalls(p *core.Profile, info NeedInfo, pl core.Pla
 			}
 			if o := c.outputLayerOn(p, pl, pn.ID); o > 0 { // deviceorder.go
 				share += o
-				fit += fmt.Sprintf(" + %d MiB output layer (the host's device is named last)", o)
+				fit += outputText(o)
 			}
 		}
 		if share > usable {

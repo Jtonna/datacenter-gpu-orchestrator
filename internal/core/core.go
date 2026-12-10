@@ -238,6 +238,12 @@ type Placement struct {
 	// Host is the node that runs the host process (phase 6); it is Nodes[0].
 	// Empty: the scheduler's machine, as before.
 	Host NodeID
+	// HostDeviceFirst: the scheduler kept the local device in placement
+	// order on this load's command line instead of naming it last (its split
+	// share is too small for llama.cpp to put the output layer there; the
+	// scheduler's deviceorder.go). Set only on the copy a launch or a
+	// projection builds its command line from.
+	HostDeviceFirst bool
 	// HostReserveMiB is what the host process takes on the host node besides
 	// its device share (a host chosen at load time: its host overhead). A
 	// split derived from the nodes' budgets (or steady split weights) weighs

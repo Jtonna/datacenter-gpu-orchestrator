@@ -27,7 +27,7 @@ func (c *schedCore) cmdline(in *inst) string {
 	if in.prof.Kind == core.KindCommand {
 		return ""
 	}
-	argv, err := instance.BuildArgs(*in.prof, in.placement, 0, c.build)
+	argv, err := instance.BuildArgs(*in.prof, c.withDeviceOrder(in.prof, in.placement), 0, c.build) // deviceorder.go
 	if err != nil {
 		return ""
 	}

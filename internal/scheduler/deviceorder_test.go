@@ -1,7 +1,9 @@
 package scheduler
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fitparams"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
 )
 
 // deviceLastView is a view whose agents advertise host_device_last (or not,
@@ -157,24 +160,33 @@ func TestDeviceOrder_StoredWithTheLearnedNeed(t *testing.T) {
 	}
 }
 
-// outputSizer is a NeedProvider with a fixed output layer.
+// outputSizer is a NeedProvider with a fixed output layer (qwen4-like:
+// 420 MiB of output weights, a 248,320 vocabulary, 40 layers).
 type outputSizer struct {
 	NeedProvider
-	mib int
+	out OutputLayer
+	err error
 }
 
-func (o outputSizer) OutputLayerMiB(*core.Profile) (int, error) { return o.mib, nil }
+func (o outputSizer) OutputLayer(*core.Profile) (OutputLayer, error) { return o.out, o.err }
 
-// An estimated share on the host's device carries the output layer when its
-// device is named last; the workers' shares do not change.
-func TestDeviceOrder_EstimateChargesTheOutputLayerOnTheHost(t *testing.T) {
-	expect := func(last bool) []int {
+var qwen4Output = OutputLayer{WeightMiB: 420, Vocab: 248320, Layers: 40}
+
+// qwen4Logits is 512 x 248,320 x 4 bytes in MiB, rounded up.
+const qwen4Logits = 485
+
+// An estimated share on the host's device carries the output weights and
+// the logits buffer when its device is named last; the workers' shares do
+// not change.
+func TestDeviceOrder_EstimateChargesTheOutputLayerAndLogitsOnTheHost(t *testing.T) {
+	expect := func(last bool, extra ...string) []int {
 		h := hostHarness(t)
 		if last {
 			h.c.view = deviceLastView{fakeView: h.view}
 		}
-		h.c.needs = outputSizer{NeedProvider: h.c.needs, mib: 420}
+		h.c.needs = outputSizer{NeedProvider: h.c.needs, out: qwen4Output}
 		p := h.cfg.Profiles["m"]
+		p.ExtraArgs = extra
 		h.needs["m"] = NeedInfo{Need: placer.Estimated(8000), FileBytes: 6 << 30}
 		pl := core.Placement{Host: "a", Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}}}
 		h.c.raw = map[core.NodeID]core.Node{}
@@ -187,8 +199,154 @@ func TestDeviceOrder_EstimateChargesTheOutputLayerOnTheHost(t *testing.T) {
 		return h.c.expectShares(p, pl)
 	}
 	old, last := expect(false), expect(true)
-	if len(old) != 2 || len(last) != 2 || last[0]-old[0] != 420 || last[1] != old[1] {
+	if len(old) != 2 || len(last) != 2 || last[0]-old[0] != 420+qwen4Logits || last[1] != old[1] {
 		t.Fatalf("old %v, host last %v", old, last)
+	}
+	// -ub 256: half the logits (254,279,680 bytes, 243 MiB rounded up)
+	old, last = expect(false, "-ub", "256"), expect(true, "-ub", "256")
+	if last[0]-old[0] != 420+243 {
+		t.Fatalf("-ub 256: old %v, host last %v", old, last)
+	}
+}
+
+func TestDeviceOrder_UbatchOf(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{nil, 512},
+		{[]string{"-ub", "1024"}, 1024},
+		{[]string{"--ubatch-size=128"}, 128},
+		{[]string{"-ub", "4096"}, 2048},            // clamped to the logical batch
+		{[]string{"-b", "256", "-ub", "512"}, 256}, // likewise
+		{[]string{"--batch-size", "4096", "-ub", "4096"}, 4096},
+		{[]string{"-ub"}, 512},
+		{[]string{"-ub", "x"}, 512},
+	} {
+		if got := ubatchOf(&core.Profile{ExtraArgs: tc.args}); got != tc.want {
+			t.Errorf("%q: %d, want %d", tc.args, got, tc.want)
+		}
+	}
+	if got := logitsMiB(&core.Profile{}, 248320); got != qwen4Logits {
+		t.Errorf("logits %d", got)
+	}
+}
+
+// The expect_mib a host on a node is sent (the agent's would_not_fit check
+// and the shared-memory floor) carries the output layer and the logits.
+func TestDeviceOrder_HostExpectMiBCarriesTheOutput(t *testing.T) {
+	sent := func(last bool) (int64, int64) {
+		h := hostHarness(t)
+		if last {
+			h.c.view = deviceLastView{fakeView: h.view}
+		}
+		h.c.needs = outputSizer{NeedProvider: h.c.needs, out: qwen4Output}
+		h.request("m")
+		h.workersUp()
+		hs := h.lastHost()
+		if hs.HostDeviceLast != last {
+			t.Fatalf("HostDeviceLast %v", hs.HostDeviceLast)
+		}
+		return hs.ExpectMiB, hs.MinMemAvailableMiB
+	}
+	e0, m0 := sent(false)
+	e1, m1 := sent(true)
+	if e1-e0 < 420+qwen4Logits || m1-m0 < 420+qwen4Logits {
+		t.Fatalf("expect_mib %d -> %d, min MemAvailable %d -> %d", e0, e1, m0, m1)
+	}
+}
+
+// llama.cpp puts the output layer on the host's device only when its split
+// share is above 1/(n_layer+1); a smaller share keeps the old order, and the
+// load is recorded as the old order and charged nothing extra.
+func TestDeviceOrder_HostShareTooSmallKeepsTheOldOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		split  []int
+		sizer  bool
+		err    error
+		want   bool
+		charge bool
+	}{
+		{"even split", []int{1, 1}, true, nil, true, true},
+		{"weight 0: a coordinating host", []int{0, 1}, true, nil, false, false},
+		{"weight 0 without a sizer", []int{0, 1}, false, nil, false, false},
+		{"1 against 100 with 40 layers (1/101 <= 1/41)", []int{1, 100}, true, nil, false, false},
+		{"1 against 30 with 40 layers (1/31 > 1/41)", []int{1, 30}, true, nil, true, true},
+		{"the model cannot be read", []int{1, 1}, true, errors.New("no file"), false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := hostHarness(t)
+			h.c.view = deviceLastView{fakeView: h.view}
+			if tc.sizer {
+				h.c.needs = outputSizer{NeedProvider: h.c.needs, out: qwen4Output, err: tc.err}
+			}
+			h.cfg.Profiles["m"].TensorSplit = tc.split
+			p := h.cfg.Profiles["m"]
+			pl := core.Placement{Host: "a", Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}}}
+			if got := h.c.deviceOrderOf(p, pl) == DeviceOrderHostLast; got != tc.want {
+				t.Fatalf("host last %v, want %v", got, tc.want)
+			}
+			if got := h.c.outputLayerOn(p, pl, "a") > 0; got != (tc.charge && tc.sizer) {
+				t.Fatalf("charged %v", got)
+			}
+			h.request("m")
+			h.workersUp()
+			if hs := h.lastHost(); hs.HostDeviceLast != tc.want {
+				t.Fatalf("HostDeviceLast %v, want %v", hs.HostDeviceLast, tc.want)
+			}
+			want := ""
+			if tc.want {
+				want = DeviceOrderHostLast
+			}
+			if in := h.c.insts["m"]; in == nil || in.deviceOrder != want {
+				t.Fatalf("recorded order %+v", in)
+			}
+		})
+	}
+}
+
+// A host on the scheduler's machine: the argv names the local device last
+// and the load is recorded so, and the local node is charged the output;
+// with a share too small for the output, the argv keeps the placement
+// order and the load is recorded as the old order.
+func TestDeviceOrder_ServerHostedLocalDevice(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		split  []int
+		dev    string
+		order  string
+		charge bool
+	}{
+		{"local named last", []int{1, 3}, "--device RPC0,CUDA0 --tensor-split 3,1", DeviceOrderHostLast, true},
+		{"local share too small", []int{1, 100}, "--device CUDA0,RPC0 --tensor-split 1,100", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000))
+			h.cfg.Defaults.LocalDevice = "CUDA0"
+			h.c.build.LocalDevice = "CUDA0"
+			h.c.needs = outputSizer{NeedProvider: h.c.needs, out: qwen4Output}
+			h.llama("loop", 4000, func(p *core.Profile) {
+				p.ForceNodes, p.TensorSplit, p.TTL = []string{"host-1", "a"}, tc.split, ptrDur(0)
+			})
+			p := h.cfg.Profiles["loop"]
+			pl := core.Placement{Nodes: []core.PlacedNode{{ID: "host-1", Local: true}, {ID: "a", Addr: "192.0.2.2:50052"}}}
+			if got := h.c.outputLayerOn(p, pl, "host-1") > 0; got != tc.charge {
+				t.Fatalf("local charged %v", got)
+			}
+			h.request("loop")
+			in := h.c.insts["loop"]
+			if in == nil || in.deviceOrder != tc.order {
+				t.Fatalf("recorded order %+v", in)
+			}
+			ch := h.children[in.iid]
+			if ch == nil {
+				t.Fatal("no child started")
+			}
+			if s := instance.RenderCommand(ch.argv); !strings.Contains(s, tc.dev) {
+				t.Fatalf("argv %s", s)
+			}
+		})
 	}
 }
 
@@ -226,5 +384,34 @@ func TestDeviceOrder_ProjectionIsStoredInPlacementOrder(t *testing.T) {
 		if len(d) != 2 || d[0].Node != "host-1" || d[0].ModelMiB != 2684 || d[0].Name != "CUDA0" || d[1].Node != "a" || d[1].ModelMiB != 10000 {
 			t.Fatalf("stored devices %+v", d)
 		}
+	}
+}
+
+// ConfigNeeds reads the output layer from the model's GGUF tensor list over
+// every shard (weights, and the vocabulary from output.weight's ne[1]) and
+// the layer count from the header, once per version of the file.
+func TestDeviceOrder_ConfigNeedsReadsTheOutputLayer(t *testing.T) {
+	dir := t.TempDir()
+	mib := uint64(1 << 20)
+	if err := ggufgen.Write(dir+"/m-00001-of-00002.gguf", ggufgen.Spec{Blocks: 40, Tensors: []ggufgen.Tensor{
+		{Name: "token_embd.weight", Bytes: 3 * mib, Dims: []uint64{2048, 248320}},
+		{Name: "blk.0.ffn_up.weight", Bytes: 2 * mib}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ggufgen.Write(dir+"/m-00002-of-00002.gguf", ggufgen.Spec{Blocks: 40, Tensors: []ggufgen.Tensor{
+		{Name: "output_norm.weight", Bytes: mib / 2},
+		{Name: "output.weight", Bytes: 420 * mib, Dims: []uint64{2048, 248320}}}}); err != nil {
+		t.Fatal(err)
+	}
+	cn := &ConfigNeeds{Cfg: &config.Config{ModelsDir: dir}}
+	p := &core.Profile{Kind: core.KindLlama, Model: "m-00001-of-00002.gguf"}
+	for range 2 { // the second read comes from the cache
+		got, err := cn.OutputLayer(p)
+		if err != nil || got != (OutputLayer{WeightMiB: 421, Vocab: 248320, Layers: 40}) {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+	if _, err := cn.OutputLayer(&core.Profile{Kind: core.KindLlama, Model: "missing.gguf"}); err == nil {
+		t.Fatal("a missing file reads")
 	}
 }

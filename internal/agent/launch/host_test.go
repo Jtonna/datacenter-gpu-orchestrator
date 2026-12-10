@@ -212,12 +212,19 @@ func TestHostDevices(t *testing.T) {
 		{2, []string{"a", "b", "c"}, false, "CUDA0,RPC0,RPC1", "a,b,c"},
 		{2, []string{"a", "b", "c"}, true, "RPC0,RPC1,CUDA0", "b,c,a"},
 		{3, []string{"a", "b", "c", "d"}, true, "RPC0,RPC1,RPC2,CUDA0", "b,c,d,a"},
-		// a split of the wrong length is passed as it is (llama-server says why)
-		{2, []string{"a", "b"}, true, "RPC0,RPC1,CUDA0", "a,b"},
 	} {
-		devs, ts := hostDevices("CUDA0", tc.workers, tc.split, tc.last)
-		if strings.Join(devs, ",") != tc.devs || strings.Join(ts, ",") != tc.ts {
-			t.Errorf("%+v: devices %v split %v", tc, devs, ts)
+		devs, ts, err := hostDevices("CUDA0", tc.workers, tc.split, tc.last)
+		if err != nil || strings.Join(devs, ",") != tc.devs || strings.Join(ts, ",") != tc.ts {
+			t.Errorf("%+v: devices %v split %v err %v", tc, devs, ts, err)
+		}
+	}
+	// A split of the wrong length is refused in either order: llama-server
+	// would fill the missing weights with 0 without a word.
+	for _, last := range []bool{false, true} {
+		for _, split := range [][]string{{"a", "b"}, {"a", "b", "c", "d"}, nil} {
+			if _, _, err := hostDevices("CUDA0", 2, split, last); err == nil {
+				t.Errorf("last %v split %v: no error", last, split)
+			}
 		}
 	}
 	split := []string{"a", "b", "c"}

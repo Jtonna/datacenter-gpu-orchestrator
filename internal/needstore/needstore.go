@@ -107,12 +107,51 @@ type Record struct {
 	// measured with: "host_last" when the host's device was named last
 	// (release 0.1.13), "" for the order before. Per-node figures are used
 	// only for a load in the same order; the total does not depend on it.
-	// An older build ignores the field.
+	// With "host_last" the stored row keeps Nodes under "nodes_host_last"
+	// and has no "nodes" (MarshalJSON), so an older build, which ignores
+	// device_order, finds no per-node figures and plans by split fraction
+	// instead of using figures of the other order.
 	DeviceOrder string `json:"device_order,omitempty"`
 	// WriteThrough marks a row this build wrote into the profile table for
 	// an older build (see the package comment); it is not read back from
 	// there. An older build rewrites the row without it.
 	WriteThrough bool `json:"write_through,omitempty"`
+}
+
+// recordJSON is Record's own encoding (no methods, so no recursion).
+type recordJSON Record
+
+// recordDoc is the stored row: Record, with the per-node figures of a
+// host_last row under their own key.
+type recordDoc struct {
+	recordJSON
+	NodesHostLast []Node `json:"nodes_host_last,omitempty"`
+}
+
+// MarshalJSON stores the per-node figures of a row measured with another
+// device order than the one before release 0.1.13 under nodes_host_last
+// (see DeviceOrder).
+func (r Record) MarshalJSON() ([]byte, error) {
+	d := recordDoc{recordJSON: recordJSON(r)}
+	if r.DeviceOrder != "" {
+		d.NodesHostLast, d.Nodes = r.Nodes, nil
+	}
+	return json.Marshal(d)
+}
+
+// UnmarshalJSON reads a row MarshalJSON wrote: Nodes from nodes_host_last
+// when the row has a device order. A row with a device order and figures
+// under "nodes" (none is written so) keeps them.
+func (r *Record) UnmarshalJSON(b []byte) error {
+	var d recordDoc
+	if err := json.Unmarshal(b, &d); err != nil {
+		return err
+	}
+	*r = Record(d.recordJSON)
+	if r.DeviceOrder != "" && len(d.NodesHostLast) > 0 {
+		r.Nodes = d.NodesHostLast
+	}
+	return nil
 }
 
 // ShapeKey is the key of a stored measurement: what the memory need depends

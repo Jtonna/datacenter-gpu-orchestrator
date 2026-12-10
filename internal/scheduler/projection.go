@@ -182,6 +182,7 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 	if bin == "" {
 		bin = c.cfg.Defaults.FitParamsBin
 	}
+	pl = c.withDeviceOrder(p, pl) // deviceorder.go: the order the load would run with
 	argv, devices, err := instance.ProjectArgs(*p, pl, c.build, bin)
 	if err != nil {
 		return projInput{}, err

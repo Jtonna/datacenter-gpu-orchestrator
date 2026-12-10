@@ -126,7 +126,7 @@ type ConfigNeeds struct {
 	// inputs: input-layer sizes by path (hostinput.go)
 	inputs map[string]tensorEntry
 	// outputs: output-layer sizes by path (deviceorder.go)
-	outputs map[string]tensorEntry
+	outputs map[string]outputEntry
 	reads   int // headers read (tests)
 }
 

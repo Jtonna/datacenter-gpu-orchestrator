@@ -59,9 +59,10 @@ func WantHostDeviceLast(p core.Profile, settingFirst bool) bool {
 
 // LocalDeviceLast reports whether the command line of p on pl names the
 // local device (the scheduler's own GPU, its host process's device) last:
-// WantHostDeviceLast, a split placement, and a local node in it.
+// WantHostDeviceLast, a split placement, a local node in it, and the
+// scheduler did not keep the old order for this load (pl.HostDeviceFirst).
 func LocalDeviceLast(p core.Profile, pl core.Placement, o BuildOptions) bool {
-	if len(pl.Nodes) < 2 || !WantHostDeviceLast(p, o.HostDeviceFirst) {
+	if len(pl.Nodes) < 2 || pl.HostDeviceFirst || !WantHostDeviceLast(p, o.HostDeviceFirst) {
 		return false
 	}
 	for _, n := range pl.Nodes {
