@@ -356,9 +356,9 @@ func (c *schedCore) projected(e evProjected) {
 		} else if e.res.Stderr != "" {
 			data["stderr"] = e.res.Stderr
 		}
-		c.log.Warn("node memory projection failed; the split fraction estimate is used", "profile", ps.profile, "nodes", names, "reason", reason)
+		c.log.Warn("node memory projection failed; loads of this placement are refused until the llama build, the model file or the arguments change", "profile", ps.profile, "nodes", names, "reason", reason)
 		c.record(history.TProjection, history.Warn, ps.profile,
-			fmt.Sprintf("The memory projection of %s on %s failed (%s); it is planned on the estimate, and the projection is not run again for this node set, split, model file and llama build.",
+			fmt.Sprintf("The memory projection of %s on %s failed (%s); loads of it are refused, and the projection is not run again for these device kinds, split, model file and llama build.",
 				ps.profile, strings.Join(names, ", "), reason), names, "", data)
 		return
 	}

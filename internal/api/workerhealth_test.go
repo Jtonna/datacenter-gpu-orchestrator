@@ -12,7 +12,6 @@ import (
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
 )
 
@@ -110,9 +109,7 @@ profiles:
 	probe := &downProber{down: map[string]bool{}}
 	so := scheduler.Options{
 		View: view, Prober: noProber{}, Launcher: &fakeLauncher{port: 5998}, WorkerProber: probe, RecoveryPoster: poster,
-		Needs: scheduler.NeedFunc(func(p *core.Profile) (scheduler.NeedInfo, error) {
-			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: needsMiBFile(p)}, nil
-		}),
+		Needs:  scheduler.NeedFunc(testNeed),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	withTestProjector(&so, cfg) // every load is projected first

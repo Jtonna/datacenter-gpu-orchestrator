@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"slices"
 	"strings"
 	"time"
@@ -118,12 +119,10 @@ func (c *schedCore) residualRows() []ResidualRow {
 	return out
 }
 
-// needsProjection is GET /api/needs' projection part; nil with the setting
-// off, so the document is today's.
+// needsProjection is GET /api/needs' projection part. Setting is always
+// "forced": every llama placement is decided on a projection (the setting
+// node_memory_projection is no longer read).
 func (c *schedCore) needsProjection() *NeedsProjection {
-	if !c.projectionOn() {
-		return nil
-	}
-	return &NeedsProjection{Setting: c.cfg.Defaults.NodeMemoryProjection, ToolBin: c.proj.bin, ToolBuild: c.proj.build, ToolProblem: c.toolReady(),
+	return &NeedsProjection{Setting: config.ProjectionForced, ToolBin: c.proj.bin, ToolBuild: c.proj.build, ToolProblem: c.toolReady(),
 		Projections: c.projectionRows(), Residuals: c.residualRows()}
 }

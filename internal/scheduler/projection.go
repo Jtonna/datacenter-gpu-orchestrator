@@ -130,6 +130,7 @@ func (c *schedCore) wantProjection(p *core.Profile, pl core.Placement, key strin
 		return
 	}
 	m[key] = projWant{prof: p, pl: pl}
+	c.changed = true // the queue looks at it in this step's pass, not at the next event
 }
 
 // projectionOn: every llama placement is decided on llama.cpp's
@@ -374,7 +375,7 @@ func (c *schedCore) restoreProjections(st NeedStore) {
 	}
 	rows, skipped, err := ps.AllProjection()
 	if err != nil {
-		c.log.Warn("stored node memory projections cannot be read; split loads are planned on the estimate until projected again", "err", err)
+		c.log.Warn("stored node memory projections cannot be read; each llama placement is projected again before its next load", "err", err)
 	}
 	if len(skipped) > 0 {
 		c.log.Warn("some stored node memory projections were ignored", "count", len(skipped))

@@ -447,6 +447,17 @@ func (c *schedCore) startOnClaim(e *entry) bool {
 	if err == nil {
 		gate = c.reserveGate(e.prof, pl, nil)
 	}
+	if c.passOf(e.prof.Name) != nil {
+		return true // the claimed nodes' projection runs; decided on its outcome
+	}
+	if err == nil && gate != "" && c.projectionPending(e.prof, pl) {
+		// the nodes were claimed (and their victims stopped) before any
+		// projection of this placement: project it there now, keeping the claim
+		if in, why := c.projectionWanted(e.prof, pl); why == "" {
+			c.startPass(e.prof, pl, in)
+			return true
+		}
+	}
 	// The victims' release makes the claimed nodes just released: their
 	// figures may still show the victims. Keep the claim and decide on the
 	// next figures; never refuse, drop the claim or learn an empty figure

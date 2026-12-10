@@ -151,6 +151,12 @@ func (c *schedCore) evictPlan(p *core.Profile, req placer.Request, ev []placer.E
 	res, err = placer.Plan(req, c.freeCandidates(p), ev)
 	if err == nil {
 		gate = c.reserveGate(p, res.Placement, res.Victims)
+		if gate != "" && c.projectionPending(p, res.Placement) {
+			// a pass runs on free nodes only and never evicts: the eviction
+			// is sized by the model file, and the pass runs on the claimed
+			// nodes once the victims are gone (startOnClaim)
+			gate = ""
+		}
 	}
 	if !c.tightOn() || c.preferMargin {
 		return res, gate, err

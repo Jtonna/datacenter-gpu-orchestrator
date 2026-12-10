@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 // planMemoryKeys and planMemoryNodeKeys are the memory section of a plan
 // exactly as the server writes it (the UI reads only these; ui_reserve_test).
 var (
-	planMemoryKeys     = []string{"decides", "fits", "hypothetical", "nodes", "note", "placement_uses_reserved", "short_node", "shortfall_mib", "tight_fit"}
+	planMemoryKeys     = []string{"decides", "fits", "hypothetical", "nodes", "note", "placement_uses_reserved", "projection", "short_node", "shortfall_mib", "tight_fit"}
 	planMemoryNodeKeys = []string{"available_mib", "basis", "context_mib", "fill_reserve_mib", "free_avg_known", "free_avg_mib", "free_now_mib",
 		"headroom_mib", "host_overhead_mib", "id", "margin_mib", "margin_rule", "node", "remains_mib", "reserved_by", "shared", "total_mib", "weights_mib", "will_take_mib",
 		"spare_mib", "tight", "margin_short_mib", "placeable_mib"}
@@ -47,10 +48,22 @@ func sameKeys(t *testing.T, what string, m map[string]any, want []string) {
 	}
 }
 
+// projectAlpha has llama.cpp's projection of alpha made (a request runs it,
+// a plan never does) and alpha unloaded again, so a plan places alpha on
+// projected figures.
+func projectAlpha(t *testing.T, e *env) {
+	t.Helper()
+	e.post("/v1/chat/completions", chat("alpha")).Body.Close()
+	requestsEnded(t, e)
+	status(t, e.post("/api/unload", `{"model":"alpha","force":true}`), 200)
+	eventually(t, "alpha gone", func() bool { return runningOnly(t, e) == `{"running":[]}` })
+}
+
 // POST /api/plan carries the memory section; GET /api/profiles carries it in
 // each plan; GET /api/system shows the settings.
 func TestPlanMemorySection(t *testing.T) {
 	e := newEnv(t, chatOK)
+	projectAlpha(t, e)
 	p := jsonOf(t, body(t, e.post("/api/plan", `{"model":"alpha"}`)))
 	m, ok := p["memory"].(map[string]any)
 	if !ok {
@@ -62,7 +75,9 @@ func TestPlanMemorySection(t *testing.T) {
 		t.Fatalf("memory %v", m)
 	}
 	n := nodes[0].(map[string]any)
-	sameKeys(t, "memory node", n, planMemoryNodeKeys)
+	// a projected row also names its projected parts (no context or compute
+	// buffer from the test projector, so those are left out)
+	sameKeys(t, "memory node", n, append(slices.Clone(planMemoryNodeKeys), "projected_model_mib", "runtime_mib", "runtime_source"))
 	if n["weights_mib"].(float64)+n["context_mib"].(float64)+n["fill_reserve_mib"].(float64) != n["will_take_mib"].(float64) ||
 		n["available_mib"].(float64)-n["will_take_mib"].(float64)-n["margin_mib"].(float64) != n["remains_mib"].(float64) {
 		t.Fatalf("node does not add up: %v", n)

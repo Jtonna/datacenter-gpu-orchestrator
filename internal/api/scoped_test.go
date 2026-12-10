@@ -55,9 +55,7 @@ var _ fleet.View = (*consolesView)(nil)
 // in memory.
 func newConsolesEnv(t *testing.T, upstream http.Handler) *env {
 	t.Helper()
-	return newConsolesEnvNeeds(t, upstream, func(p *core.Profile) (scheduler.NeedInfo, error) {
-		return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 20}, nil
-	})
+	return newConsolesEnvNeeds(t, upstream, testNeed)
 }
 
 // newConsolesEnvNeeds is newConsolesEnv with the need of each profile from needs.
@@ -367,7 +365,7 @@ func TestScopedLoad_CallerCheckPassesOnThisImage(t *testing.T) {
 func TestScoped_NamedConsoleFitCheckedOverTheRoutes(t *testing.T) {
 	e := newConsolesEnvNeeds(t, http.NotFoundHandler(), func(p *core.Profile) (scheduler.NeedInfo, error) {
 		if p.NeedsMiB > 0 {
-			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 20}, nil
+			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: needsMiBFile(p)}, nil
 		}
 		return scheduler.NeedInfo{Need: placer.Estimated(p.Ctx), FileBytes: 1 << 20}, nil // 1 MiB a token: 16384 at 4 x 4096
 	})

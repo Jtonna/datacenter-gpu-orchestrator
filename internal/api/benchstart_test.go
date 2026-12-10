@@ -314,8 +314,15 @@ func TestRunEvictListIsCheckedAgainAtStart(t *testing.T) {
 	e, _ := startEnv(t)
 	body(t, e.post("/v1/chat/completions", chat("alpha")))
 	eventually(t, "alpha ready", func() bool { return e.instState("alpha") == "ready" })
-	// beta:64k (7000) does not fit beside alpha (1000) on the 8000 MiB machine
-	st, m := e.jdo("POST", "/api/bench/benchmarks/b-beta/run?dry_run=1", `{"evict_others":true}`, nil)
+	// beta:64k (7000) does not fit beside alpha (1000) on the 8000 MiB machine;
+	// alpha is evictable once its request has been released in the core
+	var st int
+	var m map[string]any
+	eventually(t, "alpha in the evict list", func() bool {
+		st, m = e.jdo("POST", "/api/bench/benchmarks/b-beta/run?dry_run=1", `{"evict_others":true}`, nil)
+		wu, _ := m["would_unload"].([]any)
+		return len(wu) == 1
+	})
 	wu, _ := m["would_unload"].([]any)
 	if st != 200 || len(wu) != 1 || wu[0].(map[string]any)["profile"] != "alpha" {
 		t.Fatalf("%d would unload %v loads %v", st, wu, m["loads"])
@@ -338,7 +345,11 @@ func TestRunEvictListIsCheckedAgainAtStart(t *testing.T) {
 	}
 	// the list as it is now: started
 	body(t, e.post("/v1/chat/completions", chat("alpha")))
-	eventually(t, "alpha ready", func() bool { return e.instState("alpha") == "ready" })
+	eventually(t, "alpha ready and evictable", func() bool {
+		_, m := e.jdo("POST", "/api/bench/benchmarks/b-beta/run?dry_run=1", `{"evict_others":true}`, nil)
+		wu, _ := m["would_unload"].([]any)
+		return e.instState("alpha") == "ready" && len(wu) == 1
+	})
 	st, m = e.jdo("POST", "/api/bench/benchmarks/b-beta/run", `{"evict_others":true,"evict":["alpha"],"comment":"x"}`, nil)
 	if st != 202 {
 		t.Fatalf("%d %v", st, m)

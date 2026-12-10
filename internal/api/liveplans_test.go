@@ -19,7 +19,6 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/cfgstore"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
 )
 
@@ -155,9 +154,7 @@ func newLiveEnvWith(t *testing.T, minGap time.Duration, more func(*Options)) *li
 	e := &env{t: t, cfg: cfg, upstream: up, logs: &syncBuf{}, clock: clock, launcher: &fakeLauncher{port: port}}
 	so := scheduler.Options{
 		View: view, Prober: noProber{}, Launcher: e.launcher,
-		Needs: scheduler.NeedFunc(func(p *core.Profile) (scheduler.NeedInfo, error) {
-			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: needsMiBFile(p)}, nil
-		}),
+		Needs:  scheduler.NeedFunc(testNeed),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	withTestProjector(&so, cfg) // every load is projected first

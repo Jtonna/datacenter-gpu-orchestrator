@@ -127,8 +127,8 @@ func (c *schedCore) idleFleetFit(p *core.Profile) (core.Placement, bool) {
 	if err != nil {
 		return core.Placement{}, false
 	}
-	if pl, gate, _, perr := c.gatedPlace(p, req); perr == nil && gate == "" {
-		return pl, true
+	if pl, gate, _, perr := c.gatedPlace(p, req); perr == nil && (gate == "" || c.projectionPending(p, pl)) {
+		return pl, true // a placement not projected yet fits by the model file's size
 	}
 	var ev []placer.Evictable
 	for _, in := range c.sortedInsts() {

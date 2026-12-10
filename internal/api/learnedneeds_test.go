@@ -125,13 +125,13 @@ func TestHostEntryNamesTheOverheadSource(t *testing.T) {
 	}
 }
 
-// GET /api/needs has no projection part with node_memory_projection off
-// (the default), and the part's rows have their documented fields.
+// GET /api/needs always has the projection part (projection is always on),
+// and the part's rows have their documented fields.
 func TestNeedsProjectionOnlyWhenOn(t *testing.T) {
 	e, _, _ := cfgEnv(t)
 	code, got := e.cdo("GET", "/api/needs", "", nil)
-	if _, ok := got["projection"]; code != 200 || ok {
-		t.Fatalf("%d projection %v with the setting off", code, got["projection"])
+	if _, ok := got["projection"]; code != 200 || !ok {
+		t.Fatalf("%d no projection part: %v", code, got)
 	}
 	b, _ := json.Marshal(jsonView(scheduler.NeedsProjection{Setting: "forced", ToolBin: "llama-fit-params", ToolBuild: "aaaaaaa1",
 		Projections: []scheduler.ProjectionRow{{Key: "k", Profile: "m", Nodes: []string{"a", "b"},

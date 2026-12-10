@@ -150,13 +150,14 @@ func TestStandardSet_StatesAndTicks(t *testing.T) {
 	e, svc, _ := ssEnv(t)
 	small := ssGet(t, e, "small-measured.gguf")
 	for _, r := range small.Rows {
-		if r.State != "fits" || r.NeedSource != "measured for this shape" || !r.Selected || !r.Tickable || r.NeedNote != "" {
+		// no projection of these shapes has run: they fit by the model file's size
+		if r.State != "fits-by-estimate" || r.NeedSource != "model file size, not projected yet" || !r.Selected || !r.Tickable || r.NeedNote != "" {
 			t.Fatalf("small: %+v", r)
 		}
 	}
 	big := ssGet(t, e, "big-measured.gguf")
 	for _, r := range big.Rows {
-		if r.State != "does-not-fit" || r.Tickable || r.Selected || !strings.HasPrefix(r.Reason, "by the measured need it does not fit even with nothing loaded") {
+		if r.State != "estimate-does-not-fit" || !strings.HasPrefix(r.Reason, "not projected: by the model file's size it does not fit even with nothing loaded") {
 			t.Fatalf("big: %+v", r)
 		}
 	}
@@ -166,7 +167,7 @@ func TestStandardSet_StatesAndTicks(t *testing.T) {
 		t.Fatalf("huge default: %+v", r16)
 	}
 	if r16.State != "fits-by-estimate" || !r16.Selected || r64.State != "estimate-does-not-fit" || r64.Selected || !r64.Tickable ||
-		!strings.HasPrefix(r64.Reason, "not measured: by the file estimate it does not fit") || slices.Contains(h.ToWrite, "huge:64k") {
+		!strings.HasPrefix(r64.Reason, "not projected: by the model file's size it does not fit") || slices.Contains(h.ToWrite, "huge:64k") {
 		t.Fatalf("huge: %+v / %+v / %v", r16, r64, h.ToWrite)
 	}
 	u := ssGet(t, e, "unknown.gguf")
@@ -178,10 +179,10 @@ func TestStandardSet_StatesAndTicks(t *testing.T) {
 	// the POST's ids: refused unless they are rows of the call that may be ticked
 	rev := svc.Revision()
 	for body, want := range map[string]string{
-		`{"comment":"x","ids":["nope"]}`:             "nope is not one of this call's rows",
-		`{"comment":"x","ids":["big-measured:16k"]}`: "big-measured:16k cannot be written: by the measured need",
-		`{"comment":"x","ids":"huge:64k"}`:           "ids must be a list",
-		`{"comment":"x","ids":["gemma-3-12b:64k"]}`:  "is not one of this call's rows",
+		`{"comment":"x","ids":["nope"]}`:            "nope is not one of this call's rows",
+		`{"comment":"x","ids":["nope2"]}`:           "nope2 is not one of this call's rows",
+		`{"comment":"x","ids":"huge:64k"}`:          "ids must be a list",
+		`{"comment":"x","ids":["gemma-3-12b:64k"]}`: "is not one of this call's rows",
 	} {
 		file := "big-measured.gguf"
 		if strings.Contains(body, "nope") || strings.Contains(body, "huge") || strings.Contains(body, "gemma") {
