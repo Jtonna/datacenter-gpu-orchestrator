@@ -1,10 +1,14 @@
 package scheduler
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fitparams"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fleet"
@@ -94,4 +98,105 @@ func TestProbe_WithoutTheCapabilityThePassWaits(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A probe that fails is not the key's failure: a refused probe (the pool's
+// launch error) and a probe whose port takes no connection from here both
+// end the pass without running the tool; nothing is remembered for the
+// key, the node gets no probe for probeCooldown (listed in GET /api/needs),
+// and the next pass waits for a free node of its kind, then runs there as
+// an ordinary pass launch.
+func TestProbe_FailedProbeIsNotAFailedKey(t *testing.T) {
+	for name, tc := range map[string]struct {
+		w    *passLauncher
+		dial func(context.Context, string) error
+	}{
+		"launch refused": {w: &passLauncher{res: WorkerResult{Node: "b", Reason: agentproto.ReasonLowMemory, Message: "MemAvailable 900 MiB is below the required 1000 MiB"}}},
+		"port unreachable": {w: &passLauncher{}, dial: func(_ context.Context, addr string) error {
+			if addr == "probe-b:50053" {
+				return errors.New("connect: connection timed out")
+			}
+			return nil
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := loopTight(t)
+			h.c.view = probeView{fakeView: h.view}
+			busyB(h)
+			w := h.request("loop")
+			ef := h.lastProject()
+			pr := &passProjector{out: fitparams.Result{Stdout: h.loopPrint(ef)}}
+			s := passScheduler(pr)
+			s.opts.ProbeDial = tc.dial
+			res, unstopped, _, failed, err := s.runProjectionAt(context.Background(), tc.w, ef)
+			if err == nil || !slices.Equal(failed, []core.NodeID{"b"}) || pr.argv != nil {
+				t.Fatalf("failed %v err %v; tool ran: %v", failed, err, pr.argv != nil)
+			}
+			h.step(evProjected{job: ef.job, res: res, err: err, unstopped: unstopped, probeFailed: failed})
+			if len(h.c.proj.failed) != 0 {
+				t.Fatalf("the key was marked failed: %+v", h.c.proj.failed)
+			}
+			if _, answered := h.peek(w); answered {
+				t.Fatal("the request was answered")
+			}
+			if _, ok := h.c.probeAddr("b"); ok {
+				t.Fatal("b offered for a probe during its cooldown")
+			}
+			cd := h.c.needsProjection().ProbeCooldowns
+			if len(cd) != 1 || cd[0].Node != h.c.nodeName("b") || !cd[0].Until.Equal(h.c.now.Add(probeCooldown)) || cd[0].Reason == "" {
+				t.Fatalf("cooldowns %+v", cd)
+			}
+			// b still busy: no pass (no free node of its kind)
+			h.advance(time.Second)
+			if len(h.projects) != 1 {
+				t.Fatalf("%d passes while b is busy and cooling down", len(h.projects))
+			}
+			// b free: the pass runs there with an ordinary launch
+			h.c.ns("b").settle = setNone
+			h.advance(time.Second)
+			if len(h.projects) != 2 {
+				t.Fatalf("%d passes once b is free", len(h.projects))
+			}
+			// (a, just released by the first pass and settling, may be probed)
+			for _, wt := range h.lastProject().spec.Workers {
+				if wt.Node == "b" && wt.Probe {
+					t.Fatalf("b probed during its cooldown: %+v", wt)
+				}
+			}
+		})
+	}
+}
+
+// The tool fails and a probe is found gone: the probe's failure, not the
+// key's. The tool failing with every probe up is the key's failure.
+func TestProbe_ToolFailureWithAProbeGone(t *testing.T) {
+	ef := effProject{job: 9, spec: WorkerLaunchSpec{IID: 9, Workers: []WorkerTarget{{Node: "a"}, {Node: "b", Addr: "probe-b:50053", Probe: true}}}, argv: []string{"llama-fit-params"}}
+	down := false
+	s := passScheduler(nil)
+	s.opts.ProbeDial = func(context.Context, string) error {
+		if down {
+			return errors.New("connection refused")
+		}
+		return nil
+	}
+	// up at the check before the tool, gone after it failed
+	s.opts.Projector = projectorFunc(func() { down = true })
+	_, _, _, failed, err := s.runProjectionAt(context.Background(), &passLauncher{}, ef)
+	if err == nil || !slices.Equal(failed, []core.NodeID{"b"}) {
+		t.Fatalf("failed %v err %v", failed, err)
+	}
+	down = false
+	s.opts.Projector = &passProjector{err: errors.New("exit status 1")}
+	_, _, _, failed, err = s.runProjectionAt(context.Background(), &passLauncher{}, ef)
+	if err == nil || len(failed) != 0 {
+		t.Fatalf("a tool failure with the probe up: failed %v err %v", failed, err)
+	}
+}
+
+// projectorFunc is a Projector that fails after calling f.
+type projectorFunc func()
+
+func (f projectorFunc) Project(context.Context, []string, []string) (fitparams.Result, error) {
+	f()
+	return fitparams.Result{}, errors.New("exit status 1")
 }

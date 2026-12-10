@@ -400,6 +400,12 @@ type nodeState struct {
 	// node busy: a probe runs beside its load (projpass.go).
 	probing   uint64
 	probeHold time.Time
+	// probeCool: a probe on the node failed (refused, its port not
+	// reachable from here, or it ended before the tool ran); no probe is
+	// sent there until then, and a pass waits for a free node of its kind
+	// as without probes. probeCoolWhy says why.
+	probeCool    time.Time
+	probeCoolWhy string
 	// passEnded is when the last projection pass on the node ended
 	// (projpass.go): a busy refusal soon after is its launch still stopping.
 	passEnded time.Time

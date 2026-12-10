@@ -94,7 +94,7 @@ func (f *fwEnv) run(script string, args ...string) {
 
 // fwPorts are the ports the setup opens: the agent API and the worker. 50061
 // (an agent-hosted server, phase 6) is not opened yet (CR-9 review, D3).
-var fwPorts = []string{"50060", "50052", "50053", "50061"}
+var fwPorts = []string{"50060", "50052", "50061"}
 
 func allow(src string) []string {
 	var out []string
@@ -187,7 +187,7 @@ func TestSetupPrintsAnInstructionForFirewalld(t *testing.T) {
 	f.set("firewalld.running", "")
 	f.run("potluck-agent-setup", setupArgs...)
 	// 50061: a host launch (release 0.1.9) listens there; Potluck checks it.
-	for _, want := range []string{"firewalld is active", "192.0.2.1", "50060", "50052", "50053", "50061"} {
+	for _, want := range []string{"firewalld is active", "192.0.2.1", "50060", "50052", "50061"} {
 		if !strings.Contains(f.out, want) {
 			t.Fatalf("the instruction does not say %q:\n%s", want, f.out)
 		}
@@ -214,7 +214,7 @@ func TestOlder50061RulesAreKept(t *testing.T) {
 	f.run("potluck-agent-setup", setupArgs...)
 	same(t, "ufw calls of the setup", f.lines("ufw.log"), allow("192.0.2.1"))
 	b, _ := os.ReadFile(filepath.Join(f.etc, "firewall-rules"))
-	if string(b) != "192.0.2.1 50060\n192.0.2.1 50052\n192.0.2.1 50053\n192.0.2.1 50061\n" {
+	if string(b) != "192.0.2.1 50060\n192.0.2.1 50052\n192.0.2.1 50061\n" {
 		t.Fatalf("rule list %q", b)
 	}
 }

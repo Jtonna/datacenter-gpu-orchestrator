@@ -197,6 +197,16 @@ type NeedsProjection struct {
 	ToolBin, ToolBuild, ToolProblem string
 	Projections                     []ProjectionRow
 	Residuals                       []ResidualRow
+	// ProbeCooldowns are the nodes no probe is sent to for now, after a
+	// failed probe (projpass.go).
+	ProbeCooldowns []ProbeCooldownRow
+}
+
+// ProbeCooldownRow is a node in a probe cooldown: until when, and why.
+type ProbeCooldownRow struct {
+	Node   string
+	Until  time.Time
+	Reason string
 }
 
 // learnedRows lists every measurement, by shape and device count.

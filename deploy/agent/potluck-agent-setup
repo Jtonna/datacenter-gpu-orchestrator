@@ -11,9 +11,8 @@
 # A RAM-only node does not use this script; it uses potluck-starter.sh.
 #
 # Firewall: Potluck connects to this machine on TCP 50060 (agent API), 50052
-# (worker), 50053 (a probe, release 0.1.13: Potluck's llama-fit-params reads
-# the device there) and 50061 (a model hosted on this machine, release
-# 0.1.9: Potluck checks its /health and sends requests there). When ufw is
+# (worker) and 50061 (a model hosted on this machine, release 0.1.9: Potluck
+# checks its /health and sends requests there). When ufw is
 # active the script allows these ports from Potluck's address and from every --allow-from entry (rules
 # with the comment "potluck-agent", listed in /etc/potluck/firewall-rules so
 # the uninstall removes exactly those). When firewalld is active it only says
@@ -41,9 +40,8 @@ SELF=potluck-agent-setup
 ETC_DIR=${POTLUCK_AGENT_TEST_ETC:-/etc/potluck}
 MARKER=$ETC_DIR/disabled
 FW_STATE=$ETC_DIR/firewall-rules
-# 50061: a host launch (release 0.1.9, agent contract 6.15); 50053: a probe
-# (release 0.1.13, agent contract 6.16).
-FW_PORTS="50060 50052 50053 50061"
+# 50061: a host launch (release 0.1.9, agent contract 6.15).
+FW_PORTS="50060 50052 50061"
 FW_COMMENT=potluck-agent
 BIN=/usr/local/bin/potluck-agent
 TEST_ROOT=${POTLUCK_AGENT_TEST_ROOT:-}
