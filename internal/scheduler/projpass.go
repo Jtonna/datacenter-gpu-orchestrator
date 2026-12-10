@@ -17,8 +17,8 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fitparams"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
 )
 
 // The projection pass (design 5.2). Before the first load of a placement
