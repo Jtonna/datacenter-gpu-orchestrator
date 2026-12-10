@@ -276,6 +276,7 @@ func (c *schedCore) launch(in *inst) {
 		health = p.CheckEndpoint
 	}
 	in.phase = phLaunching
+	in.deviceOrder = c.deviceOrderOf(in.prof, pl) // deviceorder.go; hostSpec reads it
 	if pl.Host != "" {
 		// hostnode.go: the host process runs on the node, as a host launch.
 		spec := c.hostSpec(in)

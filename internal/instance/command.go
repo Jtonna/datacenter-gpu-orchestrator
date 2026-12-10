@@ -22,6 +22,9 @@ type BuildOptions struct {
 	// CtxCheckpoints is --ctx-checkpoints (defaults.ctx_checkpoints), always
 	// passed: 0 is "keep none", not "unset".
 	CtxCheckpoints int
+	// HostDeviceFirst is defaults.host_device_first: name the local device
+	// first, the order before release 0.1.13 (HostDeviceLast).
+	HostDeviceFirst bool
 }
 
 // OptionsFromConfig extracts BuildOptions from a validated config.
@@ -31,7 +34,94 @@ func OptionsFromConfig(c *config.Config) BuildOptions {
 		ModelsDir:   c.ModelsDir,
 		LocalDevice: c.Defaults.LocalDevice,
 		CacheRAMMiB: c.Defaults.CacheRAMMiB, CtxCheckpoints: c.Defaults.CtxCheckpoints,
+		HostDeviceFirst: c.Defaults.HostDeviceFirst,
 	}
+}
+
+// WantHostDeviceLast reports whether a split load of p names its host's
+// own device last in --device (and moves its --tensor-split weight with it)
+// when settingFirst is defaults.host_device_first: unless the setting or
+// the profile asks for the old order.
+//
+// Why: llama.cpp puts the output layer on the LAST device of the list
+// (src/llama-model.cpp, dev_output = the last device), so with the host's
+// device first every decoded token's logits (n_vocab x 4 bytes, about 1 MB
+// for a 248k vocabulary) came back from the last RPC worker over the
+// network: about 8.5 ms of a 31.7 ms token on qwen4 across three consoles.
+// With the host's device last they stay on the host; the hidden state
+// (n_embd x 4 bytes) crosses instead. Upstream llama.cpp orders RPC devices
+// first by default for this reason ("add RPC servers at the front of the
+// list to minimize network transfers"). Potluck's own model keeps the host
+// as placement node 0 everywhere; only the argv is reordered.
+func WantHostDeviceLast(p core.Profile, settingFirst bool) bool {
+	return !settingFirst && !p.HostDeviceFirst
+}
+
+// LocalDeviceLast reports whether the command line of p on pl names the
+// local device (the scheduler's own GPU, its host process's device) last:
+// WantHostDeviceLast, a split placement, and a local node in it.
+func LocalDeviceLast(p core.Profile, pl core.Placement, o BuildOptions) bool {
+	if len(pl.Nodes) < 2 || !WantHostDeviceLast(p, o.HostDeviceFirst) {
+		return false
+	}
+	for _, n := range pl.Nodes {
+		if n.Local {
+			return true
+		}
+	}
+	return false
+}
+
+// DeviceOrder is, for each position of the --device list of p on pl, the
+// placement node it names: 0, 1, ... n-1 (placement order), or with
+// LocalDeviceLast the local node moved to the end. Line i of a projection,
+// and the i-th --tensor-split value, belong to pl.Nodes[order[i]].
+func DeviceOrder(p core.Profile, pl core.Placement, o BuildOptions) []int {
+	order := make([]int, 0, len(pl.Nodes))
+	last, local := LocalDeviceLast(p, pl, o), -1
+	for i, n := range pl.Nodes {
+		if last && n.Local && local < 0 {
+			local = i
+			continue
+		}
+		order = append(order, i)
+	}
+	if local >= 0 {
+		order = append(order, local)
+	}
+	return order
+}
+
+// Permute returns v in the order order gives (v[order[0]], v[order[1]],
+// ...); v is returned unchanged when the lengths differ.
+func Permute[T any](v []T, order []int) []T {
+	if len(v) != len(order) {
+		return v
+	}
+	out := make([]T, len(v))
+	for i, j := range order {
+		out[i] = v[j]
+	}
+	return out
+}
+
+// Unpermute undoes Permute: given w = Permute(v, order) it returns v
+// (out[order[i]] = w[i]); w is returned unchanged when the lengths differ
+// or order is not a permutation.
+func Unpermute[T any](w []T, order []int) []T {
+	if len(w) != len(order) {
+		return w
+	}
+	out := make([]T, len(w))
+	seen := make([]bool, len(w))
+	for i, j := range order {
+		if j < 0 || j >= len(w) || seen[j] {
+			return w
+		}
+		seen[j] = true
+		out[j] = w[i]
+	}
+	return out
 }
 
 // HostOptions is what a host launch on a node takes from the configuration
@@ -82,8 +172,14 @@ func BuildArgs(p core.Profile, pl core.Placement, port int, o BuildOptions) ([]s
 // llamaArgs is the part of a kind: llama command line that follows --host
 // and --port: the model, the context, the host memory flags, the placement
 // flags and the profile's own part (design 7.4). devices is the --device
-// list in placement order. BuildArgs and ProjectArgs both use it, so a
-// projection runs with the arguments of the real load.
+// list as passed: placement order, except that the local device is moved
+// last when LocalDeviceLast (DeviceOrder maps it back). BuildArgs and
+// ProjectArgs both use it, so a projection runs with the arguments of the
+// real load.
+//
+// The split weights are computed in placement order first (hostReserved
+// weighs node 0, the host), and only then rotated with the devices: the
+// reorder is the very last step and nothing else in Potluck sees it.
 func llamaArgs(p core.Profile, pl core.Placement, o BuildOptions) (args, devices []string, err error) {
 	if len(pl.Nodes) == 0 {
 		return nil, nil, errors.New("instance: placement has no nodes")
@@ -130,6 +226,8 @@ func llamaArgs(p core.Profile, pl core.Placement, o BuildOptions) (args, devices
 	if len(rpc) > 0 {
 		args = append(args, "--rpc", strings.Join(rpc, ","))
 	}
+	order := DeviceOrder(p, pl, o)
+	devices, split = Permute(devices, order), Permute(split, order)
 	args = append(args, "--device", strings.Join(devices, ","))
 	if len(devices) > 1 {
 		parts := make([]string, len(split))

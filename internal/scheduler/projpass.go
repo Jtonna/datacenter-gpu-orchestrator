@@ -273,6 +273,11 @@ func (c *schedCore) projected(e evProjected) {
 	if err == nil {
 		proj, err = fitparams.Parse(e.res.Stdout, ps.in.devices, ps.in.bytes)
 	}
+	if err == nil {
+		// the tool prints the devices in --device order; keep them in
+		// placement order, as every reader of a projection expects
+		proj.Devices = instance.Unpermute(proj.Devices, ps.in.order)
+	}
 	if err == nil && !c.buildsAgree(c.proj.build) {
 		err = fmt.Errorf("the llama build in use changed during the run")
 	}

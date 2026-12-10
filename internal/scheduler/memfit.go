@@ -70,6 +70,10 @@ type learnedNeed struct {
 	modelBytes int64         // the model file's size when measured; 0 when not known
 	peakAt     time.Time     // when a node's peak was last raised; zero when none
 	devices    int           // the device count it was measured on (count)
+	// deviceOrder is the device order the per-node figures were measured
+	// with (deviceorder.go): they are used only for a load in that order,
+	// since the output layer sits on another node in the other one.
+	deviceOrder string
 	// runHigh is the highest total a load of this run measured on this
 	// count; floor is a restored total that still holds: the first load of
 	// a run does not lower it until that load ends normally (releaseFloor).
@@ -117,7 +121,7 @@ func (l *learnedNeed) shareFor(pl core.Placement, fracs []float64, id core.NodeI
 // review, FS1.
 func (c *schedCore) learnedShares(p *core.Profile, pl core.Placement, fracs []float64, need int) []int {
 	l := c.planLearnedAt(p, len(pl.Nodes))
-	if l == nil || !c.trusted(l) || len(pl.Nodes) == 0 {
+	if l == nil || !c.trusted(l) || len(pl.Nodes) == 0 || l.deviceOrder != c.deviceOrderOf(p, pl) {
 		return nil
 	}
 	out := make([]int, len(pl.Nodes))
@@ -281,8 +285,8 @@ func (c *schedCore) learnNeed(in *inst) {
 	l.runHigh = max(l.runHigh, total) // the highest seen this run: the safe side
 	l.TotalMiB = max(l.runHigh, l.floor)
 	l.restored, l.at, l.release, l.build, l.cause = false, c.now, c.buildRelease, c.llamaBuild, needstore.CauseLoad
-	oldNodes, oldPlacement, oldPeakAt := l.Nodes, l.placement, l.peakAt
-	l.placement = in.nodeIDs()
+	oldNodes, oldPlacement, oldPeakAt, oldOrder := l.Nodes, l.placement, l.peakAt, l.deviceOrder
+	l.placement, l.deviceOrder = in.nodeIDs(), in.deviceOrder
 	l.Nodes, l.peakAt = nil, time.Time{}
 	fracs := instance.SplitFractions(*in.prof, in.placement)
 	l.split = slices.Clone(fracs)
@@ -296,7 +300,7 @@ func (c *schedCore) learnNeed(in *inst) {
 			l.Nodes = append(l.Nodes, learnedNode{ID: pn.ID, Fraction: fracs[i], MiB: int(math.Ceil(mib[i] - 1e-6))})
 		}
 		// A peak seen on the same node set and split is kept (reserve.go).
-		if slices.Equal(oldPlacement, l.placement) && len(oldNodes) == len(l.Nodes) {
+		if slices.Equal(oldPlacement, l.placement) && oldOrder == l.deviceOrder && len(oldNodes) == len(l.Nodes) {
 			for i := range l.Nodes {
 				if o := oldNodes[i]; o.ID == l.Nodes[i].ID && math.Abs(o.Fraction-l.Nodes[i].Fraction) <= fractionTolerance && o.PeakMiB > 0 {
 					l.Nodes[i].PeakMiB = o.PeakMiB
@@ -514,6 +518,10 @@ func (c *schedCore) sharedShortfalls(p *core.Profile, info NeedInfo, pl core.Pla
 				need, strconv.FormatFloat(math.Round(fracs[i]*1000)/10, 'f', -1, 64), strconv.FormatFloat(1+skew, 'f', -1, 64))
 			if devs[i] > 0 {
 				fit += fmt.Sprintf(" + %d MiB per device", devs[i])
+			}
+			if o := c.outputLayerOn(p, pl, pn.ID); o > 0 { // deviceorder.go
+				share += o
+				fit += fmt.Sprintf(" + %d MiB output layer (the host's device is named last)", o)
 			}
 		}
 		if share > usable {

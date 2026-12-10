@@ -78,7 +78,7 @@ func (c *schedCore) peakFor(p *core.Profile, pl core.Placement) (peaks []int, ok
 		return nil, false
 	}
 	l := c.learnedAt(p, len(pl.Nodes))
-	if l == nil || len(pl.Nodes) == 0 {
+	if l == nil || len(pl.Nodes) == 0 || l.deviceOrder != c.deviceOrderOf(p, pl) {
 		return nil, false
 	}
 	fracs := instance.SplitFractions(*p, pl)
@@ -258,7 +258,8 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 			case proj != nil:
 				share, r.Basis, r.Proj, r.ProjRow = proj[i].share, BasisProjected, &proj[i], projRow
 			default:
-				share = int(math.Ceil(float64(need)*fracs[i]-1e-6)) + devs[i]
+				// deviceorder.go: the output layer, on the host's device when it is named last
+				share = int(math.Ceil(float64(need)*fracs[i]-1e-6)) + devs[i] + c.outputLayerOn(p, pl, pn.ID)
 			}
 		}
 		// A host on the node takes its process besides its device share
@@ -408,7 +409,7 @@ func (c *schedCore) endPeakCycle(in *inst) {
 		return
 	}
 	l := c.learnedAt(in.prof, len(in.placement.Nodes))
-	if l == nil || len(l.Nodes) == 0 || !slices.Equal(l.placement, in.nodeIDs()) {
+	if l == nil || len(l.Nodes) == 0 || !slices.Equal(l.placement, in.nodeIDs()) || l.deviceOrder != in.deviceOrder {
 		return
 	}
 	normal, changed := normalStop(in), false

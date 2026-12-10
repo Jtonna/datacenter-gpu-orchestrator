@@ -125,6 +125,32 @@ func HostInputBytes(ts []Tensor) int64 {
 	return n
 }
 
+// OutputBytes is the size of a model's output layer as llama.cpp places it
+// on the output device (the last device of --device): every tensor whose
+// name starts with "output" (output.weight, output_norm.weight, ...). A
+// model without output.weight ties its output to the token embeddings, and
+// llama.cpp then loads a copy of token_embd.weight there, so that size is
+// counted instead.
+func OutputBytes(ts []Tensor) int64 {
+	var n, embd int64
+	tied := true
+	for _, t := range ts {
+		switch {
+		case t.Name == "output.weight":
+			tied = false
+			n += t.Bytes
+		case strings.HasPrefix(t.Name, "output"):
+			n += t.Bytes
+		case t.Name == "token_embd.weight":
+			embd = t.Bytes
+		}
+	}
+	if tied {
+		n += embd
+	}
+	return n
+}
+
 var shardName = regexp.MustCompile(`^(.*)-(\d{5})-of-(\d{5})\.gguf$`)
 
 // ShardPaths is every file of the model at path: path itself, or, for a

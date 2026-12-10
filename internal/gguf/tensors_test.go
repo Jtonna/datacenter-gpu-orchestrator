@@ -10,6 +10,28 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
 )
 
+// The output layer is every output* tensor; a model without output.weight
+// (tied embeddings) has a copy of token_embd.weight on the output device.
+func TestOutputBytes(t *testing.T) {
+	ts := []gguf.Tensor{
+		{Name: "token_embd.weight", Bytes: 1000},
+		{Name: "per_layer_token_embd.weight", Bytes: 9000},
+		{Name: "blk.0.attn_output.weight", Bytes: 64},
+		{Name: "output_norm.weight", Bytes: 8},
+		{Name: "output.weight", Bytes: 420},
+	}
+	if n := gguf.OutputBytes(ts); n != 428 {
+		t.Fatalf("output layer %d, want 428", n)
+	}
+	tied := slices.DeleteFunc(slices.Clone(ts), func(x gguf.Tensor) bool { return x.Name == "output.weight" })
+	if n := gguf.OutputBytes(tied); n != 1008 {
+		t.Fatalf("tied output layer %d, want 1008", n)
+	}
+	if n := gguf.OutputBytes(nil); n != 0 {
+		t.Fatalf("empty %d", n)
+	}
+}
+
 // The tensor list is read from the infos, sizes from the data offsets;
 // the input layer is what is neither in a block nor the output layer.
 func TestReadTensorsAndHostInput(t *testing.T) {

@@ -281,7 +281,7 @@ func (c *schedCore) expectShares(p *core.Profile, pl core.Placement) []int {
 		if n, ok := c.node(pn.ID); ok && n.SharedMemory && c.marginCounts() {
 			share *= 1 + c.cfg.Defaults.SplitSkewMargin
 		}
-		out[i] = int(math.Ceil(share-1e-6)) + devs[i] + c.hostOverhead(p, pl, pn.ID)
+		out[i] = int(math.Ceil(share-1e-6)) + devs[i] + c.hostOverhead(p, pl, pn.ID) + c.outputLayerOn(p, pl, pn.ID) // deviceorder.go
 	}
 	return out
 }

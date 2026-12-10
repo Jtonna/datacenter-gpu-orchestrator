@@ -34,9 +34,27 @@ func TestProjectArgsTwoRemotes(t *testing.T) {
 	}
 }
 
-func TestProjectArgsLocalDeviceKeepsPlacementOrder(t *testing.T) {
+// The projection runs with the real load's order: the local device last,
+// and devices names the --device list as passed (DeviceOrder maps it back).
+func TestProjectArgsLocalDeviceLast(t *testing.T) {
 	pl := core.Placement{Nodes: []core.PlacedNode{remote("a", "192.0.2.2:50052", 100), local(200), remote("b", "192.0.2.3:50052", 300)}}
 	argv, devices, err := ProjectArgs(llamaProfile(), pl, testOpts, "fit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(devices, []string{"RPC0", "RPC1", "CUDA0"}) || !strings.Contains(RenderCommand(argv), "--device RPC0,RPC1,CUDA0 --tensor-split 100,300,200") {
+		t.Fatalf("devices %q argv %q", devices, argv)
+	}
+	if o := DeviceOrder(llamaProfile(), pl, testOpts); !reflect.DeepEqual(Unpermute(devices, o), []string{"RPC0", "CUDA0", "RPC1"}) {
+		t.Fatalf("placement order of the devices: %q", Unpermute(devices, o))
+	}
+}
+
+func TestProjectArgsLocalDeviceKeepsPlacementOrderWithHostDeviceFirst(t *testing.T) {
+	pl := core.Placement{Nodes: []core.PlacedNode{remote("a", "192.0.2.2:50052", 100), local(200), remote("b", "192.0.2.3:50052", 300)}}
+	o := testOpts
+	o.HostDeviceFirst = true
+	argv, devices, err := ProjectArgs(llamaProfile(), pl, o, "fit")
 	if err != nil {
 		t.Fatal(err)
 	}

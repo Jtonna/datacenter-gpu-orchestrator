@@ -168,8 +168,11 @@ type projInput struct {
 	argv    []string // as run, with the program
 	stored  []string // argv as stored and keyed
 	env     []string
-	devices []string
-	bytes   int64
+	devices []string // the --device list as passed (line order of the tool's output)
+	// order maps line i of the tool's output to placement node order[i]
+	// (instance.DeviceOrder): the stored projection is in placement order.
+	order []int
+	bytes int64
 }
 
 // projectionInput builds the run of the tool for p on pl and its key.
@@ -186,7 +189,7 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 	if modelBytes <= 0 {
 		return projInput{}, fmt.Errorf("the model file's size is not known")
 	}
-	in := projInput{shape: shapeOf(p), argv: argv, devices: devices, bytes: modelBytes,
+	in := projInput{shape: shapeOf(p), argv: argv, devices: devices, order: instance.DeviceOrder(*p, pl, c.build), bytes: modelBytes,
 		env: append(instance.ChildEnvOverrides(*p, pl), c.projectionFileLoadEnv(pl)...)}
 	var remotes []string
 	ids := make([]string, len(pl.Nodes))

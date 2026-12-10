@@ -237,7 +237,8 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 		if len(q.TensorSplit) == 0 && len(hp.TensorSplit) == 0 {
 			// a split from the budgets: the host weighs its room after the
 			// host process, so its layers and the process fit together
-			q.HostReserveMiB = c.hostOverhead(hp, q, pn.ID)
+			// (and the output layer when its device is named last, deviceorder.go)
+			q.HostReserveMiB = c.hostOverhead(hp, q, pn.ID) + c.outputLayerOn(hp, q, pn.ID)
 		}
 		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
 		if !ok {
@@ -391,7 +392,7 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 		q.Host = n.ID
 		// the host's weight is its budget less this (instance.hostReserved),
 		// so its layers and the host process fit together
-		q.HostReserveMiB = c.hostOverhead(hp, q, n.ID)
+		q.HostReserveMiB = c.hostOverhead(hp, q, n.ID) + c.outputLayerOn(hp, q, n.ID) // deviceorder.go
 		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
 		if !ok {
 			reasons = append(reasons, fmt.Sprintf("%s: need unknown, cannot check room", c.nodeName(n.ID)))

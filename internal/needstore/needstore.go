@@ -103,6 +103,12 @@ type Record struct {
 	// load-to-unload cycle); zero when no peak is stored. The peaks live in Nodes, with the same placement
 	// and split, and are dropped with the row.
 	PeakAt time.Time `json:"peak_at,omitzero"`
+	// DeviceOrder is the device order the per-node figures (Nodes) were
+	// measured with: "host_last" when the host's device was named last
+	// (release 0.1.13), "" for the order before. Per-node figures are used
+	// only for a load in the same order; the total does not depend on it.
+	// An older build ignores the field.
+	DeviceOrder string `json:"device_order,omitempty"`
 	// WriteThrough marks a row this build wrote into the profile table for
 	// an older build (see the package comment); it is not read back from
 	// there. An older build rewrites the row without it.

@@ -172,6 +172,38 @@ func TestStorePeaksAndOldRows(t *testing.T) {
 	}
 }
 
+// The device order of the per-node figures (release 0.1.13) round-trips; a
+// row written before it was kept reads as the old order ("").
+func TestStoreDeviceOrder(t *testing.T) {
+	db := openDB(t)
+	old := `{"schema":1,"profile":"old","kind":"llama","model":"old.gguf","ctx":8192,"parallel":1,"kv_quant":"f16","flash_attn":false,` +
+		`"total_mib":11800,"placement":["a","b"],"split":[0.5,0.5],"nodes":[{"node":"a","fraction":0.5,"mib":5900},{"node":"b","fraction":0.5,"mib":5900}],` +
+		`"cause":"load","measured_at":"2026-11-20T09:30:00Z","release":"0.1.3"}`
+	openV1(t, db, map[string]string{"old": old}, nil)
+	st, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := sample("new")
+	r.DeviceOrder = "host_last"
+	if err := st.Put(r); err != nil {
+		t.Fatal(err)
+	}
+	got, skipped, err := st.All()
+	if err != nil || len(skipped) != 0 || len(got) != 2 {
+		t.Fatalf("all %+v skipped %+v err %v", got, skipped, err)
+	}
+	if got[0].Profile != "new" || got[0].DeviceOrder != "host_last" {
+		t.Fatalf("new row %+v", got[0])
+	}
+	if got[1].Profile != "old" || got[1].DeviceOrder != "" {
+		t.Fatalf("old row %+v", got[1])
+	}
+	if got[0].Shape() != sample("new").Shape() {
+		t.Fatal("the device order is not part of the shape")
+	}
+}
+
 // The shape key: the settings that change the need are in it, the profile
 // name, the model size and the placement are not; an empty KV type is f16
 // and no slot count is one.

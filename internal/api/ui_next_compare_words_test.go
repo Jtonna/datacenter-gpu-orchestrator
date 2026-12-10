@@ -65,7 +65,7 @@ func TestUINextCompareSettingsTable(t *testing.T) {
 	mod := "file:///" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(filepath.Dir(here), "ui", "next", "core", "profilediff.js")), "/")
 	script := `import { SETTINGS, describe } from '` + mod + `';
 const sample = { kind: 'command', model: 'm.gguf', ctx: 32768, ctx_above_trained: true, parallel: 2, kv_quant: 'q8_0', flash_attn: true, needs_mib: 5200,
-  allow_tiers: [1, 2], force_nodes: ['a'], host: 'node', tensor_split: [1, 1], cmd: ['x', '--y'], check_endpoint: '/health', aliases: ['c'],
+  allow_tiers: [1, 2], force_nodes: ['a'], host: 'node', host_device_first: true, tensor_split: [1, 1], cmd: ['x', '--y'], check_endpoint: '/health', aliases: ['c'],
   description: 'd', display_name: 'n', generated: true, stage: 'test', ttl: '5m', load_timeout: '10m', stall_timeout: '1m', load_stall_timeout: '2m' };
 const out = [];
 for (const k of Object.keys(SETTINGS)) {

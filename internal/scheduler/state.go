@@ -106,9 +106,9 @@ type inst struct {
 	ctxErr    string
 	// tight are the nodes of a tight fit (tight.go): the load fits them
 	// without its margin only. Empty for any other load.
-	tight     []PlanMemoryNode
-	iid       uint64
-	prof      *core.Profile
+	tight []PlanMemoryNode
+	iid   uint64
+	prof  *core.Profile
 	// baseProf is the profile the load was asked for when prof is its copy
 	// hosted on a node (hostauto.go); nil otherwise. hostAuto is the host
 	// choice in words (which node hosts and why, or why the scheduler's
@@ -119,6 +119,9 @@ type inst struct {
 	phase     phase
 	placement core.Placement
 	created   time.Time
+	// deviceOrder is the device order the load was started with
+	// (deviceorder.go): DeviceOrderHostLast or "".
+	deviceOrder string
 
 	// The queue entry this instance was started for, kept so a returned
 	// instance (7.5) restores its place and accumulated clock.
@@ -307,12 +310,12 @@ type entry struct {
 	clock   time.Duration // accumulated unclaimed time
 	waiters []*waiter
 
-	claim      []core.NodeID // nil when unclaimed
-	victims    []string      // profiles of victim instances
-	stoppedAny bool          // a victim has been stopped (or exited)
-	evictHeld  time.Time      // when evictWaits first held its eviction (neverfits.go)
-	occ        *occCase       // its only option was an occupied console (occupied.go)
-	held       heldReason     // why plan() evicted nothing for it on its latest pass (evictheld.go); zero when it did, or did not get there
+	claim      []core.NodeID   // nil when unclaimed
+	victims    []string        // profiles of victim instances
+	stoppedAny bool            // a victim has been stopped (or exited)
+	evictHeld  time.Time       // when evictWaits first held its eviction (neverfits.go)
+	occ        *occCase        // its only option was an occupied console (occupied.go)
+	held       heldReason      // why plan() evicted nothing for it on its latest pass (evictheld.go); zero when it did, or did not get there
 	heldLogged map[string]bool // the heldReason keys already logged for this entry (evictheld.go)
 }
 
@@ -478,6 +481,8 @@ type schedCore struct {
 	// inputErrs: model paths whose input-layer read failed once already
 	// (hostinput.go: the error is logged once per path).
 	inputErrs map[string]bool
+	// outputErrs: the same for the output layer (deviceorder.go).
+	outputErrs map[string]bool
 	// noPreferStored drops, among equal consoles, the preference for those
 	// with stored figures of the shape (stable.go); only tests set it, to
 	// compare with the order before.
