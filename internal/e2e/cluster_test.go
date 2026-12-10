@@ -78,6 +78,11 @@ type options struct {
 	// layer 0 MiB) instead of junk bytes: a console host needs a readable
 	// input layer (scheduler/hostinput.go).
 	ggufModels bool
+	// fit writes a fakellama projection sidecar "<model>.fit" per model file
+	// name (say "context=16000"): its llama-fit-params figures for that model
+	// (testutil/fakellama/fitprint.go). needs_mib no longer sizes a llama
+	// profile; the projection does.
+	fit map[string]string
 }
 
 // cluster is a running llm-scheduler with its fakes.
@@ -112,6 +117,11 @@ func startCluster(t *testing.T, o options) *cluster {
 			body = ggufgen.Bytes(ggufgen.Spec{}) // general.architecture set: the reader needs it
 		}
 		if err := os.WriteFile(filepath.Join(models, m[1]), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, spec := range o.fit {
+		if err := os.WriteFile(filepath.Join(models, name+".fit"), []byte(spec), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -323,8 +333,21 @@ type startEntry struct {
 }
 
 // starts returns the fakellama start log: one entry per list-devices probe
-// or served child.
+// or served child. Projection runs (mode "fit-print", llama-fit-params run by
+// the scheduler before a llama load) are left out; allStarts keeps them.
 func (c *cluster) starts() []startEntry {
+	var out []startEntry
+	for _, s := range c.allStarts() {
+		if s.Mode != "fit-print" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// allStarts returns every entry of the fakellama start log, projection runs
+// included.
+func (c *cluster) allStarts() []startEntry {
 	f, err := os.Open(c.startLog)
 	if err != nil {
 		return nil
@@ -344,7 +367,7 @@ func (c *cluster) starts() []startEntry {
 
 func (c *cluster) countStarts(mode string) int {
 	n := 0
-	for _, s := range c.starts() {
+	for _, s := range c.allStarts() {
 		if s.Mode == mode {
 			n++
 		}

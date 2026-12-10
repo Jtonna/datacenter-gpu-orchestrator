@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -71,5 +72,44 @@ func TestFitPrintHang(t *testing.T) {
 	time.Sleep(300 * time.Millisecond) // negative check: it must still be alive
 	if p.exited() || p.stdout.String() != "" {
 		t.Fatalf("exited %v stdout %q", p.exited(), p.stdout.String())
+	}
+}
+
+func TestFitPrintAutoSidecarSetsContextAndCompute(t *testing.T) {
+	dir := t.TempDir()
+	model := filepath.Join(dir, "big.gguf")
+	if err := os.WriteFile(model, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(model+".fit", []byte("context=9001\ncompute=50\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := startProc(t, nil, "--model", model, "--fit", "off", "--fit-print", "on",
+		"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1")
+	if code := p.waitExit(t); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, p.stderr.String())
+	}
+	// the 1-byte file rounds to 0 MiB of model; 9001 MiB of context split evenly
+	if got, want := p.stdout.String(), "RPC0 0 4500 50\nRPC1 0 4501 50\nHost 0 0 0\n"; got != want {
+		t.Fatalf("stdout %q, want %q", got, want)
+	}
+}
+
+func TestFitPrintAutoSidecarContextFollowsTensorSplit(t *testing.T) {
+	dir := t.TempDir()
+	model := filepath.Join(dir, "big.gguf")
+	if err := os.WriteFile(model, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(model+".fit", []byte("context=8000"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := startProc(t, nil, "--model", model, "--fit", "off", "--fit-print", "on",
+		"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1", "--tensor-split", "3,1")
+	if code := p.waitExit(t); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, p.stderr.String())
+	}
+	if got, want := p.stdout.String(), "RPC0 0 6000 100\nRPC1 0 2000 100\nHost 0 0 0\n"; got != want {
+		t.Fatalf("stdout %q, want %q", got, want)
 	}
 }

@@ -90,16 +90,16 @@ func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
 	if n := c.countStarts("fit-print"); n != 1 {
 		t.Fatalf("%d llama-fit-params runs, want 1", n)
 	}
-	for _, s := range c.starts() {
+	for _, s := range c.allStarts() {
 		if s.Mode == "fit-print" && !strings.Contains(strings.Join(s.Argv, " "), "--fit-print on") {
 			t.Fatalf("tool argv %q", s.Argv)
 		}
 	}
-	// a projected 10 + 100 + 50 + 600 (device_overhead_mib) = 760 on a and
-	// 10 + 2000 + 400 + 600 = 3010 on b, raised to the configured 4000 MiB
-	// with the skew kept: 807 and 3194 (by the split fraction: 2000 each,
-	// plus the skew margin)
-	want := map[string]int64{"ps5-a": 807, "ps5-b": 3194}
+	// the projection alone decides a llama load (needs_mib 4000 is ignored):
+	// model + context + compute + runtime (device_overhead_mib 600, no
+	// measured residual yet) + host terms (the Host line is 0 0 0):
+	// a = 10 + 100 + 50 + 600 = 760, b = 10 + 2000 + 400 + 600 = 3010
+	want := map[string]int64{"ps5-a": 760, "ps5-b": 3010}
 	for _, a := range agents {
 		ls := a.Launches()
 		if len(ls) != 2 {
@@ -138,25 +138,34 @@ func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
 	}
 }
 
-// A tool that fails leaves today's plan: the load goes ahead on the
-// estimate (it fits here), nothing is kept, and the run is not repeated.
-func TestNodeMemoryProjectionToolFailsKeepsTheEstimate(t *testing.T) {
+// A tool that fails refuses the llama load: there is no estimate to fall
+// back on, so the request gets 503 (reason "no memory projection"), only
+// the pass's workers were launched, nothing is kept, and the run is not
+// repeated for the next request (same build, model file and arguments).
+func TestNodeMemoryProjectionToolFailsRefusesTheLoad(t *testing.T) {
 	c, agents := projectionCluster(t, map[string]string{"FAKELLAMA_FIT_EXIT": "1"})
-	if status, body := c.chat("split", false); status != 200 {
-		t.Fatalf("chat: %d %s", status, body)
+	status, body := c.chat("split", false)
+	if status != 503 || !strings.Contains(body, "no memory projection") {
+		t.Fatalf("chat: %d %s, want 503 no memory projection", status, body)
 	}
 	if n := c.countStarts("fit-print"); n != 1 {
 		t.Fatalf("%d llama-fit-params runs, want 1", n)
 	}
 	for _, a := range agents {
 		ls := a.Launches()
-		if len(ls) != 2 || ls[1].Worker == nil || ls[1].Worker.ExpectMiB < 2000 {
-			t.Fatalf("%s: launches %+v, want the pass's then the load's with the estimate's expect_mib", a.Name, ls)
+		if len(ls) != 1 || !strings.HasPrefix(ls[0].Label, "projection: ") {
+			t.Fatalf("%s: launches %+v, want only the pass's", a.Name, ls)
 		}
 	}
 	pr, _ := c.jsonGet("/api/needs")["projection"].(map[string]any)
 	if rows, _ := pr["projections"].([]any); len(rows) != 0 {
 		t.Fatalf("a failed run was kept: %v", pr)
+	}
+	if status, body := c.chat("split", false); status != 503 {
+		t.Fatalf("second chat: %d %s, want 503", status, body)
+	}
+	if n := c.countStarts("fit-print"); n != 1 {
+		t.Fatalf("%d llama-fit-params runs after a second request, want 1", n)
 	}
 }
 

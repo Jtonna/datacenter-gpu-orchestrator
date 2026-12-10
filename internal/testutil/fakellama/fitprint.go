@@ -24,6 +24,13 @@ func fitPrintRequested(cfg config) bool {
 // (a spec without a Host part prints no Host line). FAKELLAMA_FIT_HANG blocks
 // forever, FAKELLAMA_FIT_EXIT exits with that code after a stderr line, and
 // FAKELLAMA_FIT_GARBAGE prints its value as an extra stdout line first.
+//
+// In auto mode a sidecar file "<model path>.fit" next to the model, when
+// present, sets per-model figures: whitespace-separated "context=N" (the
+// total context MiB, split over the devices by --tensor-split when it gives
+// one weight per device, else evenly) and
+// "compute=N" (MiB on every device). A test makes a model too big for one
+// node this way while the model figures still match the file's size.
 func runFitPrint(cfg config) {
 	if os.Getenv("FAKELLAMA_FIT_HANG") != "" {
 		select {}
@@ -64,9 +71,22 @@ func fitPrintLines(cfg config, spec string) []string {
 			}
 			model[len(model)-1] += mib % len(model)
 		}
+		context := make([]int, len(names))
+		for i := range context {
+			context[i] = 200
+		}
+		compute := 100
+		if total, comp, ok := fitSidecar(cfg.model); ok {
+			if total >= 0 {
+				context = splitByWeights(total, len(context), cfg.tensorSplit)
+			}
+			if comp >= 0 {
+				compute = comp
+			}
+		}
 		var out []string
 		for i, n := range names {
-			out = append(out, fmt.Sprintf("%s %d 200 100", n, model[i]))
+			out = append(out, fmt.Sprintf("%s %d %d %d", n, model[i], context[i], compute))
 		}
 		return append(out, "Host 0 0 0")
 	}
@@ -88,4 +108,69 @@ func fitPrintItem(item string) string {
 		os.Exit(2)
 	}
 	return strings.Join(f, " ")
+}
+
+// fitSidecar reads "<model>.fit" (see runFitPrint): the total context MiB
+// and the per-device compute MiB, -1 for a figure it does not set. ok is
+// false when there is no such file.
+func fitSidecar(model string) (context, compute int, ok bool) {
+	if model == "" {
+		return -1, -1, false
+	}
+	b, err := os.ReadFile(model + ".fit")
+	if err != nil {
+		return -1, -1, false
+	}
+	context, compute = -1, -1
+	for _, f := range strings.Fields(string(b)) {
+		k, v, _ := strings.Cut(f, "=")
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			fmt.Fprintf(os.Stderr, "fakellama: bad %s.fit field %q\n", model, f)
+			os.Exit(2)
+		}
+		switch k {
+		case "context":
+			context = n
+		case "compute":
+			compute = n
+		default:
+			fmt.Fprintf(os.Stderr, "fakellama: bad %s.fit field %q\n", model, f)
+			os.Exit(2)
+		}
+	}
+	return context, compute, true
+}
+
+// splitByWeights splits total MiB over n devices by the comma-separated
+// weights ts (one per device), else evenly; the last device takes the
+// rounding remainder.
+func splitByWeights(total, n int, ts string) []int {
+	w := make([]float64, n)
+	sum := 0.0
+	if f := strings.Split(ts, ","); ts != "" && len(f) == n {
+		for i, v := range f {
+			x, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if err != nil || x < 0 {
+				sum = 0
+				break
+			}
+			w[i] = x
+			sum += x
+		}
+	}
+	if sum == 0 {
+		for i := range w {
+			w[i] = 1
+		}
+		sum = float64(n)
+	}
+	out := make([]int, n)
+	left := total
+	for i := range out[:n-1] {
+		out[i] = int(float64(total) * w[i] / sum)
+		left -= out[i]
+	}
+	out[n-1] = left
+	return out
 }

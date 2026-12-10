@@ -92,16 +92,7 @@ func (c *schedCore) arrive(w *waiter) {
 	}
 	// draining, stopping or no instance: the queue (7.2 capacity check first).
 	if err := c.capacity(p); err != nil {
-		var np *placer.NoPlacement
-		if errors.As(err, &np) && np.Reason == placer.ExceedsCapacity {
-			// Permanent (the config or the cluster must change), so no
-			// Retry-After: RetryAfter stays zero and the API omits the header.
-			e := &Error{Status: http.StatusServiceUnavailable, Reason: ReasonDoesNotFit,
-				Message: fmt.Sprintf("profile %s needs %d MiB (fit rule requires %d MiB) but the cluster can hold at most %d MiB",
-					p.Name, np.NeedMiB, np.RequiredMiB, np.CapacityMiB) + c.capacityNote(p, np.CapacityMiB)}
-			e.NeedMiB, e.RequiredMiB, e.CapacityMiB = np.NeedMiB, np.RequiredMiB, np.CapacityMiB
-			c.log.Warn("request can never fit the cluster", "profile", p.Name, "need_mib", np.NeedMiB,
-				"required_mib", np.RequiredMiB, "capacity_mib", np.CapacityMiB)
+		if e := c.exceedsCapacity(p, err); e != nil {
 			c.fail(w, e)
 			return
 		}
@@ -263,6 +254,42 @@ func (c *schedCore) excludedNote(p *core.Profile) string {
 		out += "; nodes in no_auto_nodes (used only by profiles that force them) and not counted: " + strings.Join(noAuto, ", ")
 	}
 	return out
+}
+
+// exceedsCapacity is the refusal of p when err, capacity's answer, says the
+// cluster can never hold it; nil for any other error.
+func (c *schedCore) exceedsCapacity(p *core.Profile, err error) *Error {
+	var np *placer.NoPlacement
+	if !errors.As(err, &np) || np.Reason != placer.ExceedsCapacity {
+		return nil
+	}
+	// Permanent (the config or the cluster must change), so no
+	// Retry-After: RetryAfter stays zero and the API omits the header.
+	e := &Error{Status: http.StatusServiceUnavailable, Reason: ReasonDoesNotFit,
+		Message: fmt.Sprintf("profile %s needs %d MiB (fit rule requires %d MiB) but the cluster can hold at most %d MiB",
+			p.Name, np.NeedMiB, np.RequiredMiB, np.CapacityMiB) + c.capacityNote(p, np.CapacityMiB)}
+	e.NeedMiB, e.RequiredMiB, e.CapacityMiB = np.NeedMiB, np.RequiredMiB, np.CapacityMiB
+	c.log.Warn("request can never fit the cluster", "profile", p.Name, "need_mib", np.NeedMiB,
+		"required_mib", np.RequiredMiB, "capacity_mib", np.CapacityMiB)
+	return e
+}
+
+// projectedNeverFits is the refusal of a queued request for llama profile p
+// whose need is now llama.cpp's projection and the cluster can never hold
+// it: a request admitted before its first projection passed the capacity
+// check on the model file's size, so the check runs again once the
+// projection is known. nil otherwise.
+func (c *schedCore) projectedNeverFits(p *core.Profile) *Error {
+	if p.Kind != core.KindLlama || len(p.ForceNodes) > 0 {
+		return nil
+	}
+	if info, err := c.need(p); err != nil || info.Source != NeedProjected {
+		return nil
+	}
+	if err := c.capacity(p); err != nil {
+		return c.exceedsCapacity(p, err)
+	}
+	return nil
 }
 
 // capacity is the fail-fast check of design 7.2: the need against the plan

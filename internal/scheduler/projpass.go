@@ -48,6 +48,11 @@ type (
 		// load's launch as busy); stopUnknown: none is known to have ended.
 		unstopped   []core.NodeID
 		stopUnknown bool
+		// stopFrom is when the stop of the pass's launches began: their end
+		// is seen (core.Node.StopSeenAt) after it but before this event, so
+		// the release is dated from it (justReleased waits for a stop seen
+		// after the release and two readings since). Zero when unknown.
+		stopFrom time.Time
 	}
 )
 
@@ -325,6 +330,12 @@ func (c *schedCore) projected(e evProjected) {
 			continue // fleet membership: the pass launched nothing there
 		}
 		ns.releasedAt, ns.expectStop, ns.heldChanged = c.now, !n.Local, c.now
+		if !e.stopFrom.IsZero() && e.stopFrom.Before(c.now) {
+			// the launch's end was seen before this event: a release dated
+			// now would never see it and wait out the whole window
+			ns.releasedAt = e.stopFrom
+			ns.passEnded = e.stopFrom // passReleased compares the two
+		}
 		if !n.Local && (e.stopUnknown || slices.Contains(e.unstopped, id)) {
 			// its launch may still be stopping: no load is sent there until
 			// the lease has run out (the agent ends the launch by then)
@@ -394,19 +405,30 @@ func (c *schedCore) nodeNames(ids []core.NodeID) []string {
 // runProjection is the pass's background job: the worker launches (always
 // stopped afterwards), then the tool.
 func (s *Scheduler) runProjection(ctx context.Context, w WorkerLauncher, ef effProject) (res fitparams.Result, unstopped []core.NodeID, err error) {
+	res, unstopped, _, err = s.runProjectionAt(ctx, w, ef)
+	return res, unstopped, err
+}
+
+// runProjectionAt is runProjection; stopFrom is when the stop of the pass's
+// launches began (zero when it launched none). The pool sees their end
+// (core.Node.StopSeenAt) at or after it, before the outcome is posted.
+func (s *Scheduler) runProjectionAt(ctx context.Context, w WorkerLauncher, ef effProject) (res fitparams.Result, unstopped []core.NodeID, stopFrom time.Time, err error) {
 	if len(ef.spec.Workers) > 0 && w == nil {
-		return fitparams.Result{}, nil, fmt.Errorf("worker launches without an agent pool")
+		return fitparams.Result{}, nil, time.Time{}, fmt.Errorf("worker launches without an agent pool")
 	}
 	if len(ef.spec.Workers) > 0 {
 		// The launches are stopped before the outcome is posted, and the
 		// agents' report that they ended is waited for: the load follows on
 		// the same nodes at once (projection-pass-then-load fix).
-		defer func() { unstopped = stopPass(w, ef) }()
+		defer func() {
+			stopFrom = s.opts.Clock.Now()
+			unstopped = stopPass(w, ef)
+		}()
 		lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+5*time.Second)
 		lr := w.Launch(lctx, ef.spec, func(WorkerReport) {})
 		cancel()
 		if lr.Reason != "" {
-			return fitparams.Result{}, nil, fmt.Errorf("worker launch on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
+			return fitparams.Result{}, nil, time.Time{}, fmt.Errorf("worker launch on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
 		}
 	}
 	pr := s.opts.Projector
@@ -414,7 +436,7 @@ func (s *Scheduler) runProjection(ctx context.Context, w WorkerLauncher, ef effP
 		pr = ExecProjector{}
 	}
 	res, err = pr.Project(ctx, ef.argv, ef.env)
-	return res, nil, err
+	return res, nil, time.Time{}, err
 }
 
 // stopPass stops the pass's launches and returns the nodes whose launch is

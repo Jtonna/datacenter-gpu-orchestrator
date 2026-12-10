@@ -59,8 +59,9 @@ type Agent struct {
 	// ReadyAfter is how long a launch stays starting.
 	ReadyAfter time.Duration
 	// ReadyAfterFn, when set, is asked at each launch instead of ReadyAfter
-	// (a test that wants one launch slow and another quick).
-	ReadyAfterFn func() time.Duration
+	// (a test that wants one launch slow and another quick, say a load's
+	// slow and the projection pass's before it quick).
+	ReadyAfterFn func(agentproto.LaunchRequest) time.Duration
 	// Refuse, when set, may refuse a launch.
 	Refuse func(agentproto.LaunchRequest) *agentproto.LaunchRefusal
 	// IgnoreForce: a forced stop leaves the launch stopping (only /reset ends it).
@@ -579,7 +580,7 @@ func (a *Agent) handler() http.Handler {
 // connection (closed at once, as a probe must) and ReadyAfter has passed.
 func (a *Agent) becomeReady(run *launchRun, addr string) {
 	if a.ReadyAfterFn != nil {
-		time.Sleep(a.ReadyAfterFn())
+		time.Sleep(a.ReadyAfterFn(run.req))
 	} else {
 		time.Sleep(a.ReadyAfter)
 	}

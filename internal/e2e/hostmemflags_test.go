@@ -109,7 +109,7 @@ func TestProfileHostMemoryFlagsOnAConsoleHost(t *testing.T) {
 		if status, body := c.chat(k.id, false); status != 200 {
 			t.Fatalf("%s: chat %d %s", k.id, status, body)
 		}
-		hl := agents[0].Launches()
+		hl := loadLaunches(agents[0]) // each profile's projection pass launches first
 		if len(hl) != i+1 || hl[i].Host == nil {
 			t.Fatalf("%s: host launches %+v", k.id, hl)
 		}

@@ -13,6 +13,19 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/progtree"
 )
 
+// loadLaunches is a's launches without the projection pass's (label
+// "projection: <model>"): before a llama load the scheduler launches workers
+// for llama-fit-params and stops them (scheduler/projpass.go).
+func loadLaunches(a *fakeagent.Agent) []agentproto.LaunchRequest {
+	var out []agentproto.LaunchRequest
+	for _, l := range a.Launches() {
+		if !strings.HasPrefix(l.Label, "projection: ") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 // TestAgentHostOnNode is phase 6, a console as host, end to end: the real
 // llm-scheduler binary, a profile with host: node, and two fake agents. The
 // first runs the host launch (a fake llama-server that wants the per-launch
@@ -73,7 +86,7 @@ func TestAgentHostOnNode(t *testing.T) {
 		t.Fatalf("chat: %d %s", status, body)
 	}
 	host, worker := agents[0], agents[1]
-	hl, wl := host.Launches(), worker.Launches()
+	hl, wl := loadLaunches(host), loadLaunches(worker)
 	if len(hl) != 1 || hl[0].Role != agentproto.RoleHost || hl[0].Host == nil || len(wl) != 1 || wl[0].Role != agentproto.RoleWorker {
 		t.Fatalf("host %+v worker %+v", hl, wl)
 	}
@@ -131,8 +144,13 @@ func TestAgentAutoHostOnNode(t *testing.T) {
 		}})
 	c := startCluster(t, options{
 		ggufModels: true,
-		defaults:   "  membership: agents\n  auto_host: true\n",
-		args:       []string{"--programs-dir", programs},
+		// the projection makes it too large for one console: 20000 MiB of
+		// context in all (needs_mib no longer sizes a llama profile), so
+		// 10000 + 100 + 600 MiB on each of two consoles; a console with the
+		// scheduler's 8 GB card would take about 12000 of it and not fit
+		fit:      map[string]string{"split.gguf": "context=20000"},
+		defaults: "  membership: agents\n  auto_host: true\n",
+		args:     []string{"--programs-dir", programs},
 		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
 			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort)},
 		profiles: `  split:
@@ -173,7 +191,7 @@ func TestAgentAutoHostOnNode(t *testing.T) {
 		t.Fatalf("chat: %d %s", status, body)
 	}
 	worker, host := agents[0], agents[1]
-	hl, wl := host.Launches(), worker.Launches()
+	hl, wl := loadLaunches(host), loadLaunches(worker)
 	if len(hl) != 1 || hl[0].Role != agentproto.RoleHost || hl[0].Host == nil || len(wl) != 1 || wl[0].Role != agentproto.RoleWorker {
 		t.Fatalf("host %+v worker %+v", hl, wl)
 	}
@@ -218,8 +236,11 @@ func TestAgentAutoHostForcedOnNode(t *testing.T) {
 		}})
 	c := startCluster(t, options{
 		ggufModels: true,
-		defaults:   "  membership: agents\n  auto_host: true\n",
-		args:       []string{"--programs-dir", programs},
+		// 12000 MiB of context split 3:1 by the projection: ps5-b's share is
+		// the smaller one
+		fit:      map[string]string{"forced.gguf": "context=12000"},
+		defaults: "  membership: agents\n  auto_host: true\n",
+		args:     []string{"--programs-dir", programs},
 		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
 			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort)},
 		profiles: `  forced:
@@ -260,7 +281,7 @@ func TestAgentAutoHostForcedOnNode(t *testing.T) {
 		t.Fatalf("chat: %d %s", status, body)
 	}
 	worker, host := agents[0], agents[1]
-	hl, wl := host.Launches(), worker.Launches()
+	hl, wl := loadLaunches(host), loadLaunches(worker)
 	if len(hl) != 1 || hl[0].Role != agentproto.RoleHost || hl[0].Host == nil || len(wl) != 1 || wl[0].Role != agentproto.RoleWorker {
 		t.Fatalf("host %+v worker %+v", hl, wl)
 	}

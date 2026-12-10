@@ -129,10 +129,9 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 		if c.serverOff() {
 			return refuse("server is off and cannot host: " + why)
 		}
+		// pl.Host stays "": the scheduler's machine runs its own host child;
+		// a host launch goes to a node's agent only (hostOf, hostPlacementError)
 		out.why = "hosted on " + c.serverName() + ": " + why
-		if id, ok := c.localNode(); ok {
-			out.pl.Host = id
-		}
 		return out
 	}
 	if len(pl.Nodes) == 0 {
@@ -144,6 +143,12 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 		}
 	}
 	cands, nots, why, inputErr := c.hostCands(p, pl)
+	if why == hostProjectionPending {
+		// the hosted placement is projected first (projectionWaits runs the
+		// pass the memory rows asked for); falling back to the server now
+		// would decide the host before its figures are known
+		return refuse(why)
+	}
 	if why != "" {
 		return server(why)
 	}
@@ -193,6 +198,11 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 	return out
 }
 
+// hostProjectionPending is hostCands' why when a node that can host has no
+// projection of the placement hosted on it yet, but one can be made: the
+// load waits for that pass instead of falling back to the server.
+const hostProjectionPending = "waiting for llama.cpp's projection of the placement hosted on a node"
+
 // hostCand is one placed node that can host p, with the placement it would
 // run on (the node first) and the hosted copy's room figures.
 type hostCand struct {
@@ -233,6 +243,9 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 		}
 		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
 		if !ok {
+			if c.projectionPending(hp, q) {
+				return nil, nil, hostProjectionPending, inputErr
+			}
 			return nil, nil, "the memory need is not known, so no node's room for the host can be checked", inputErr
 		}
 		r := rows[0]

@@ -90,6 +90,10 @@ func (c *schedCore) evalEntry(e *entry) {
 				c.answerEntry(e, err)
 				return
 			}
+			if err := c.projectedNeverFits(p); err != nil { // request.go
+				c.answerEntry(e, err)
+				return
+			}
 		}
 	}
 	if e.claimed() {

@@ -19,11 +19,15 @@ const benchProfiles = profilesBasic + `  too-big:
     allow_tiers: [1]
 `
 
+// benchFit is the projection (fakellama's sidecar) that makes too-big too
+// big: llama profiles are sized by llama.cpp's projection, not needs_mib.
+var benchFit = map[string]string{"too-big.gguf": "context=99000"}
+
 func benchCluster(t *testing.T) *cluster {
 	t.Helper()
 	dir := t.TempDir()
 	top := "data_dir: \"" + filepath.ToSlash(filepath.Join(dir, "data")) + "\"\nhistory_dir: \"" + filepath.ToSlash(filepath.Join(dir, "history")) + "\"\n"
-	o := options{profiles: benchProfiles, topLevel: top}
+	o := options{profiles: benchProfiles, topLevel: top, fit: benchFit}
 	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
 	return startCluster(t, o)
 }
@@ -330,7 +334,8 @@ func TestBenchLoadPhaseRefusedAfterAccept(t *testing.T) {
     ctx: 4096
     needs_mib: 40000
     force_nodes: [ps5-a]
-`, topLevel: top, defaults: "  forced_fit_check: reject\n"}
+`, topLevel: top, defaults: "  forced_fit_check: reject\n",
+		fit: map[string]string{"too-big.gguf": "context=99000", "forced-big.gguf": "context=40000"}}
 	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
 	c := startCluster(t, o)
 
@@ -352,7 +357,8 @@ func TestBenchLoadPhaseRefusedAfterAccept(t *testing.T) {
 	}
 	st := detail["steps"].([]any)[0].(map[string]any)
 	reason, _ := st["reason"].(string)
-	if st["outcome"] != "refused" || st["http_status"].(float64) != 503 || !strings.Contains(reason, "forced nodes do not fit") || !strings.Contains(reason, "need 40000 MiB") {
+	if st["outcome"] != "refused" || st["http_status"].(float64) != 503 || !strings.Contains(reason, "forced nodes do not fit") || !strings.Contains(reason, "would take 40700 MiB") {
+		// the projected share: context 40000 + compute 100 + runtime 600 (device_overhead_mib)
 		t.Fatalf("step: %v", st)
 	}
 	if st["expect"].(map[string]any)["pass"] != true {
