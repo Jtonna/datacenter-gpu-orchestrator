@@ -129,7 +129,7 @@ start() {
   local keys=()
   [ $tunnels = 1 ] && keys=(-v "$TKEY:/k/key:ro" -v "$HOME/.ssh/known_hosts:/k/known_hosts:ro")
   docker run -d --name "$FWD" --network bridge --restart no "${keys[@]}" alpine:3 \
-    sh -c "apk add -q --no-cache socat openssh-client && $fwdargs wait" </dev/null >/dev/null
+    sh -c "apk add -q --no-cache socat openssh-client || exit 1; $fwdargs wait" </dev/null >/dev/null
   docker network connect "$net" "$FWD"
   sleep 5
   # the copy's tool reaches the forwarder by its address on the copy's network
