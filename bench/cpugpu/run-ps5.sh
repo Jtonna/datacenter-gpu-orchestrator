@@ -33,7 +33,7 @@ run() { # step-name command...
   local name=$1; shift
   guard
   echo "--- $(date -u +%T) $name: $*" | tee -a "$logs/$name.log"
-  P "sudo sh -c 'cd $D && $*'" 2>&1 | tee -a "$logs/$name.log"
+  P "sudo sh -c 'cd $D; $*'" 2>&1 | tee -a "$logs/$name.log"
 }
 
 clock() { P 'echo "gpu governor=$(cat /sys/class/devfreq/ps5-gpufreq/governor) cur=$(cat /sys/class/devfreq/ps5-gpufreq/cur_freq) min=$(cat /sys/class/devfreq/ps5-gpufreq/min_freq); mem_avail_mib=$(awk "/MemAvailable/{print int(\$2/1024)}" /proc/meminfo); load=$(cut -d" " -f1-3 /proc/loadavg)"'; }
