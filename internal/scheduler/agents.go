@@ -34,6 +34,9 @@ type WorkerTarget struct {
 	// ExpectMiB is the launch's expect_mib (CR-9): the node's share of the
 	// profile's need. 0 sends none.
 	ExpectMiB int64
+	// Probe sends the launch as a probe (agent contract 6.16): on the probe
+	// port, taken while the node runs another launch (projpass.go).
+	Probe bool
 }
 
 // WorkerLaunchSpec is every worker launch of one load.
@@ -561,8 +564,8 @@ func (s *Scheduler) execAgents(ef effect) bool {
 		// every llama load is projected first, in fleet membership too
 		// (its rpc-servers are up already: the pass launches nothing)
 		s.goBg("scheduler.project", func(ctx context.Context) {
-			res, unstopped, stopFrom, err := s.runProjectionAt(ctx, w, ef)
-			s.post(context.Background(), evProjected{job: ef.job, res: res, err: err, unstopped: unstopped, stopFrom: stopFrom})
+			res, unstopped, stopFrom, probeFailed, err := s.runProjectionAt(ctx, w, ef)
+			s.post(context.Background(), evProjected{job: ef.job, res: res, err: err, unstopped: unstopped, stopFrom: stopFrom, probeFailed: probeFailed})
 		}, func(p any) { // whether its launches ended is not known
 			s.post(context.Background(), evProjected{job: ef.job, err: internalErr(p), stopUnknown: true})
 		})

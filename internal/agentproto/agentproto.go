@@ -67,6 +67,7 @@ const (
 	PortNFS              = 2049
 	PortAgent            = 50060
 	PortWorker           = 50052 // rpc-server during a worker launch
+	PortProbe            = 50053 // rpc-server during a probe (6.16, CapProbe)
 	PortHost             = 50061 // llama-server during a host launch (phase 6)
 	PortNodeExporter     = 50070
 	PortNvidiaExporter   = 50071
@@ -248,8 +249,13 @@ const (
 const (
 	PathLaunch    = "/launch"     // POST start, GET state
 	PathLaunchLog = "/launch/log" // GET ?since=
-	PathReset     = "/reset"
-	PathStatus    = "/status" // 127.0.0.1 only
+	// PathProbe and PathProbeLog are the probe's routes (6.16, CapProbe):
+	// POST start, GET state, POST /probe/{launch_id}/lease, DELETE
+	// /probe/{launch_id}, GET /probe/log?since=, as for a launch.
+	PathProbe    = "/probe"
+	PathProbeLog = "/probe/log"
+	PathReset    = "/reset"
+	PathStatus   = "/status" // 127.0.0.1 only
 	// PathCacheEvict drops one model file from the node's page cache (6.13);
 	// only an agent that advertises CapFileCacheEvict serves it.
 	PathCacheEvict = "/cache/evict"
@@ -331,7 +337,16 @@ const (
 	// field only for an agent that advertises this; an older agent names
 	// its own device first whatever the request says.
 	CapHostDeviceLast = "host_device_last"
+	// CapProbe: the agent serves the probe routes (6.16, PathProbe): a
+	// short-lived worker launch on PortProbe that is taken while the node
+	// runs another launch. Potluck never sends a probe to an agent without
+	// it.
+	CapProbe = "probe"
 )
+
+// ProbeMaxLife is how long a probe (6.16) may run at most: the agent stops
+// it then even when its lease is renewed.
+const ProbeMaxLife = 120 // seconds
 
 // HasCapability reports whether the registration advertises c.
 func (r *RegisterRequest) HasCapability(c string) bool {

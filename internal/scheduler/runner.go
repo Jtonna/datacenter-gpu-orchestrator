@@ -85,6 +85,9 @@ type Options struct {
 	// Projector runs llama-fit-params for a projection pass (projpass.go);
 	// default ExecProjector.
 	Projector Projector
+	// ProbeDial checks that a probe's rpc address takes a connection from
+	// here before the tool runs (projpass.go); default a TCP connect.
+	ProbeDial func(ctx context.Context, addr string) error
 }
 
 // Scheduler is the scheduler core plus the one goroutine (Run) that owns

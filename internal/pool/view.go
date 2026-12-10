@@ -626,7 +626,7 @@ func (p *Pool) Facts() []NodeFacts {
 			f.WatchdogFloorMiB, f.FloorMismatch = &fl, floorMismatch(cfg, a)
 		}
 		for _, l := range p.launches {
-			if l.node == core.NodeID(id) {
+			if l.node == core.NodeID(id) && !l.probe {
 				lid := l.id
 				f.PotluckLaunchID, f.LaunchState = &lid, l.stateName()
 			}

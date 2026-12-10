@@ -69,6 +69,15 @@ type Config struct {
 	WorkerPort int // default 50052
 	HostPort   int // default 50061
 
+	// ProbeOnly makes this the manager of the node's probes (6.16): worker
+	// launches only, without model_dir, on WorkerPort (the probe port). The
+	// agent runs it beside the launch manager, so a probe is taken while a
+	// launch runs; it runs one probe at a time, as this runs one launch.
+	ProbeOnly bool
+	// MaxLife, when set, stops a launch this long after its start even when
+	// its lease is renewed (a probe's hard limit, agentproto.ProbeMaxLife).
+	MaxLife time.Duration
+
 	Tick               time.Duration // loop period; default 100ms (watchdog needs >= 4 Hz)
 	StopWait           time.Duration // TERM to KILL; default 10s
 	KillRetry          time.Duration // next kill attempt after one that was delivered; default 1s
@@ -423,6 +432,9 @@ func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agen
 	// malformed request; the agent answers 400 invalid_request.
 	if !launchIDRE.MatchString(req.LaunchID) {
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "launch_id %q is not a valid id", req.LaunchID)
+	}
+	if m.cfg.ProbeOnly && (req.Role != agentproto.RoleWorker || (req.Worker != nil && req.Worker.ModelDir)) {
+		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "a probe is a worker launch without model_dir")
 	}
 	switch req.Role {
 	case agentproto.RoleWorker:
@@ -1221,6 +1233,11 @@ func (m *Manager) tick(ctx context.Context) {
 	if (r.state == agentproto.StateStarting || r.state == agentproto.StateReady) && now >= r.deadline {
 		m.log.Warn("lease expired", "launch_id", r.rec.LaunchID)
 		m.stopLocked(r, agentproto.ExitLeaseExpired, "", false)
+	}
+	// A probe's hard limit: it ends even when its lease is renewed.
+	if m.cfg.MaxLife > 0 && (r.state == agentproto.StateStarting || r.state == agentproto.StateReady) && now-time.Duration(r.rec.StartedAt) >= m.cfg.MaxLife {
+		m.log.Warn("launch reached its hard limit", "launch_id", r.rec.LaunchID, "max_life", m.cfg.MaxLife)
+		m.stopLocked(r, agentproto.ExitLeaseExpired, fmt.Sprintf("the launch ran for its hard limit of %v", m.cfg.MaxLife), false)
 	}
 	// TERM, wait, KILL.
 	if r.state == agentproto.StateStopping && !r.kill && r.rec.StopReqAt != 0 && now-time.Duration(r.rec.StopReqAt) >= m.cfg.StopWait {

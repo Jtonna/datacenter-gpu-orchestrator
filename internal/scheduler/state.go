@@ -399,6 +399,18 @@ type nodeState struct {
 	// projecting is the job of the projection pass that runs on the node
 	// (projpass.go); 0 when none. Such a node is not free.
 	projecting uint64
+	// probing is the job of the projection pass whose probe (agent
+	// contract 6.16) runs on the node, 0 when none; probeHold: a probe that
+	// was not confirmed ended may still run until then. Neither makes the
+	// node busy: a probe runs beside its load (projpass.go).
+	probing   uint64
+	probeHold time.Time
+	// probeCool: a probe on the node failed (refused, its port not
+	// reachable from here, or it ended before the tool ran); no probe is
+	// sent there until then, and a pass waits for a free node of its kind
+	// as without probes. probeCoolWhy says why.
+	probeCool    time.Time
+	probeCoolWhy string
 	// passEnded is when the last projection pass on the node ended
 	// (projpass.go): a busy refusal soon after is its launch still stopping.
 	passEnded time.Time

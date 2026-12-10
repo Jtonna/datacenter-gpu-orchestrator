@@ -171,5 +171,5 @@ func (c *schedCore) residualRows() []ResidualRow {
 // node_memory_projection is no longer read).
 func (c *schedCore) needsProjection() *NeedsProjection {
 	return &NeedsProjection{Setting: config.ProjectionForced, ToolBin: c.proj.bin, ToolBuild: c.proj.build, ToolProblem: c.toolReady(),
-		Projections: c.projectionRows(), Residuals: c.residualRows(), Prewarm: c.prewarmDoc()}
+		Projections: c.projectionRows(), Residuals: c.residualRows(), Prewarm: c.prewarmDoc(), ProbeCooldowns: c.probeCooldownRows()}
 }

@@ -112,7 +112,7 @@ func (p *Pool) endLaunchLocked(l *launch, confirmed bool) {
 	delete(p.launches, l.id)
 	supervise.Point("pool.end_launch", l.id) // test hook: a panic half-way, under p.mu
 	if a := p.agents[string(l.node)]; a != nil {
-		if confirmed {
+		if confirmed && !l.probe { // a probe's end is not the node's launch ending
 			a.stopSeen, a.figsSinceStop = p.o.Clock(), 0
 		}
 		p.rebuildLocked()

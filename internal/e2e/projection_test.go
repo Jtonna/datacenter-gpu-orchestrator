@@ -3,6 +3,7 @@ package e2e
 import (
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +19,21 @@ import (
 // scripts it), two fake agents ps5-a and ps5-b, and profile split forced on
 // both with tensor_split 1:1 and needs_mib 4000.
 func projectionCluster(t *testing.T, env map[string]string, mods ...func(*fakeagent.Agent)) (*cluster, []*fakeagent.Agent) {
+	t.Helper()
+	return projectionClusterWith(t, env, splitProfile, mods...)
+}
+
+// splitProfile is projectionCluster's profile.
+const splitProfile = `  split:
+    model: split.gguf
+    ctx: 4096
+    needs_mib: 4000
+    force_nodes: [ps5-a, ps5-b]
+    tensor_split: [1, 1]
+`
+
+// projectionClusterWith is projectionCluster with these profiles.
+func projectionClusterWith(t *testing.T, env map[string]string, profiles string, mods ...func(*fakeagent.Agent)) (*cluster, []*fakeagent.Agent) {
 	t.Helper()
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
@@ -35,13 +51,7 @@ func projectionCluster(t *testing.T, env map[string]string, mods ...func(*fakeag
 		defaults: "  membership: agents\n  node_memory_projection: forced\n  fit_params_bin: \"" + strings.ReplaceAll(fake, `\`, `/`) + "\"\n",
 		args:     []string{"--programs-dir", programs},
 		env:      e,
-		profiles: `  split:
-    model: split.gguf
-    ctx: 4096
-    needs_mib: 4000
-    force_nodes: [ps5-a, ps5-b]
-    tensor_split: [1, 1]
-`,
+		profiles: profiles,
 	})
 	rpc := agenttest.Install(t, t.TempDir(), "rpc-server")
 	var agents []*fakeagent.Agent
@@ -235,5 +245,80 @@ func TestNodeMemoryProjectionPreWarm(t *testing.T) {
 	st, body := c.post("/api/plan", `{"model":"split"}`)
 	if st != 200 || !strings.Contains(body, `"state":"used"`) {
 		t.Fatalf("plan: %d %s", st, body)
+	}
+}
+
+// TestNodeMemoryProjectionByProbeWhileLoaded: agents that take probes
+// (agent contract 6.16). split is loaded on both nodes; the first request
+// of split2, forced on the same nodes, gets its projection pass at once by
+// a probe on each node, beside split's worker launches, which are still
+// running when the probes arrive. No pass launch of split2 is sent as a
+// launch.
+func TestNodeMemoryProjectionByProbeWhileLoaded(t *testing.T) {
+	probePort := freeLoopbackPort(t)
+	var mu sync.Mutex
+	atProbe := map[string]agentproto.LaunchState{}
+	profiles := splitProfile + `  split2:
+    model: split2.gguf
+    ctx: 4096
+    needs_mib: 4000
+    force_nodes: [ps5-a, ps5-b]
+    tensor_split: [1, 1]
+`
+	c, agents := projectionClusterWith(t, map[string]string{"FAKELLAMA_FIT_PRINT": "RPC0:10:100:50,RPC1:10:2000:400;Host:0:0:0",
+		"LLM_SCHEDULER_TEST_PROBE_PORT": strconv.Itoa(probePort)}, profiles,
+		func(a *fakeagent.Agent) {
+			a.Capabilities, a.ProbePort = []string{agentproto.CapProbe}, probePort
+			a.Refuse = func(req agentproto.LaunchRequest) *agentproto.LaunchRefusal {
+				if req.Label == "projection: split2.gguf" { // the node's launch when the probe arrives
+					st := a.LaunchState()
+					mu.Lock()
+					atProbe[a.Name] = st
+					mu.Unlock()
+				}
+				return nil
+			}
+		})
+	if status, body := c.chat("split", false); status != 200 {
+		t.Fatalf("chat split: %d %s", status, body)
+	}
+	for _, a := range agents {
+		if n := len(a.Probes()); n != 0 {
+			t.Fatalf("%s: %d probes for a pass on free nodes", a.Name, n)
+		}
+	}
+	if status, body := c.chat("split2", false); status != 200 {
+		t.Fatalf("chat split2: %d %s", status, body)
+	}
+	if n := c.countStarts("fit-print"); n != 2 {
+		t.Fatalf("%d llama-fit-params runs, want 2", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, a := range agents {
+		pr := a.Probes()
+		if len(pr) != 1 || pr[0].Label != "projection: split2.gguf" || pr[0].Worker == nil || pr[0].Worker.ExpectMiB != 0 || pr[0].Worker.ModelDir {
+			t.Fatalf("%s: probes %+v", a.Name, pr)
+		}
+		ls := a.Launches()
+		if len(ls) < 2 {
+			t.Fatalf("%s: launches %+v", a.Name, ls)
+		}
+		for _, l := range ls {
+			if l.Label == "projection: split2.gguf" {
+				t.Fatalf("%s: split2's pass was sent as a launch", a.Name)
+			}
+		}
+		// split's load launch (after its own pass's) was ready when the probe came
+		if st := atProbe[a.Name]; st.LaunchID != ls[1].LaunchID || st.State != agentproto.StateReady {
+			t.Fatalf("%s: the node's launch at the probe %+v, want split's load %s ready", a.Name, st, ls[1].LaunchID)
+		}
+		if st := a.ProbeState(); st.State != agentproto.StateExited {
+			t.Fatalf("%s: probe not stopped: %+v", a.Name, st)
+		}
+	}
+	pr, _ := c.jsonGet("/api/needs")["projection"].(map[string]any)
+	if rows, _ := pr["projections"].([]any); len(rows) != 2 {
+		t.Fatalf("projection %v", pr)
 	}
 }

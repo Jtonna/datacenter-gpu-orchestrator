@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
@@ -53,6 +55,10 @@ type (
 		// the release is dated from it (justReleased waits for a stop seen
 		// after the release and two readings since). Zero when unknown.
 		stopFrom time.Time
+		// probeFailed are the probed nodes whose probe failed: refused, its
+		// port not reachable, or ended before the tool ran. err then says
+		// so, and the key is not marked failed (probeFailedPass).
+		probeFailed []core.NodeID
 	}
 )
 
@@ -70,6 +76,9 @@ type WorkerStopWaiter interface {
 // stopped takes no new load: the lease of a launch (20 s, agent contract
 // 6.2) is no longer renewed, so the agent ends it by then at the latest.
 const passStopHold = 25 * time.Second
+
+// probeCooldown is how long a node whose probe failed gets no probe.
+const probeCooldown = 10 * time.Minute
 
 // passBusyWindow: within this long after a pass ended on a node, a busy
 // refusal of a launch there is the pass's launch still stopping, not a
@@ -145,27 +154,39 @@ func (c *schedCore) projectionPlacement(p *core.Profile) (core.Placement, bool) 
 	return pl, len(pl.Nodes) > 0
 }
 
-// passStandIn is pl with every node swapped, where it is busy, for a free
-// node of the same device kind: a projection is keyed by device kind, so
-// any node of the kind measures it. ok is false when a kind has no free
-// node left.
-func (c *schedCore) passStandIn(pl core.Placement) (core.Placement, bool) {
+// passStandIn is pl with every node that is busy either probed (agent
+// contract 6.16: a probe runs beside the node's load, on the probe port,
+// so the node itself is measured and nothing waits) or, where its agent
+// cannot, swapped for a free node of the same device kind: a projection is
+// keyed by device kind, so any node of the kind measures it. probes are
+// the nodes the pass probes. ok is false when a kind has no free node left.
+// A free node keeps the ordinary pass launch: the tested path, and the
+// load that follows the pass goes to the same node.
+func (c *schedCore) passStandIn(pl core.Placement) (q core.Placement, probes map[core.NodeID]bool, ok bool) {
 	used := map[core.NodeID]bool{}
 	for _, pn := range pl.Nodes {
 		if c.isFree(pn.ID) {
 			used[pn.ID] = true
 		}
 	}
-	q := pl
+	q = pl
 	q.Nodes = slices.Clone(pl.Nodes)
 	for i, pn := range pl.Nodes {
 		if c.isFree(pn.ID) {
 			continue
 		}
+		if addr, ok := c.probeAddr(pn.ID); ok {
+			if probes == nil {
+				probes = map[core.NodeID]bool{}
+			}
+			used[pn.ID], probes[pn.ID] = true, true
+			q.Nodes[i].Addr = addr
+			continue
+		}
 		n, ok := c.node(pn.ID)
 		kind := c.kindOf(pn.ID)
 		if !ok || kind == "" {
-			return core.Placement{}, false
+			return core.Placement{}, nil, false
 		}
 		found := false
 		for _, id := range c.sortedNodeIDs() {
@@ -181,10 +202,36 @@ func (c *schedCore) passStandIn(pl core.Placement) (core.Placement, bool) {
 			break
 		}
 		if !found {
-			return core.Placement{}, false
+			return core.Placement{}, nil, false
 		}
 	}
-	return q, true
+	return q, probes, true
+}
+
+// ProbeGate is implemented by a view whose nodes' agents may take a probe
+// (agent contract 6.16, the pool): the probe's rpc address on the node,
+// false when its agent does not advertise probe or is not active.
+type ProbeGate interface {
+	ProbeAddr(id core.NodeID) (string, bool)
+}
+
+// probeAddr is the address of a probe on busy node id, false when none
+// may be sent there now: not an agent node, out of the pool's hands
+// (unreachable, quarantined, paused, unplaced), its agent without the
+// capability, or a probe of another pass running or not confirmed ended.
+func (c *schedCore) probeAddr(id core.NodeID) (string, bool) {
+	n, ok := c.node(id)
+	if !ok || n.Local || !c.agents || !c.eligible(id) || n.Paused || c.unplaced[id] != "" {
+		return "", false
+	}
+	if ns := c.nodes[id]; ns != nil && (ns.probing != 0 || c.now.Before(ns.probeHold) || c.now.Before(ns.probeCool)) {
+		return "", false
+	}
+	g, ok := c.view.(ProbeGate)
+	if !ok {
+		return "", false
+	}
+	return g.ProbeAddr(id)
 }
 
 // projectionWanted is the pass input for p on pl, or why no pass runs
@@ -258,11 +305,11 @@ func (c *schedCore) projectionWaits(e *entry) bool {
 		if why != "" {
 			continue
 		}
-		q, ok := c.passStandIn(w.pl)
+		q, probes, ok := c.passStandIn(w.pl)
 		if !ok {
 			continue
 		}
-		if !slices.Equal(placementIDs(q), placementIDs(w.pl)) {
+		if len(probes) > 0 || !slices.Equal(placementIDs(q), placementIDs(w.pl)) {
 			// the stand-in's own input: its addresses, the same key
 			qin, why := c.projectionWanted(w.prof, q)
 			if why != "" || qin.key != in.key {
@@ -270,7 +317,7 @@ func (c *schedCore) projectionWaits(e *entry) bool {
 			}
 			in = qin
 		}
-		c.startPass(p, q, in)
+		c.startPassWith(p, q, in, probes)
 		return true
 	}
 	return false
@@ -278,12 +325,23 @@ func (c *schedCore) projectionWaits(e *entry) bool {
 
 // startPass marks pl's nodes and emits the pass.
 func (c *schedCore) startPass(p *core.Profile, pl core.Placement, in projInput) {
+	c.startPassWith(p, pl, in, nil)
+}
+
+// startPassWith is startPass with the nodes in probes probed (agent
+// contract 6.16): they are busy with a load, which keeps them; they are
+// marked probing only, never projecting.
+func (c *schedCore) startPassWith(p *core.Profile, pl core.Placement, in projInput, probes map[core.NodeID]bool) {
 	job := c.next()
 	ps := &projPass{job: job, profile: p.Name, in: in, started: c.now}
 	spec := WorkerLaunchSpec{IID: job, Profile: p.Name, Label: "projection: " + path.Base(p.Model)}
 	for _, pn := range pl.Nodes {
 		ps.nodes = append(ps.nodes, pn.ID)
-		c.ns(pn.ID).projecting = job
+		if probes[pn.ID] {
+			c.ns(pn.ID).probing = job
+		} else {
+			c.ns(pn.ID).projecting = job
+		}
 		if pn.Local || !c.agents {
 			continue // fleet membership: the node's rpc-server is up already
 		}
@@ -293,7 +351,7 @@ func (c *schedCore) startPass(p *core.Profile, pl core.Placement, in projInput) 
 			floor = int64(n.WatchdogFloorMiB)
 		}
 		// no expect_mib: the agent makes no fit check, and nothing is loaded
-		spec.Workers = append(spec.Workers, WorkerTarget{Node: pn.ID, Addr: pn.Addr, MinMemAvailableMiB: floor})
+		spec.Workers = append(spec.Workers, WorkerTarget{Node: pn.ID, Addr: pn.Addr, MinMemAvailableMiB: floor, Probe: probes[pn.ID]})
 	}
 	if c.proj.passes == nil {
 		c.proj.passes = map[uint64]*projPass{}
@@ -302,7 +360,7 @@ func (c *schedCore) startPass(p *core.Profile, pl core.Placement, in projInput) 
 	c.setProjState(p.Name, ProjectionRunning, "")
 	c.changed = true
 	names := c.nodeNames(ps.nodes)
-	c.log.Info("projecting node memory with llama-fit-params", "profile", p.Name, "nodes", names, "key", in.key[:12], "argv", strings.Join(in.argv, " "))
+	c.log.Info("projecting node memory with llama-fit-params", "profile", p.Name, "nodes", names, "probed", len(probes), "key", in.key[:12], "argv", strings.Join(in.argv, " "))
 	summary := fmt.Sprintf("Projecting the memory of %s on %s with llama-fit-params before its first load there.", p.Name, strings.Join(names, ", "))
 	data := map[string]any{"key": in.key, "argv": in.stored, "env": in.env}
 	if c.pre.starting { // prewarm.go
@@ -324,6 +382,16 @@ func (c *schedCore) projected(e evProjected) {
 	delete(c.proj.passes, e.job)
 	for _, id := range ps.nodes {
 		ns := c.nodes[id]
+		if ns != nil && ns.probing == e.job {
+			// a probe: the node's load and state are not touched; a probe
+			// not confirmed ended is not followed by another until its
+			// lease has run out
+			ns.probing = 0
+			if e.stopUnknown || slices.Contains(e.unstopped, id) {
+				ns.probeHold = c.now.Add(passStopHold)
+			}
+			continue
+		}
 		if ns == nil || ns.projecting != e.job {
 			continue
 		}
@@ -351,6 +419,10 @@ func (c *schedCore) projected(e evProjected) {
 	c.changed = true
 	names := c.nodeNames(ps.nodes)
 	err := e.err
+	if err != nil && len(e.probeFailed) > 0 {
+		c.probeFailedPass(ps, e)
+		return
+	}
 	var proj fitparams.Projection
 	if err == nil {
 		proj, err = fitparams.Parse(e.res.Stdout, ps.in.devices, ps.in.bytes)
@@ -417,6 +489,41 @@ func (c *schedCore) projected(e evProjected) {
 			ps.profile, strings.Join(names, ", ")), names, "", data)
 }
 
+// probeFailedPass takes a pass that failed because of a probe: not the
+// key's failure (the tool did not run, or ran against a probe that was
+// gone), so nothing is remembered for the key. The failed nodes get no
+// probe for probeCooldown; the next pass waits for a free node of their
+// kind, as without probes.
+func (c *schedCore) probeFailedPass(ps *projPass, e evProjected) {
+	reason := e.err.Error()
+	until := c.now.Add(probeCooldown)
+	failed := c.nodeNames(e.probeFailed)
+	for _, id := range e.probeFailed {
+		ns := c.ns(id)
+		ns.probeCool, ns.probeCoolWhy = until, reason
+	}
+	why := fmt.Sprintf("the probe on %s failed (%s); waiting for a free node of its kind", strings.Join(failed, ", "), reason)
+	c.setProjState(ps.profile, ProjectionNotRun, why)
+	c.log.Warn("projection probe failed; no probe is sent to the node for a while, and the pass waits for a free node of its kind",
+		"profile", ps.profile, "nodes", failed, "reason", reason, "cooldown", probeCooldown)
+	c.record(history.TProjection, history.Warn, ps.profile,
+		fmt.Sprintf("The memory projection of %s could not run: the probe on %s failed (%s). No probe is sent there for %v; the projection waits for a free node of its kind.",
+			ps.profile, strings.Join(failed, ", "), reason, probeCooldown), failed, "",
+		map[string]any{"key": ps.in.key, "reason": reason, "probe_failed": failed, "cooldown_s": int(probeCooldown.Seconds())})
+}
+
+// probeCooldownRows lists the nodes in a probe cooldown, by name.
+func (c *schedCore) probeCooldownRows() []ProbeCooldownRow {
+	out := []ProbeCooldownRow{}
+	for id, ns := range c.nodes {
+		if c.now.Before(ns.probeCool) {
+			out = append(out, ProbeCooldownRow{Node: c.nodeName(id), Until: ns.probeCool, Reason: ns.probeCoolWhy})
+		}
+	}
+	slices.SortFunc(out, func(a, b ProbeCooldownRow) int { return strings.Compare(a.Node, b.Node) })
+	return out
+}
+
 // storedFigures is a projection line as the store keeps it.
 func storedFigures(f fitparams.Figures, d *fitparams.Draft) needstore.ProjectionFigures {
 	out := needstore.ProjectionFigures{ModelMiB: f.ModelMiB, ContextMiB: f.ContextMiB, ComputeMiB: f.ComputeMiB, OutputMiB: f.OutputMiB, SelfMiB: f.SelfMiB, ScratchMiB: f.ScratchMiB}
@@ -438,17 +545,28 @@ func (c *schedCore) nodeNames(ids []core.NodeID) []string {
 // runProjection is the pass's background job: the worker launches (always
 // stopped afterwards), then the tool.
 func (s *Scheduler) runProjection(ctx context.Context, w WorkerLauncher, ef effProject) (res fitparams.Result, unstopped []core.NodeID, err error) {
-	res, unstopped, _, err = s.runProjectionAt(ctx, w, ef)
+	res, unstopped, _, _, err = s.runProjectionAt(ctx, w, ef)
 	return res, unstopped, err
 }
 
 // runProjectionAt is runProjection; stopFrom is when the stop of the pass's
 // launches began (zero when it launched none). The pool sees their end
 // (core.Node.StopSeenAt) at or after it, before the outcome is posted.
-func (s *Scheduler) runProjectionAt(ctx context.Context, w WorkerLauncher, ef effProject) (res fitparams.Result, unstopped []core.NodeID, stopFrom time.Time, err error) {
+// probeFailed are the probes (WorkerTarget.Probe) that failed: refused,
+// not reachable from here before the tool runs, or gone (exited, or no
+// longer reachable) when the tool failed; err then names them.
+func (s *Scheduler) runProjectionAt(ctx context.Context, w WorkerLauncher, ef effProject) (res fitparams.Result, unstopped []core.NodeID, stopFrom time.Time, probeFailed []core.NodeID, err error) {
 	if len(ef.spec.Workers) > 0 && w == nil {
-		return fitparams.Result{}, nil, time.Time{}, fmt.Errorf("worker launches without an agent pool")
+		return fitparams.Result{}, nil, time.Time{}, nil, fmt.Errorf("worker launches without an agent pool")
 	}
+	probes := map[core.NodeID]string{}
+	for _, wt := range ef.spec.Workers {
+		if wt.Probe {
+			probes[wt.Node] = wt.Addr
+		}
+	}
+	var exitMu sync.Mutex
+	exited := map[core.NodeID]bool{}
 	if len(ef.spec.Workers) > 0 {
 		// The launches are stopped before the outcome is posted, and the
 		// agents' report that they ended is waited for: the load follows on
@@ -460,10 +578,24 @@ func (s *Scheduler) runProjectionAt(ctx context.Context, w WorkerLauncher, ef ef
 			unstopped = stopPass(w, ef)
 		}()
 		lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+5*time.Second)
-		lr := w.Launch(lctx, ef.spec, func(WorkerReport) {})
+		lr := w.Launch(lctx, ef.spec, func(r WorkerReport) {
+			if r.Exit != nil {
+				exitMu.Lock()
+				exited[r.Node] = true
+				exitMu.Unlock()
+			}
+		})
 		cancel()
 		if lr.Reason != "" {
-			return fitparams.Result{}, nil, time.Time{}, fmt.Errorf("worker launch on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
+			if _, ok := probes[lr.Node]; ok {
+				return fitparams.Result{}, nil, time.Time{}, []core.NodeID{lr.Node}, fmt.Errorf("probe on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
+			}
+			return fitparams.Result{}, nil, time.Time{}, nil, fmt.Errorf("worker launch on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
+		}
+		// a probe's port must take a connection from here (a firewall may
+		// let the agent's port through and drop the probe's)
+		if bad, msg := s.probesDown(ctx, probes, nil); len(bad) > 0 {
+			return fitparams.Result{}, nil, time.Time{}, bad, fmt.Errorf("probe not reachable: %s", msg)
 		}
 	}
 	pr := s.opts.Projector
@@ -479,7 +611,48 @@ func (s *Scheduler) runProjectionAt(ctx context.Context, w WorkerLauncher, ef ef
 			res.TextFallback = true
 		}
 	}
-	return res, nil, time.Time{}, err
+	if err != nil && len(probes) > 0 && ctx.Err() == nil {
+		// the tool failed: a probe that ended meanwhile is the cause, not
+		// the key
+		exitMu.Lock()
+		gone := maps.Clone(exited)
+		exitMu.Unlock()
+		if bad, msg := s.probesDown(ctx, probes, gone); len(bad) > 0 {
+			return res, nil, time.Time{}, bad, fmt.Errorf("probe ended before the tool finished: %s (tool: %v)", msg, err)
+		}
+	}
+	return res, nil, time.Time{}, nil, err
+}
+
+// probesDown are the probes of probes that exited (gone) or whose address
+// takes no connection from here, by node, and a message naming them.
+func (s *Scheduler) probesDown(ctx context.Context, probes map[core.NodeID]string, gone map[core.NodeID]bool) ([]core.NodeID, string) {
+	dial := s.opts.ProbeDial
+	if dial == nil {
+		dial = func(ctx context.Context, addr string) error {
+			var d net.Dialer
+			dctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			c, err := d.DialContext(dctx, "tcp", addr)
+			if err == nil {
+				c.Close()
+			}
+			return err
+		}
+	}
+	var bad []core.NodeID
+	var msgs []string
+	for _, id := range slices.Sorted(maps.Keys(probes)) {
+		switch {
+		case gone[id]:
+			bad, msgs = append(bad, id), append(msgs, string(id)+": exited")
+		default:
+			if err := dial(ctx, probes[id]); err != nil {
+				bad, msgs = append(bad, id), append(msgs, fmt.Sprintf("%s: %s: %v", id, probes[id], err))
+			}
+		}
+	}
+	return bad, strings.Join(msgs, "; ")
 }
 
 // stopPass stops the pass's launches and returns the nodes whose launch is

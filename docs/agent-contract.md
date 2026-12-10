@@ -41,11 +41,12 @@ Each term has one meaning in this document.
 | 2049 | share (NFSv4) | `192.0.2.1` | nodes that mount the share |
 | 50060 | agent API | the node's address that reaches Potluck, and `127.0.0.1` | Potluck; local programs for `GET /status` only |
 | 50052 | `rpc-server` during a worker launch | the node's address that reaches Potluck | the host of that load (Potluck's own host in phase 4, a host node from phase 6) |
+| 50053 | `rpc-server` during a probe (6.16, release 0.1.13) | the node's address that reaches Potluck | Potluck only (its `llama-fit-params`); open only while the probe exists |
 | 50061 | `llama-server` during a host launch (phase 6, release 0.1.9) | the node's address that reaches Potluck | Potluck only: every route but `/health` wants the launch's per-launch key (6.15); open only while the host launch exists |
 | 50070 | `node_exporter` | `127.0.0.1` | the local agent only |
 | 50071 | `nvidia_gpu_exporter` (Nvidia nodes) | `127.0.0.1` | the local agent only |
 
-All ports are fixed. Ports 50060, 50070 and 50071 must be free when the agent starts; if one is taken, registration fails with a plain reason. Ports 50052 and 50061 are only checked when a launch needs them (section 6.2).
+All ports are fixed. Ports 50060, 50070 and 50071 must be free when the agent starts; if one is taken, registration fails with a plain reason. Ports 50052, 50053 and 50061 are only checked when a launch or a probe needs them (section 6.2).
 
 ## 4. Registration, identity and heartbeat
 
@@ -96,7 +97,7 @@ Sent at agent start, and again whenever Potluck answers a heartbeat with `410`.
 - `launch_id`: a launch that exists on the node at registration (the agent restarted, or Potluck did).
 - `foreign_processes`: any `rpc-server` or `llama-server` process on the node that the agent did not start, as `[{"pid", "exe"}]`. Not empty means the agent sends the registration, is refused (`foreign_process`), and starts nothing.
 - `watchdog_floor_mib` (CR-9; optional, sent from release 0.1.1): the agent's memory watchdog floor in MiB (section 6.7), for example `"watchdog_floor_mib": 1000`. Section 11.2, item 2.
-- `capabilities` (optional, sent from release 0.1.6): optional requests this agent answers, as a list of words. Missing or empty means none. Known words: `file_cache_evict` (section 6.13), sent by a Linux agent whose model source has a model folder; `host_launch` (section 6.15, from release 0.1.9), sent by an agent whose model source is not `push`; `host_device_last` (section 6.15, from release 0.1.13), sent with `host_launch`. Potluck ignores words it does not know, and never sends an optional request to an agent that does not list it.
+- `capabilities` (optional, sent from release 0.1.6): optional requests this agent answers, as a list of words. Missing or empty means none. Known words: `file_cache_evict` (section 6.13), sent by a Linux agent whose model source has a model folder; `host_launch` (section 6.15, from release 0.1.9), sent by an agent whose model source is not `push`; `host_device_last` (section 6.15, from release 0.1.13), sent with `host_launch`; `probe` (section 6.16, from release 0.1.13), sent by every agent of that release. Potluck ignores words it does not know, and never sends an optional request to an agent that does not list it.
 
 Answer `200`:
 
@@ -662,6 +663,18 @@ What Potluck does with a host launch:
 - **Memory accounting.** Learned needs of a load hosted on a node are stored under a shape of their own (the shape key gains `host=node`), so they never mix with loads hosted on Potluck's machine. The host node's reservation carries `host_overhead_mib` on top of its device share.
 - Requests in flight to a host whose instance is removed (its node lost, the host ended) are ended by Potluck: a console that loses power sends no reset.
 
+### 6.16 Probes: a short-lived worker beside the node's launch (release 0.1.13)
+
+Added in release 0.1.13, additive. Potluck sizes every llama placement from llama.cpp's projection: before the first load of a placement it runs `llama-fit-params` against an `rpc-server` on each node (its projection pass). `llama-fit-params --fit off` only reads the devices' properties over the connection; it builds no buffers and loads nothing. A probe is that `rpc-server`, taken while the node is busy with another launch, so a pass never waits for a node to be free.
+
+- **Capability.** An agent that serves probes sends the word `probe` (4.2). Potluck sends a probe only to such an agent; for any other node a pass needs the node free and uses a worker launch, as before.
+- **Routes.** The probe has the launch routes under `/probe` instead of `/launch`, with the same bodies and answers: `POST /probe` starts it (a `LaunchRequest`, 6.2), `GET /probe` is its state (6.3), `POST /probe/<launch_id>/lease` renews it (6.4), `DELETE /probe/<launch_id>[?force=1]` stops it (6.5), `GET /probe/log?since=` is its log (6.6). An agent without the word answers them `404`.
+- **What it is.** `role` must be `worker` and `worker.model_dir` false: anything else is refused with `invalid_request`. The agent starts `rpc-server` on port 50053 (3), bound as a worker is, with the request's `extra_args`. `expect_mib` is not sent: the request's `min_mem_available_mib` (the watchdog floor) and the watchdog itself (6.7) are its only memory checks.
+- **Beside a launch.** A probe is taken whatever launch the node runs (starting, ready or stopping): a launch never makes a probe `busy`, and a probe never makes a launch `busy`. At most one probe runs at a time; a second is refused `busy` with the first's `launch_id`. The usual checks apply otherwise (paused, release, port; 6.2).
+- **Its end.** The scheduler stops it after its run. It also ends by its lease (6.4) and, in any case, 120 s after it started, even when its lease is renewed: `stop_reason` and the exit's `reason` are then `lease_expired`, with a message naming the hard limit. A `POST /reset` (6.8) kills it with everything else.
+- **Not the node's launch.** The heartbeat's `role` and `launch_id`, the registration's `launch_id`, `GET /status`, the busy file (6.14) and `last_error` say nothing of a probe. Potluck does not take a probe's end as the end of the node's launch: the node's figures and its release are not touched.
+- **Firewall.** Probes need port 50053 reachable from Potluck. The setup script does not open it (the owner decides; existing nodes keep their rules): open it from Potluck's address by hand where probes are wanted. Before the tool runs, Potluck connects to each probe once; a probe that is refused, not reachable or gone before the tool finishes is not taken for a failed projection: that node gets no probe for 10 minutes (listed in `GET /api/needs` as `probe_cooldowns`), and the pass waits for a free node of its kind, as without probes.
+
 ## 7. Stats and controls
 
 ### 7.1 Stats
@@ -1078,6 +1091,7 @@ History only: this section adds nothing to the contract. Code comments cite thes
 | Cold load | The `capabilities` list in registration and `file_cache_evict`; `POST /cache/evict` (drop one model file from the node's page cache, with counts before and after). Additive: an agent without it is never asked. | 4.2, 6.13 |
 | Busy file | `/run/potluck/busy` while a launch exists, for other software on the node, and `busy`, `launches`, `busy_since` in `GET /status`. Additive. | 6.9, 6.14 |
 | Host on node | Phase 6: the capability `host_launch`; `host.expect_mib`, `host.rpc_file_load`, `host.api_key` (key file, `--api-key-file`); the host names its own device first (last with `host_device_last`, 0.1.13); read progress from `rchar`; Potluck sends a host launch only to an agent that advertises it, never picks a host by itself, and stops a console-hosted model at a restart. Additive. | 3, 4.2, 6.2, 6.15 |
+| Probe | Release 0.1.13: the capability `probe`, the `/probe` routes and port 50053; a projection pass probes a busy node whose agent advertises it instead of waiting for a free node of its kind. Additive: an agent without the word is never sent a probe, and an agent with it under an older Potluck is simply never asked. | 3, 4.2, 6.16 |
 | Host chosen at load time | Potluck side only (a 0.1.12 scheduler image): a profile without `force_nodes` with `host: node`, or with no host word while `auto_host` is on, is hosted on one of its placed nodes that can host and has room, else on Potluck's machine. The agent sees an ordinary host launch. | 6.15 |
 | Forced profiles and the input layer | Potluck side only (a later 0.1.12 scheduler image): with `auto_host` on, a profile forced to two nodes or more with no host word is hosted on one of its forced nodes the same way. A host on a shared-memory node is charged the model's input layer besides `host_overhead_mib` until measured, and its split weight is reduced by that charge when the split comes from budgets. The agent sees an ordinary host launch (its `expect_mib` carries the larger charge). | 6.15 |
 
