@@ -82,10 +82,12 @@ func newConsolesEnvNeeds(t *testing.T, upstream http.Handler, needs scheduler.Ne
 		PingInterval: 40 * time.Millisecond,
 		Requests:     usage.NewRecorder(nil),
 	}
-	sched, err := scheduler.New(cfg, scheduler.Options{
+	so := scheduler.Options{
 		View: &consolesView{ch: make(chan struct{}, 1)}, Prober: noProber{}, Launcher: e.launcher,
 		Needs: needs, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	}
+	withTestProjector(&so, cfg) // every load is projected first
+	sched, err := scheduler.New(cfg, so)
 	if err != nil {
 		t.Fatal(err)
 	}

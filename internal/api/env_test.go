@@ -187,10 +187,11 @@ func newEnv(t *testing.T, upstream http.Handler, mod ...func(*Options)) *env {
 	so := scheduler.Options{
 		View: &fakeView{ch: make(chan struct{}, 1)}, Prober: noProber{}, Launcher: e.launcher,
 		Needs: scheduler.NeedFunc(func(p *core.Profile) (scheduler.NeedInfo, error) {
-			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 20}, nil
+			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: needsMiBFile(p)}, nil
 		}),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
+	withTestProjector(&so, cfg) // every load is projected first
 	if opts.History != nil {
 		so.History = opts.History
 	}

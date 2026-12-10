@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -319,8 +320,11 @@ func (c *schedCore) projected(e evProjected) {
 		}
 		n, _ := c.node(id)
 		ns.projecting = 0
-		ns.releasedAt, ns.expectStop, ns.heldChanged = c.now, !n.Local, c.now
 		ns.passEnded = c.now
+		if !c.agents {
+			continue // fleet membership: the pass launched nothing there
+		}
+		ns.releasedAt, ns.expectStop, ns.heldChanged = c.now, !n.Local, c.now
 		if !n.Local && (e.stopUnknown || slices.Contains(e.unstopped, id)) {
 			// its launch may still be stopping: no load is sent there until
 			// the lease has run out (the agent ends the launch by then)
@@ -390,6 +394,9 @@ func (c *schedCore) nodeNames(ids []core.NodeID) []string {
 // runProjection is the pass's background job: the worker launches (always
 // stopped afterwards), then the tool.
 func (s *Scheduler) runProjection(ctx context.Context, w WorkerLauncher, ef effProject) (res fitparams.Result, unstopped []core.NodeID, err error) {
+	if len(ef.spec.Workers) > 0 && w == nil {
+		return fitparams.Result{}, nil, fmt.Errorf("worker launches without an agent pool")
+	}
 	if len(ef.spec.Workers) > 0 {
 		// The launches are stopped before the outcome is posted, and the
 		// agents' report that they ended is waited for: the load follows on
@@ -448,6 +455,30 @@ func (c *schedCore) passSettling(id core.NodeID) bool {
 	return c.passReleased(id) && c.nodes[id].expectStop && c.justReleased(id)
 }
 
+// projectionPending: pl of llama profile p has no projection yet only
+// because none has run: llama-fit-params is ready, none failed for it and
+// its input can be built. A request runs the projection before it decides;
+// a plan shows the placement with the projection still to run.
+func (c *schedCore) projectionPending(p *core.Profile, pl core.Placement) bool {
+	if p.Kind != core.KindLlama || c.toolReady() != "" {
+		return false
+	}
+	info, err := c.needAt(p, len(pl.Nodes))
+	if err != nil {
+		return false
+	}
+	row, in, why := c.projectionFor(p, pl, info.FileBytes)
+	if row != nil || why != noProjectionYet {
+		return false
+	}
+	_, failed := c.proj.failed[in.key]
+	return !failed
+}
+
+// pendingPlanText is a plan's reason for a placement whose projection has
+// not run yet.
+const pendingPlanText = "placed before llama.cpp's projection of these nodes: a request runs llama-fit-params first and starts the load only if its figures fit"
+
 // notProjectedWhy is why a llama placement is not decided yet: no
 // projection of pl is kept. Every llama fit is decided on one; the pass that
 // makes it runs when the placement's nodes are free (projectionWaits).
@@ -471,4 +502,49 @@ func (c *schedCore) notProjectedWhy(p *core.Profile, pl core.Placement) string {
 	}
 	_ = in
 	return "waiting for llama.cpp's projection of this placement: it runs before the first load there, once one node of each device kind in it is free"
+}
+
+// projectionRefused is why a load of p is refused for want of a projection:
+// the projection of the placement it would take failed (a failed key is not
+// run again until the build, the model file or the arguments change), or
+// llama-fit-params is missing. "" otherwise: a pass that has not run yet is
+// waited for.
+func (c *schedCore) projectionRefused(p *core.Profile) string {
+	if p.Kind != core.KindLlama {
+		return ""
+	}
+	pl, ok := c.projectionPlacement(p)
+	if !ok {
+		return ""
+	}
+	info, err := c.needAt(p, len(pl.Nodes))
+	if err != nil {
+		return ""
+	}
+	row, in, _ := c.projectionFor(p, pl, info.FileBytes)
+	if row != nil {
+		return ""
+	}
+	var ids []core.NodeID
+	for _, pn := range pl.Nodes {
+		ids = append(ids, pn.ID)
+	}
+	nodes := strings.Join(c.nodeNames(ids), ", ")
+	if in.key == "" {
+		if why := c.hostPlacementError(p, pl); why != "" {
+			return fmt.Sprintf("profile %s: %s", p.Name, why) // no projection (and no load) can be made
+		}
+		if _, err := c.projectionInput(p, pl, info.FileBytes); errors.As(err, new(projArgsError)) {
+			return fmt.Sprintf("profile %s: no memory projection can be made for its placement on %s: %v", p.Name, nodes, err)
+		}
+		return ""
+	}
+	if f, ok := c.proj.failed[in.key]; ok {
+		return fmt.Sprintf("profile %s: llama.cpp's memory projection of its placement on %s failed on %s (%s); it is not run again until the llama build, the model file or the profile's arguments change",
+			p.Name, nodes, dateOf(f.at), f.reason)
+	}
+	if c.proj.toolErr != "" {
+		return fmt.Sprintf("profile %s: no memory projection can be made for its placement on %s: %s", p.Name, nodes, c.proj.toolErr)
+	}
+	return ""
 }

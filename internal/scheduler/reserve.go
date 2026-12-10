@@ -197,7 +197,7 @@ type reservedShare struct {
 // placement order, with the margin each node is held to. A llama profile's
 // figure is llama.cpp's projection of pl (projshares.go: model + context +
 // compute + the node's runtime, and on the host node its Host line and
-// host_extra_mib), the fill reserve beside it, a stored peak above that
+// host_overhead_mib), the fill reserve beside it, a stored peak above that
 // counting whole. A command profile takes its needs_mib on its one node.
 // Nil when there is no projection of pl yet (or the need is unknown): no
 // llama placement is decided without one (projectionWaits runs it).
@@ -231,7 +231,7 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 		share := proj[i].share
 		if host != "" && host == pn.ID {
 			// the host process beside its device: its Host line (in share on
-			// a shared-memory node), host_extra_mib, and the counted
+			// a shared-memory node), host_overhead_mib, and the counted
 			// host-memory term (hostmem.go)
 			extra := c.hostExtraOn(pn.ID) + c.hostTermOn(p, pl, pn.ID)
 			r.Host, share = proj[i].host+extra, share+extra
@@ -695,10 +695,18 @@ func (c *schedCore) planMemory(p *core.Profile, placed *core.Placement, victims 
 	}
 	rows, ok := c.memoryRowsFor(p, pl, freed, len(victims) > 0)
 	if !ok {
-		return nil
+		if p.Kind != core.KindLlama {
+			return nil
+		}
+		// no projection of pl yet: the section says why, with no rows;
+		// the projection decides, when it has run
+		m.Projection = c.planProjection(p, pl, nil)
+		m.Note = "no per-node figures until llama.cpp has projected this placement"
+		m.Decides = false
+		return m
 	}
 	m.Nodes = rows
-	if c.projectionOn() { // projection.go: nil with the setting off
+	if p.Kind == core.KindLlama {
 		m.Projection = c.planProjection(p, pl, rows)
 		if m.Projection.State == ProjectionUsed {
 			m.Note = strings.Replace(m.Note, planNote, planNoteProjected, 1)

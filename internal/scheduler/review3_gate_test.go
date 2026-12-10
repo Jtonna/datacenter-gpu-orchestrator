@@ -38,7 +38,7 @@ func TestReview3_TN1_TheGateRecordsItsAnswer(t *testing.T) {
 	if why := h.c.reserveGate(p, in.placement, nil); why != "" || !h.c.gated.passed {
 		t.Fatalf("a fitting placement: gate %q, passed %v", why, h.c.gated.passed)
 	}
-	h.nodes(psNode("a", 2, 3000), psNode("b", 4, 3000), psNode("c", 6, 3000)) // the nodes shrink
+	h.nodes(psNode("a", 2, 2000), psNode("b", 4, 2000), psNode("c", 6, 2000)) // the nodes shrink
 	h.viewChanged()
 	if why := h.c.reserveGate(p, in.placement, nil); why == "" || h.c.gated.passed {
 		t.Fatalf("a placement that does not fit: gate %q, passed %v", why, h.c.gated.passed)

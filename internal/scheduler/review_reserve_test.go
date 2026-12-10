@@ -58,8 +58,8 @@ func TestReview_B1_PeakAtTheLoadFigureKeepsTheReserve(t *testing.T) {
 	if req.Need != placer.Measured(8000) || req.PerNodeReserveMiB != 512 {
 		t.Fatalf("request need %+v reserve %d, want 8000 + 512", req.Need, req.PerNodeReserveMiB)
 	}
-	if n := planNode(t, h, "m"); n.WillTakeMiB != 8512 || n.FillReserveMiB != 512 || n.Basis != BasisMeasured {
-		t.Fatalf("plan node %+v, want 8000 + 512 measured", n)
+	if n := planNode(t, h, "m"); n.WillTakeMiB != 8512 || n.FillReserveMiB != 512 || n.Basis != BasisProjected {
+		t.Fatalf("plan node %+v, want 8000 + 512 projected", n)
 	}
 }
 
@@ -93,29 +93,6 @@ func TestReview_B2_ConfiguredNeedAboveThePeak(t *testing.T) {
 	pl := core.Placement{Nodes: []core.PlacedNode{{ID: "a", BudgetMiB: 12400}}}
 	if got := h.c.expectShares(h.c.cfg.Profiles["m"], pl); len(got) != 1 || got[0] < 11512 {
 		t.Fatalf("expect %v, want at least 11512", got)
-	}
-}
-
-// B2: a learned total above the sum of the peaks (the peaks follow a later,
-// smaller load) is never lowered by them.
-func TestReview_B2_LearnedTotalAboveThePeakSum(t *testing.T) {
-	h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400))
-	h.cfg.Defaults.FillReserveKiBPerToken = 8
-	p := h.llama("m", 0, func(p *core.Profile) { p.Ctx = 4096 }) // fill 32 a node
-	h.needs["m"] = NeedInfo{Need: placer.Estimated(9000), FileBytes: 1 << 30}
-	h.c.putLearned(&learnedNeed{TotalMiB: 10000, key: needKeyOf(p), profile: "m", placement: []core.NodeID{"a", "b"},
-		split: []float64{0.5, 0.5}, Nodes: []learnedNode{{ID: "a", Fraction: 0.5, MiB: 4500, PeakMiB: 4600}, {ID: "b", Fraction: 0.5, MiB: 4500, PeakMiB: 4600}}})
-	h.viewChanged()
-	req, _, _ := h.c.request(p)
-	if req.Need != placer.Measured(10000) || req.PerNodeReserveMiB != 32 {
-		t.Fatalf("request need %+v reserve %d, want 10000 + 32 a node", req.Need, req.PerNodeReserveMiB)
-	}
-	pl := core.Placement{Nodes: []core.PlacedNode{{ID: "a", BudgetMiB: 12400}, {ID: "b", BudgetMiB: 12400}}}
-	shares, _ := h.c.reservedShares(p, pl)
-	for _, s := range shares {
-		if s.Total < 5000+32 {
-			t.Fatalf("share %+v, want at least 10000 / 2 + 32", s)
-		}
 	}
 }
 
@@ -258,11 +235,11 @@ func TestReview_S4_PlanFitsAgreesWithTheDecision(t *testing.T) {
 					t.Fatalf("no memory section: %+v", r)
 				}
 				starts := r.Action == PlanStart || r.Action == PlanEvict
-				if on && starts != r.Memory.Fits {
+				if starts != r.Memory.Fits {
 					t.Fatalf("plan %s (%q) but memory fits %v: %+v", r.Action, r.Reason, r.Memory.Fits, r.Memory)
 				}
-				if r.Memory.Decides != on {
-					t.Fatalf("decides %v with the rule %v", r.Memory.Decides, on)
+				if !r.Memory.Decides {
+					t.Fatal("the memory section does not decide: the rule is always on")
 				}
 				h.request("m")
 				if started := h.c.insts["m"] != nil; started != (r.Action == PlanStart) {
@@ -339,7 +316,7 @@ func TestReview_S6_APeakFollowsTheLatestNormalCycle(t *testing.T) {
 		t.Fatalf("after a normal cycle: %+v, want its peak 8700", n)
 	}
 	cycle(h, 8100, true) // below need + fill: need + fill counts
-	if n := planNode(t, h, "m"); n.WillTakeMiB != 8512 || n.Basis != BasisMeasured {
+	if n := planNode(t, h, "m"); n.WillTakeMiB != 8512 || n.Basis != BasisProjected {
 		t.Fatalf("after a low cycle: %+v, want 8512", n)
 	}
 }

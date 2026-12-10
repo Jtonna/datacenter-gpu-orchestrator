@@ -214,6 +214,7 @@ func TestAutoHostForced_MixedNodeKinds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := forcedAutoHarness(t, []string{"pc", "a"}, []int{1, 1}, func(p *core.Profile) { p.NeedsMiB = 8000 })
 			pc := laptop("pc", tt.pcFree)
+			pc.MemAvailableMiB = tt.pcFree // a discrete-GPU host is ranked by its system RAM, which must be known
 			h.view.set(pc, ps5("a", 2, tt.aFree))
 			h.viewChanged()
 			r := h.c.dryPlan("m")

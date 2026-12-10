@@ -81,6 +81,10 @@ func (c *schedCore) evalEntry(e *entry) {
 				c.checkTimeout(e)
 				return
 			}
+			if why := c.projectionRefused(p); why != "" {
+				c.answerEntry(e, err503(ReasonNoProjection, why, queueRetryAfter))
+				return
+			}
 			if err := c.forcedNeverFits(p); err != nil {
 				c.refuseNeverFits(p, err, "queue")
 				c.answerEntry(e, err)

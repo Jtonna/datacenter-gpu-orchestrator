@@ -402,6 +402,12 @@ func (c *schedCore) dryPlanOf(profile string, p *core.Profile) (r PlanReport) {
 	// The reservation gate (reserve.go) holds what the placer finds to the
 	// memory rows, as place, plan and startOnClaim do.
 	pl, gate, tried, perr := c.gatedPlace(p, req) // neverfits.go, as place
+	if perr == nil && gate != "" && c.projectionPending(p, pl) {
+		// a plan never runs the projection: it shows the nodes a request
+		// would project and, if the figures fit, load
+		r.Action, r.Reason, r.Placement, placed = PlanStart, pendingPlanText, c.placedStatus(pl), &pl
+		return r
+	}
 	if perr == nil {
 		if gate == "" && c.forcedFitWaits(p, pl) {
 			r.Action, r.Reason = PlanQueue, forcedFitWaitText(pl, c)

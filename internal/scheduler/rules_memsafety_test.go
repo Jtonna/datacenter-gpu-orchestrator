@@ -38,40 +38,6 @@ func forcedThree(t *testing.T, mode string, need, cBudget int) *harness {
 	return h
 }
 
-func TestPerNodeFit_ForcedRejectNamesTheNodeItsShareAndItsUsableFigure(t *testing.T) {
-	// 27793 MiB x 34% x 1.15 = 10868 on node c, which has only 10000 usable.
-	// The total (12400 + 12400 + 10000 = 34800) holds the need, so only the
-	// per-node check sees it.
-	h := forcedThree(t, config.ForcedFitReject, 27793, 10000)
-	e := h.failed(h.request("f"), http.StatusServiceUnavailable, ReasonForcedDoesNotFit)
-	want := "node c: expected share 10868 MiB (need 27793 MiB x 34% of the split x 1.15 skew margin) but usable 10000 MiB (shared memory, headroom kept, from fleet figures)"
-	if !strings.Contains(e.Message, want) {
-		t.Fatalf("message %q lacks %q", e.Message, want)
-	}
-	if strings.Contains(e.Message, "in total") {
-		t.Fatalf("the total fits; message %q must not complain about it", e.Message)
-	}
-	t.Logf("reject message: %s", e.Message)
-	h.wantState("f", "absent")
-	if len(h.launcher.all()) != 0 {
-		t.Fatal("a child was started")
-	}
-	if len(h.c.backoffs) != 0 || h.c.quarantined("c") {
-		t.Fatal("a refusal is not a load failure")
-	}
-}
-
-func TestPerNodeFit_ForcedWarnLogsAndStarts(t *testing.T) {
-	h := forcedThree(t, config.ForcedFitWarn, 27793, 10000)
-	w := h.request("f")
-	h.wantState("f", "starting")
-	h.pending(w)
-	r := h.mustLog("forced profile may not fit", "profile", "f")
-	if r.Level.String() != "WARN" {
-		t.Fatalf("level %v", r.Level)
-	}
-}
-
 func TestPerNodeFit_ForcedOffIsUnchanged(t *testing.T) {
 	h := forcedThree(t, config.ForcedFitOff, 27793, 10000)
 	w := h.request("f")
@@ -91,30 +57,6 @@ func TestPerNodeFit_ForcedFitsWhenEveryNodeHoldsItsShare(t *testing.T) {
 	h.pending(w)
 }
 
-func TestPerNodeFit_ForcedTwoWayRealCases(t *testing.T) {
-	for _, tc := range []struct {
-		need int
-		ok   bool
-	}{{16442, true}, {14248, true}, {21600, false}} { // 21600 x 0.5 x 1.15 = 12420 > 12400
-		h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400))
-		h.cfg.Defaults.ForcedFitCheck = config.ForcedFitReject
-		h.llama("f", 0, func(p *core.Profile) {
-			p.ForceNodes, p.TensorSplit, p.LoadTimeout = []string{"a", "b"}, []int{50, 50}, time.Hour
-		})
-		h.needs["f"] = NeedInfo{Need: placer.Measured(tc.need), FileBytes: 1 << 30}
-		w := h.request("f")
-		if tc.ok {
-			h.wantState("f", "starting")
-			h.pending(w)
-		} else {
-			e := h.failed(w, http.StatusServiceUnavailable, ReasonForcedDoesNotFit)
-			if !strings.Contains(e.Message, "expected share 12420 MiB") {
-				t.Fatalf("message %q", e.Message)
-			}
-		}
-	}
-}
-
 func TestPerNodeFit_SingleNodeTakesNoMargin(t *testing.T) {
 	h := newHarness(t).nodes(psNode("a", 2, 12400))
 	h.cfg.Defaults.ForcedFitCheck = config.ForcedFitReject
@@ -123,18 +65,6 @@ func TestPerNodeFit_SingleNodeTakesNoMargin(t *testing.T) {
 	w := h.request("f")
 	h.wantState("f", "starting")
 	h.pending(w)
-}
-
-func TestPerNodeFit_PlanReportsTheSameRefusal(t *testing.T) {
-	h := forcedThree(t, config.ForcedFitReject, 27793, 10000)
-	h.viewChanged()
-	r := h.c.dryPlan("f")
-	if r.Action != PlanReject || !strings.Contains(r.Reason, "node c: expected share 10868 MiB") {
-		t.Fatalf("plan %+v", r)
-	}
-	if r.NeedBasis != "measured, needs_mib" || r.FitNeedMiB != 27793 {
-		t.Fatalf("basis %q fit need %d", r.NeedBasis, r.FitNeedMiB)
-	}
 }
 
 func TestPerNodeFit_SplitSkewMarginIsConfigurable(t *testing.T) {
@@ -146,34 +76,6 @@ func TestPerNodeFit_SplitSkewMarginIsConfigurable(t *testing.T) {
 }
 
 // ---- A: per-node fit, automatic placements ----
-
-func TestPerNodeFit_AutoPlacementAddsANodeInsteadOfOverfillingOne(t *testing.T) {
-	h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400), psNode("c", 6, 12400), psNode("d", 8, 12400))
-	h.llama("m", 33000, func(p *core.Profile) { p.LoadTimeout = time.Hour })
-	// Three nodes hold 37200 in total, but 33000 x 1.15 = 37950 would overfill
-	// them with the skew; four nodes do.
-	w := h.request("m")
-	h.wantState("m", "starting")
-	h.pending(w)
-	if got := len(h.nodesOf("m")); got != 4 {
-		t.Fatalf("placed on %d nodes, want 4", got)
-	}
-}
-
-func TestPerNodeFit_AutoNeverPlacesAShareOverABudget(t *testing.T) {
-	h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400), psNode("c", 6, 12400))
-	h.llama("m", 33000)
-	// Only three nodes: it cannot be placed without overfilling one, so it is
-	// refused at once (the capacity check) rather than loaded.
-	e := h.failed(h.request("m"), http.StatusServiceUnavailable, ReasonDoesNotFit)
-	if e.RequiredMiB != 37950 || e.CapacityMiB != 37200 {
-		t.Fatalf("required %d capacity %d", e.RequiredMiB, e.CapacityMiB)
-	}
-	if len(h.launcher.all()) != 0 {
-		t.Fatal("a child was started")
-	}
-	t.Logf("refusal: %s", e.Message)
-}
 
 func TestPerNodeFit_AutoFourNodePlacementFitsEachNodesOwnBudget(t *testing.T) {
 	// One small node: the budgets are the weights of the split, so the small
@@ -207,49 +109,12 @@ func estHarness(t *testing.T, est int) *harness {
 	return h
 }
 
-func TestEstimateMargin_IsAddedToAnEstimate(t *testing.T) {
-	h := estHarness(t, 11400) // x 1.05 = 11970 <= 12000
-	w := h.request("m")
-	h.wantState("m", "starting")
-	h.pending(w)
-
-	h = estHarness(t, 11500) // x 1.05 = 12075 > 12000
-	e := h.failed(h.request("m"), http.StatusServiceUnavailable, ReasonDoesNotFit)
-	if e.NeedMiB != 11500 || e.RequiredMiB != 12075 {
-		t.Fatalf("need %d required %d", e.NeedMiB, e.RequiredMiB)
-	}
-
-	h = estHarness(t, 11500)
-	h.cfg.Defaults.EstimateMargin = 0 // configured away: 11500 <= 12000
-	w = h.request("m")
-	h.wantState("m", "starting")
-	h.pending(w)
-}
-
 func TestEstimateMargin_NeedsMiBIsUsedAsIs(t *testing.T) {
 	h := newHarness(t).nodes(psNode("a", 2, 12000))
 	h.llama("m", 12000) // needs_mib: no margin
 	w := h.request("m")
 	h.wantState("m", "starting")
 	h.pending(w)
-}
-
-func TestEstimateMargin_PlanAndForcedMessagesSayEstimated(t *testing.T) {
-	h := estHarness(t, 11500)
-	h.viewChanged()
-	r := h.c.dryPlan("m")
-	if r.NeedBasis != "estimated, +5% margin; the estimate is 11500 MiB" || r.NeedMiB != 11500 || r.FitNeedMiB != 12075 || r.Measured {
-		t.Fatalf("plan %+v", r)
-	}
-
-	h = newHarness(t).nodes(psNode("a", 2, 12000))
-	h.cfg.Defaults.ForcedFitCheck = config.ForcedFitReject
-	h.llama("f", 0, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.needs["f"] = NeedInfo{Need: placer.Estimated(11500), FileBytes: 1 << 30}
-	e := h.failed(h.request("f"), http.StatusServiceUnavailable, ReasonForcedDoesNotFit)
-	if want := "need 12075 MiB (estimated, +5% margin; the estimate is 11500 MiB)"; !strings.Contains(e.Message, want) {
-		t.Fatalf("message %q lacks %q", e.Message, want)
-	}
 }
 
 // ---- B: learning measured sizes ----
@@ -261,104 +126,6 @@ func setLoad(h *harness, profile string, devs ...instance.DeviceMem) {
 
 func rpcDev(addr string, model, kv, compute float64) instance.DeviceMem {
 	return instance.DeviceMem{Name: "RPC0[" + addr + "]", ModelMiB: model, KVMiB: kv, ComputeMiB: compute}
-}
-
-func TestLearned_MeasurementReplacesTheEstimate(t *testing.T) {
-	h := estHarness(t, 9000) // 9000 x 1.05 = 9450 as an estimate
-	h.request("m")
-	setLoad(h, "m", rpcDev(addrA, 11000, 500, 300)) // measured 11800
-	h.healthy("m")
-	got := h.c.learnedNeeds()["m"]
-	if got.MeasuredMiB != 11800 || got.NeedMiB != 11800 || got.Source != "measured this run" || got.EstimatedMiB != 9000 || got.ConfiguredMiB != 0 {
-		t.Fatalf("learned %+v", got)
-	}
-	// The next fit decision uses 11800, with no margin of its own.
-	h.release(h.granted(h.request("m")))
-	h.step(evUnload{profile: "m", force: true})
-	h.advance(10 * time.Second)
-	r := h.c.dryPlan("m")
-	if r.NeedMiB != 11800 || r.FitNeedMiB != 11800 || !r.Measured || !strings.HasPrefix(r.NeedBasis, "measured this run") {
-		t.Fatalf("plan %+v", r)
-	}
-	if h.c.statusDoc().LearnedNeeds["m"].MeasuredMiB != 11800 {
-		t.Fatalf("status %+v", h.c.statusDoc().LearnedNeeds)
-	}
-}
-
-func TestLearned_HigherThanConfiguredWarnsOnceAndWins(t *testing.T) {
-	h := newHarness(t).nodes(psNode("a", 2, 12400))
-	h.llama("m", 10000)
-	h.request("m")
-	setLoad(h, "m", rpcDev(addrA, 10500, 400, 300)) // 11200 > 10000
-	h.healthy("m")
-	r := h.mustLog("configured needs_mib is too low: the load measured more memory; using the measured value",
-		"profile", "m", "configured_mib", 10000, "measured_mib", 11200)
-	if r.Level.String() != "WARN" {
-		t.Fatalf("level %v", r.Level)
-	}
-	got := h.c.learnedNeeds()["m"]
-	if got.NeedMiB != 11200 || got.ConfiguredMiB != 10000 || got.Source != "measured this run" {
-		t.Fatalf("learned %+v", got)
-	}
-	// A second, higher measurement does not warn again.
-	h.step(evUnload{profile: "m", force: true})
-	h.advance(10 * time.Second)
-	h.request("m")
-	setLoad(h, "m", rpcDev(addrA, 10700, 400, 300))
-	h.healthy("m")
-	if n := len(h.logs.find("configured needs_mib is too low: the load measured more memory; using the measured value")); n != 1 {
-		t.Fatalf("warned %d times", n)
-	}
-	if h.c.learnedNeeds()["m"].NeedMiB != 11400 {
-		t.Fatalf("learned %+v", h.c.learnedNeeds()["m"])
-	}
-}
-
-func TestLearned_NeverLowersAConfiguredNeed(t *testing.T) {
-	h := newHarness(t).nodes(psNode("a", 2, 12400))
-	h.llama("m", 12000)
-	h.request("m")
-	setLoad(h, "m", rpcDev(addrA, 8000, 400, 300)) // 8700 < 12000
-	h.healthy("m")
-	if n := len(h.logs.find("configured needs_mib is too low: the load measured more memory; using the measured value")); n != 0 {
-		t.Fatalf("warned %d times", n)
-	}
-	info, _ := h.c.need(h.cfg.Profiles["m"])
-	if info.Need.MiB != 12000 || info.Source != NeedConfigured {
-		t.Fatalf("need %+v", info)
-	}
-	if st := h.c.learnedNeeds()["m"]; st.NeedMiB != 12000 || st.MeasuredMiB != 8700 || st.Source != "measured, needs_mib" {
-		t.Fatalf("learned %+v", st)
-	}
-}
-
-func TestLearned_PerNodeFiguresReplaceTheSkewForTheSameNodesAndSplit(t *testing.T) {
-	// Measured: a 5000, b 6000 (a 45/55 split). The same set and split holds
-	// exactly those figures; a different split falls back to need x fraction x skew.
-	h := newHarness(t).nodes(psNode("a", 2, 6200), psNode("b", 4, 6200))
-	h.cfg.Defaults.ForcedFitCheck = config.ForcedFitReject
-	h.llama("f", 0, func(p *core.Profile) {
-		p.ForceNodes, p.TensorSplit = []string{"a", "b"}, []int{45, 55}
-	})
-	h.needs["f"] = NeedInfo{Need: placer.Measured(11000), FileBytes: 1 << 30}
-	// Without a measurement: b share = 11000 x 55% x 1.15 = 6958 > 6200: refused.
-	h.failed(h.request("f"), http.StatusServiceUnavailable, ReasonForcedDoesNotFit)
-
-	h.cfg.Defaults.ForcedFitCheck = config.ForcedFitOff
-	h.request("f")
-	setLoad(h, "f", rpcDev(addrA, 4800, 100, 100), rpcDev(addrB, 5800, 100, 100)) // a 5000, b 6000
-	h.healthy("f")
-	h.cfg.Defaults.ForcedFitCheck = config.ForcedFitReject
-	h.step(evUnload{profile: "f", force: true})
-	h.advance(10 * time.Second)
-	h.viewChanged()
-	if r := h.c.dryPlan("f"); r.Action != PlanStart || r.Warning != "" {
-		t.Fatalf("same nodes and split: plan %+v", r)
-	}
-	h.cfg.Profiles["f"].TensorSplit = []int{30, 70} // another split: 11000 x 70% x 1.15 = 8855 > 6200
-	if r := h.c.dryPlan("f"); r.Action != PlanReject || !strings.Contains(r.Reason, "node b: expected share") {
-		t.Fatalf("other split: plan %+v", r)
-	}
 }
 
 // ---- C: memory watch during a load ----

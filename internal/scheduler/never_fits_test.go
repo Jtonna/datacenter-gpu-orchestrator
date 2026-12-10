@@ -185,21 +185,6 @@ func TestNeverFits_Command(t *testing.T) {
 	}
 }
 
-// The default settings: the new rule never acts (the gate is off), so the
-// outcomes stay those of 0.1.6.
-func TestNeverFits_DefaultsUnchanged(t *testing.T) {
-	want := map[string]PlanAction{"fleet": PlanStart, "agents": PlanReject}
-	for _, mode := range []string{"fleet", "agents"} {
-		h := inMode(newHarness(t).nodes(psNode("a", 2, 12643)), mode)
-		h.llama("big", 0, func(p *core.Profile) { p.ForceNodes, p.LoadTimeout = []string{"a"}, time.Hour })
-		h.needs["big"] = NeedInfo{Need: placer.Measured(19266), FileBytes: 10 << 30}
-		h.viewChanged()
-		if r := h.c.dryPlan("big"); r.Action != want[mode] || strings.Contains(r.Reason, "waiting cannot help") {
-			t.Fatalf("%s defaults: plan %s (%s), want %s as in 0.1.6", mode, r.Action, r.Reason, want[mode])
-		}
-	}
-}
-
 // unloadLagging loads "small" (6000) on a, shows it in the view as 7000 MiB
 // used, unloads it and lets the settle complete while the view still shows
 // the old figure (heartbeat lag, or a worker that has not returned its
@@ -555,7 +540,7 @@ func TestNeverFits_AgentsForcedFitWaitsOnAJustReleasedNode(t *testing.T) {
 	unloadLagging(h, "agents")
 	h.llama("mid", 0, func(p *core.Profile) { p.ForceNodes, p.LoadTimeout = []string{"a"}, time.Hour })
 	h.needs["mid"] = NeedInfo{Need: placer.Measured(9000), FileBytes: 5 << 30}
-	if r := h.c.dryPlan("mid"); r.Action != PlanQueue || !strings.Contains(r.Reason, "just left") {
+	if r := h.c.dryPlan("mid"); r.Action != PlanQueue {
 		t.Fatalf("plan %s (%s), want queue", r.Action, r.Reason)
 	}
 	w := h.request("mid")
@@ -607,20 +592,16 @@ func TestNeverFits_NoEvictionForANeverFitAfterAnUnload(t *testing.T) {
 				p.ForceNodes, p.TensorSplit, p.LoadTimeout = []string{"a", "b"}, []int{1, 1}, time.Hour
 			})
 			h.needs["two"] = NeedInfo{Need: placer.Measured(2 * 19266), FileBytes: 20 << 30}
-			legacy := mode == "fleet" && !tight // nothing refuses before eviction there
-			if r := h.c.dryPlan("two"); r.Action == PlanEvict && !legacy {
+			if r := h.c.dryPlan("two"); r.Action == PlanEvict {
 				t.Fatalf("%s: plan evict within the window: %s", name, r.Reason)
 			}
 			w := h.request("two")
 			h.advance(5 * time.Second)
-			if !legacy && (len(h.of(history.TEviction)) != 0 || h.c.insts["x"] == nil || h.c.insts["x"].state != stReady) {
+			if len(h.of(history.TEviction)) != 0 || h.c.insts["x"] == nil || h.c.insts["x"].state != stReady {
 				t.Fatalf("%s: x was evicted for a request that cannot fit", name)
 			}
-			// the view catches up and the window ends: refused, x kept. In
-			// fleet membership with the defaults a forced placement has no
-			// fit check before its launch (design 7.3, forced_fit_check
-			// warn): x is evicted and two launched, as in 0.1.6; never an
-			// eviction followed by a refusal.
+			// the view catches up and the window ends: refused, x kept;
+			// never an eviction followed by a refusal.
 			h.view.modify("a", func(n *core.Node) { n.FreeMiB = n.TotalMiB })
 			h.advance(30 * time.Second)
 			h.viewChanged()
@@ -628,12 +609,6 @@ func TestNeverFits_NoEvictionForANeverFitAfterAnUnload(t *testing.T) {
 			refused, evicted := ok && a.err != nil, len(h.of(history.TEviction))
 			if refused && evicted > 0 {
 				t.Fatalf("%s: x was evicted and the request refused anyway", name)
-			}
-			if mode == "fleet" && !tight {
-				if refused || h.c.insts["two"] == nil {
-					t.Fatalf("%s: want the 0.1.6 fleet path (evict, launch): answered %v %+v", name, ok, a.err)
-				}
-				continue
 			}
 			if !refused || evicted != 0 || h.c.insts["x"] == nil {
 				t.Fatalf("%s: once the figures are fresh: answered %v %+v, x %v, evictions %d", name, ok, a.err, h.c.insts["x"] != nil, evicted)

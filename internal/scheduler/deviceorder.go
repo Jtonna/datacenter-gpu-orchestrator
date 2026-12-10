@@ -38,13 +38,11 @@ import (
 // prompt-processing graph in its compute buffer (n_ubatch x n_vocab x 4 bytes,
 // about 485 MiB for qwen4 at the default ubatch of 512); the last worker no
 // longer does. So:
-//   - per-node figures a load measured in one order are not used for the
-//     other (learnedNeed.deviceOrder, needstore.Record.DeviceOrder): the
-//     first load in the new order is planned on the estimate (or a
-//     projection, whose key already holds the argv) and measures its own;
-//   - an estimated share on the host's device is raised by both, read from
-//     the model's GGUF tensor list and header (outputLayerOn); the figure
-//     reaches the agent's pre-flight check as expect_mib.
+//   - a projection's key holds the argv, so each order has its own, and
+//     the projected share on the host's device holds both;
+//   - a split from budgets keeps room for both on the host's device
+//     (outputLayerOn, read from the model's GGUF tensor list and header),
+//     so its layers and the output fit together.
 
 // DeviceOrderHostLast marks a load whose host device was named last.
 const DeviceOrderHostLast = "host_last"
@@ -241,12 +239,12 @@ func logitsMiB(p *core.Profile, vocab int64) int {
 	return int((bytes + (1 << 20) - 1) >> 20)
 }
 
-// outputLayerOn is what an estimated share of p on node id of pl is raised
-// by because the host's device is named last there: the output weights and
-// the logits buffer (logitsMiB), on that node only; 0 on every other node,
-// in the old order, or when the model cannot be read (then outputFitsHost
-// keeps the old order anyway). Measured and projected shares already hold
-// both and take nothing.
+// outputLayerOn is the room a split from budgets keeps on node id of pl
+// because the host's device is named last there: the output weights and the
+// logits buffer (logitsMiB), on that node only; 0 on every other node, in the
+// old order, or when the model cannot be read (then outputFitsHost keeps the
+// old order anyway). It shapes the split only: the projection of the load
+// holds both.
 func (c *schedCore) outputLayerOn(p *core.Profile, pl core.Placement, id core.NodeID) int {
 	if h := c.outputHostOf(p, pl); h == "" || h != id {
 		return 0
@@ -257,7 +255,7 @@ func (c *schedCore) outputLayerOn(p *core.Profile, pl core.Placement, id core.No
 	}
 	o, err := s.OutputLayer(p)
 	if err != nil {
-		c.noteOutputErr(p, err, "the host's estimated share does not count the output layer until a load measures it")
+		c.noteOutputErr(p, err, "a split from budgets keeps no room for the output layer on the host's device")
 		return 0
 	}
 	return max(o.WeightMiB, 0) + logitsMiB(p, o.Vocab)

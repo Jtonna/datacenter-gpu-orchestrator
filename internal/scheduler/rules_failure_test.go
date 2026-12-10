@@ -216,6 +216,7 @@ func TestFailure_NodeLoss_CounterResetsOnReconnect(t *testing.T) {
 func TestFailure_NodeLoss_NotCountedWhileStale(t *testing.T) {
 	h := newHarness(t).nodes(ps5("a", 2, 15000))
 	h.llama("m", 8000)
+	h.cfg.Fleet.StaleAfter = 10 * time.Second // stale before the loss time, whenever the next step runs
 	h.ready("m")
 	h.view.stale()
 	h.view.modify("a", func(n *core.Node) { n.Online = false })

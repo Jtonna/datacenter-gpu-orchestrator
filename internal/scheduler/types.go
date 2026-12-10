@@ -31,6 +31,7 @@ const (
 	ReasonPinUnusable       Reason = "chosen zone unusable"     // 409, a chosen node is lost, offline, excluded, paused, set aside or outside the pool (pin.go)
 	ReasonClientGone        Reason = "client gone"              // 499, the caller's context ended
 	ReasonInternal          Reason = "internal error"           // 500, a read-only query panicked (recovered, counted in /api/system)
+	ReasonNoProjection      Reason = "no memory projection"     // 503, llama.cpp's projection of the placement failed or the tool is missing (projpass.go)
 )
 
 // Error is the error type of every failed Acquire or Load. Status is the
@@ -558,7 +559,7 @@ type PlanReport struct {
 	HostOverheadMiB int
 	// HostOverheadSource says which figure HostOverheadMiB is:
 	// HostFromProjection (the projected Host line on a shared-memory host,
-	// plus host_extra_mib) or HostExtraFromSetting (host_extra_mib alone).
+	// plus host_overhead_mib) or HostExtraFromSetting (host_overhead_mib alone).
 	// Empty for the server.
 	HostOverheadSource string `view:"omitempty"`
 	HostProblem        string
@@ -652,7 +653,7 @@ type PlanMemoryNode struct {
 	RemainsMiB     int
 	// HostOverheadMiB is what the host process takes on the node that hosts
 	// the load beside its device buffers: its projected Host line on a
-	// shared-memory node, plus host_extra_mib (in ContextMiB and WillTakeMiB
+	// shared-memory node, plus host_overhead_mib (in ContextMiB and WillTakeMiB
 	// already); 0 on any other node.
 	HostOverheadMiB int
 	// HostMemoryMiB is the host process's checkpoints and prompt cache on

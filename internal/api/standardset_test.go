@@ -103,10 +103,12 @@ func ssEnv(t *testing.T) (*env, *cfgsvc.Service, *cfgstore.Store) {
 	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }},
 		Apply:    func(c *config.Config) { e.sched.ApplyConfig(c) },
 		OnChange: func(ev cfgsvc.ChangeEvent) { e.api.PublishConfig(ev) }})
-	sched, err := scheduler.New(cfg, scheduler.Options{
+	so := scheduler.Options{
 		View: &consolesView{ch: make(chan struct{}, 1)}, Prober: noProber{}, Launcher: e.launcher,
 		Needs: ssNeeds{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	}
+	withTestProjector(&so, cfg) // every load is projected first
+	sched, err := scheduler.New(cfg, so)
 	if err != nil {
 		t.Fatal(err)
 	}

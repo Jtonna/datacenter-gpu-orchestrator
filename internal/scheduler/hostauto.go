@@ -152,8 +152,8 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 	// gpuRoom is the tie-break; for shared-memory nodes room is the GPU room.
 	slices.SortStableFunc(cands, func(a, b hostCand) int {
 		switch {
-		case a.ramRoom > 0 || b.ramRoom > 0:
-			// at least one discrete-GPU candidate: RAM room primary
+		case a.ramRoom > 0 && b.ramRoom > 0: // both discrete-GPU; a mixed pair compares room
+			// both discrete-GPU: RAM room primary
 			ar, br := a.ramRoom, b.ramRoom
 			if ar == br {
 				return b.gpuRoom - a.gpuRoom
@@ -293,7 +293,7 @@ func (c *schedCore) extraHosts(p *core.Profile, pl core.Placement, nots []string
 	// nodes use room as before.
 	slices.SortStableFunc(extraCands, func(a, b hostCand) int {
 		switch {
-		case a.ramRoom > 0 || b.ramRoom > 0:
+		case a.ramRoom > 0 && b.ramRoom > 0: // both discrete-GPU; a mixed pair compares room
 			ar, br := a.ramRoom, b.ramRoom
 			if ar == br {
 				return b.gpuRoom - a.gpuRoom
@@ -454,7 +454,7 @@ func (c *schedCore) hostChoiceWhy(ch hostChoice) string {
 
 // hostRAMNeed is what the host process of p hosted as pl takes in system
 // RAM on a discrete-GPU host: llama.cpp's projected Host line (the lazily
-// read tensors charged host_lazy_resident_mib) and host_extra_mib. ok is
+// read tensors charged host_lazy_resident_mib) and host_overhead_mib. ok is
 // false when there is no projection of pl yet (reserveGate waits for it).
 func (c *schedCore) hostRAMNeed(p *core.Profile, pl core.Placement) (int, bool) {
 	info, err := c.need(p)

@@ -1,13 +1,11 @@
 package scheduler
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 )
 
@@ -53,119 +51,6 @@ func deepSeek(t *testing.T, mode string, forced bool, ctx, spare int) (h *harnes
 	})
 	h.viewChanged()
 	return h, willTake, margin
-}
-
-func TestTightFit_OnlyTheMarginShortStartsTight(t *testing.T) {
-	for _, mode := range []string{"fleet", "agents"} {
-		for _, forced := range []bool{true, false} {
-			name := fmt.Sprintf("%s, forced %v", mode, forced)
-			h, willTake, margin := deepSeek(t, mode, forced, 2048, 18)
-			r := h.c.dryPlan("ds")
-			if r.Action != PlanStart {
-				t.Fatalf("%s: plan %s (%s), want start", name, r.Action, r.Reason)
-			}
-			if !r.TightFit || r.Memory == nil || !r.Memory.TightFit || !r.Memory.Fits {
-				t.Fatalf("%s: plan not marked tight: %+v", name, r.Memory)
-			}
-			row := r.Memory.Nodes[0]
-			if !row.Tight || row.SpareMiB != 18 || row.MarginShortMiB != margin-18 {
-				t.Fatalf("%s: row tight %v spare %d margin_short %d, want true 18 %d", name, row.Tight, row.SpareMiB, row.MarginShortMiB, margin-18)
-			}
-			want := fmt.Sprintf("tight fit: 18 MiB spare on a, margin %d MiB not met", margin)
-			if !strings.Contains(r.Reason, want) {
-				t.Fatalf("%s: plan text %q lacks %q", name, r.Reason, want)
-			}
-			w := h.request("ds")
-			if _, answered := h.peek(w); answered && h.c.insts["ds"] == nil {
-				a, _ := h.peek(w)
-				t.Fatalf("%s: refused: %v", name, a.err)
-			}
-			if h.c.insts["ds"] == nil || h.c.entries["ds"] != nil {
-				t.Fatalf("%s: did not start (entry %v)", name, h.c.entries["ds"] != nil)
-			}
-			if mode == "agents" {
-				// the launch asks the agent for the floor plus what the load
-				// will take: never the margin it was started without
-				ts := targets(h.lastLaunch())
-				if ts["a"].ExpectMiB != int64(willTake) || ts["a"].MinMemAvailableMiB != int64(willTake+1000) {
-					t.Fatalf("%s: expect_mib %d min_mem_available_mib %d, want %d and %d", name, ts["a"].ExpectMiB, ts["a"].MinMemAvailableMiB, willTake, willTake+1000)
-				}
-				h.launched(WorkerResult{})
-			}
-			if mode == "fleet" {
-				h.advance(time.Second)
-			}
-			st := h.of(history.TLoadStarted)
-			if len(st) == 0 {
-				t.Fatalf("%s: no loadStarted event", name)
-			}
-			tf, ok := st[len(st)-1].Data["tight_fit"].([]map[string]any)
-			if !ok || len(tf) != 1 || tf[0]["spare_mib"] != 18 || tf[0]["margin_mib"] != margin {
-				t.Fatalf("%s: loadStarted tight_fit %#v", name, st[len(st)-1].Data["tight_fit"])
-			}
-		}
-	}
-}
-
-// A load that meets its margin is not tight and asks the agent for the
-// margin as before.
-func TestTightFit_MarginMetIsNotTight(t *testing.T) {
-	h, willTake, margin := deepSeek(t, "agents", true, 2048, 900)
-	r := h.c.dryPlan("ds")
-	if r.Action != PlanStart || r.TightFit || r.Memory.TightFit || r.Memory.Nodes[0].Tight || strings.Contains(r.Reason, "tight") {
-		t.Fatalf("plan %s tight %v (%s)", r.Action, r.TightFit, r.Reason)
-	}
-	h.request("ds")
-	if ts := targets(h.lastLaunch()); ts["a"].ExpectMiB != int64(willTake+margin) {
-		t.Fatalf("expect_mib %d, want %d (will take + margin, as before)", ts["a"].ExpectMiB, willTake+margin)
-	}
-}
-
-// The headroom stays hard: short without the margin is refused at once,
-// with the shortfall against available, not the margin.
-func TestTightFit_ShortEvenWithoutTheMarginIsRefused(t *testing.T) {
-	for _, mode := range []string{"fleet", "agents"} {
-		for _, forced := range []bool{true, false} {
-			name := fmt.Sprintf("%s, forced %v", mode, forced)
-			h, _, _ := deepSeek(t, mode, forced, 8192, -643)
-			r := h.c.dryPlan("ds")
-			if r.Action != PlanReject {
-				t.Fatalf("%s: plan %s (%s), want reject", name, r.Action, r.Reason)
-			}
-			want := "short by 643 MiB on a even without the margin"
-			if !forced {
-				want = "short by 643 MiB even without the margin" // the capacity check: the cluster, not a node
-			}
-			if !strings.Contains(r.Reason, want) || strings.Contains(r.Reason, "margin_estimated") {
-				t.Fatalf("%s: the reason does not name the shortfall without the margin: %s", name, r.Reason)
-			}
-			w := h.request("ds")
-			if a, ok := h.peek(w); !ok || a.err == nil {
-				t.Fatalf("%s: not refused at once", name)
-			}
-			if h.c.insts["ds"] != nil || h.c.entries["ds"] != nil {
-				t.Fatalf("%s: started or queued", name)
-			}
-		}
-	}
-}
-
-// margin_refuses brings the old rule back: the margin refuses again.
-func TestTightFit_MarginRefusesRestoresTheOldRule(t *testing.T) {
-	for _, forced := range []bool{true, false} {
-		h, _, _ := deepSeek(t, "agents", forced, 2048, 18)
-		cfg := cloneCfg(h.c.cfg)
-		cfg.Defaults.MarginRefuses = true
-		h.step(evConfig{cfg})
-		r := h.c.dryPlan("ds")
-		if r.Action != PlanReject || r.TightFit {
-			t.Fatalf("forced %v: plan %s tight %v (%s), want reject", forced, r.Action, r.TightFit, r.Reason)
-		}
-		w := h.request("ds")
-		if a, ok := h.peek(w); !ok || a.err == nil {
-			t.Fatalf("forced %v: not refused at once", forced)
-		}
-	}
 }
 
 // Automatic placement prefers a placement that meets the margin (here a

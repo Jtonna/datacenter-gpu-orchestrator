@@ -163,7 +163,7 @@ func TestHost_TheSchedulersMachineCannotBeADevice(t *testing.T) {
 	h.nodes(ps5("a", 2, 15000), hostNode(7000))
 	h.cfg.Profiles["m"].ForceNodes = []string{"a", "host-1"}
 	w := h.request("m")
-	e := h.failed(w, 502, ReasonLoadFailed)
+	e := h.failed(w, 503, ReasonNoProjection)
 	if !strings.Contains(e.Message, "scheduler's machine") {
 		t.Fatal(e.Message)
 	}
@@ -309,6 +309,7 @@ func TestHost_NeedShapeIsSeparate(t *testing.T) {
 // The reservation on the host node carries host_overhead_mib.
 func TestHost_ReservationCarriesTheHostProcess(t *testing.T) {
 	h := hostHarness(t)
+	h.viewChanged() // the nodes' device kinds
 	p := h.cfg.Profiles["m"]
 	pl := core.Placement{Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}}}
 	withHost := h.c.expectShares(p, pl)

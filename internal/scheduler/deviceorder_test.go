@@ -164,30 +164,6 @@ func TestDeviceOrder_UbatchOf(t *testing.T) {
 	}
 }
 
-// The expect_mib a host on a node is sent (the agent's would_not_fit check
-// and the shared-memory floor) carries the output layer and the logits.
-func TestDeviceOrder_HostExpectMiBCarriesTheOutput(t *testing.T) {
-	sent := func(last bool) (int64, int64) {
-		h := hostHarness(t)
-		if last {
-			h.c.view = deviceLastView{fakeView: h.view}
-		}
-		h.c.needs = outputSizer{NeedProvider: h.c.needs, out: qwen4Output}
-		h.request("m")
-		h.workersUp()
-		hs := h.lastHost()
-		if hs.HostDeviceLast != last {
-			t.Fatalf("HostDeviceLast %v", hs.HostDeviceLast)
-		}
-		return hs.ExpectMiB, hs.MinMemAvailableMiB
-	}
-	e0, m0 := sent(false)
-	e1, m1 := sent(true)
-	if e1-e0 < 420+qwen4Logits || m1-m0 < 420+qwen4Logits {
-		t.Fatalf("expect_mib %d -> %d, min MemAvailable %d -> %d", e0, e1, m0, m1)
-	}
-}
-
 // llama.cpp puts the output layer on the host's device only when its split
 // share is above 1/(n_layer+1); a smaller share keeps the old order, and the
 // load is recorded as the old order and charged nothing extra.
@@ -282,9 +258,10 @@ func TestDeviceOrder_ServerHostedLocalDevice(t *testing.T) {
 	}
 }
 
-// A projection with the local device named last: the tool prints the
-// devices in --device order, the stored row is in placement order.
-func TestDeviceOrder_ProjectionIsStoredInPlacementOrder(t *testing.T) {
+// A projection with the local device named last: the row is stored in
+// --device order (it serves any node set of these kinds), each line naming
+// the node it was made on.
+func TestDeviceOrder_ProjectionIsStoredInDeviceOrder(t *testing.T) {
 	h := newHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000))
 	h.cfg.Defaults.Membership = config.MembershipAgents
 	h.cfg.Defaults.WorkerProbeInterval = 0
@@ -293,6 +270,7 @@ func TestDeviceOrder_ProjectionIsStoredInPlacementOrder(t *testing.T) {
 	h.c.build.LocalDevice = "CUDA0"
 	h.c.llamaBuild, h.c.servedBuild = projBuild, projBuild
 	h.c.proj.bin, h.c.proj.build = "llama-fit-params", projBuild
+	h.c.proj.oracle = nil
 	h.llama("loop", 0, func(p *core.Profile) {
 		p.ForceNodes, p.TensorSplit, p.TTL = []string{"host-1", "a"}, []int{1, 3}, ptrDur(0)
 	})
@@ -313,7 +291,7 @@ func TestDeviceOrder_ProjectionIsStoredInPlacementOrder(t *testing.T) {
 	}
 	for _, row := range h.c.proj.rows {
 		d := row.Doc.Devices
-		if len(d) != 2 || d[0].Node != "host-1" || d[0].ModelMiB != 2684 || d[0].Name != "CUDA0" || d[1].Node != "a" || d[1].ModelMiB != 10000 {
+		if len(d) != 2 || d[0].Node != "a" || d[0].ModelMiB != 10000 || d[0].Name != "RPC0" || d[1].Node != "host-1" || d[1].ModelMiB != 2684 || d[1].Name != "CUDA0" {
 			t.Fatalf("stored devices %+v", d)
 		}
 	}

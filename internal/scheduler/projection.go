@@ -232,7 +232,7 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 		in.order = instance.DeviceOrder(*p, pl, c.build)
 	}
 	if err != nil {
-		return projInput{}, err
+		return projInput{}, projArgsError{err}
 	}
 	if len(in.order) != len(pl.Nodes) {
 		return projInput{}, fmt.Errorf("the device order does not cover the placement")
@@ -268,6 +268,13 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 	in.key, in.keyDoc = hex.EncodeToString(sum[:]), doc
 	return in, nil
 }
+
+// projArgsError is a placement whose load arguments cannot be built: no
+// projection (and no load) can ever be made of it, unlike a node that has
+// not reported its device kind yet.
+type projArgsError struct{ err error }
+
+func (e projArgsError) Error() string { return e.err.Error() }
 
 // projectionFileLoadEnv is the host child's LLAMA_RPC_FILE_LOAD for a load
 // with agent workers on pl (rpcFileLoadEnv), which the tool gets too.

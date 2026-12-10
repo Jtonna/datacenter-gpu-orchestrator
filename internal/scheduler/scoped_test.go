@@ -295,7 +295,9 @@ func TestScoped_LifetimeEndsWithItsInstance(t *testing.T) {
 		t.Fatal("the need of a forgotten scoped name is kept")
 	}
 	h.failed(h.request("m@r"), http.StatusNotFound, ReasonUnknownModel)
-	// the same name with other settings is a new scoped profile now
+	// the same name with other settings is a new scoped profile now (its
+	// ctx drops the production needs_mib; the test's projection is 8000)
+	h.needs["m@r"] = NeedInfo{Need: placer.Measured(8000), FileBytes: 1 << 30}
 	h.scopedLoad(ScopedLoad{Model: "m", Scope: "r", Nodes: []string{"d"}, Ctx: ptrInt(8192)})
 	h.healthy("m@r")
 	h.wantNodes("m@r", "d")
@@ -447,26 +449,5 @@ func TestScoped_WrittenNeedOnlyAtTheProductionShape(t *testing.T) {
 	}
 	if h.c.cfg.Profiles["tiny"].NeedsMiB != 700 {
 		t.Fatal("production changed")
-	}
-}
-
-// A measured need of the production shape is used by a scoped copy at that
-// shape only; a copy with a raised ctx does not plan with it.
-func TestScoped_MeasuredNeedOnlyAtTheProductionShape(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	p := h.llama("mm", 0, func(p *core.Profile) { p.Ctx = 2048 })
-	h.needs["mm"] = NeedInfo{Need: placer.Estimated(1500), FileBytes: 1 << 30}
-	h.viewChanged()
-	h.c.putLearned(&learnedNeed{TotalMiB: 3100, key: needKeyOf(p), profile: "mm", devices: 1, at: h.c.now})
-	same := mustScoped(t, h, ScopedLoad{Model: "mm", Scope: "m0", Nodes: []string{"b"}})
-	h.needs["mm@m0"] = h.needs["mm"]
-	if r := h.c.scopedPlan(same); r.NeedMiB != 3100 || !r.Measured {
-		t.Fatalf("production shape: %+v", r)
-	}
-	big := mustScoped(t, h, ScopedLoad{Model: "mm", Scope: "m1", Nodes: []string{"b"}, Ctx: ptrInt(8192)})
-	h.needs["mm@m1"] = NeedInfo{Need: placer.Estimated(2600), FileBytes: 1 << 30}
-	r := h.c.scopedPlan(big)
-	if r.NeedMiB == 3100 || (r.Measured && !strings.Contains(r.NeedBasis, "derived")) {
-		t.Fatalf("raised ctx planned with production's measurement: %+v", r)
 	}
 }

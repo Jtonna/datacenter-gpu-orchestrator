@@ -9,18 +9,13 @@ import (
 )
 
 // planProjection is the plan's projection section for p on pl, whose memory
-// rows are rows (only with node_memory_projection on).
+// rows are rows (none when there is no projection of pl yet).
 func (c *schedCore) planProjection(p *core.Profile, pl core.Placement, rows []PlanMemoryNode) *PlanProjection {
-	for _, r := range rows {
-		if r.Basis == BasisMeasured {
-			return &PlanProjection{State: ProjectionNone, Reason: "per-node figures measured by a load on this node set and split are used; they rank above a projection"}
-		}
-	}
 	if ps := c.passOf(p.Name); ps != nil {
-		return &PlanProjection{State: ProjectionRunning, Reason: "llama-fit-params runs on these nodes now; the load is planned with its outcome"}
+		return &PlanProjection{State: ProjectionRunning, Reason: "llama-fit-params runs on nodes of these device kinds now; the load is planned with its outcome"}
 	}
 	if why := c.projectionScope(p, pl); why != "" {
-		return &PlanProjection{State: ProjectionNone, Reason: why + "; the per-node figures are estimated from the split fraction, as without the setting"}
+		return &PlanProjection{State: ProjectionNone, Reason: why}
 	}
 	var bytes int64
 	if info, err := c.needAt(p, len(pl.Nodes)); err == nil {
@@ -30,34 +25,30 @@ func (c *schedCore) planProjection(p *core.Profile, pl core.Placement, rows []Pl
 	if row != nil {
 		pp := &PlanProjection{State: ProjectionUsed, MeasuredAt: row.Doc.MeasuredAt, LlamaBuild: row.Doc.LlamaBuild, ToolMS: row.Doc.ToolMS,
 			HostModelMiB: row.Doc.Host.ModelMiB}
-		if !slices.ContainsFunc(rows, func(r PlanMemoryNode) bool { return r.Basis == BasisProjected }) {
-			// a stored peak or a measured need ranks above it on every node
-			pp.State, pp.Reason = ProjectionNone, "a projection is kept for this node set and split, but measured figures rank above it here"
+		if len(rows) > 0 && !slices.ContainsFunc(rows, func(r PlanMemoryNode) bool { return r.Basis == BasisProjected }) {
+			pp.Reason = "a stored peak above the projection counts on every node"
 		}
 		return pp
 	}
 	if in.key != "" {
 		if f, ok := c.proj.failed[in.key]; ok {
-			return &PlanProjection{State: ProjectionFailed, Reason: f.reason + "; the per-node figures are estimated from the split fraction", MeasuredAt: f.at}
-		}
-		if c.proj.rows[in.key] != nil {
-			return &PlanProjection{State: ProjectionUntrusted, Reason: why + "; the per-node figures are estimated from the split fraction"}
+			return &PlanProjection{State: ProjectionFailed, Reason: f.reason + "; the load is refused until the llama build, the model file or the arguments change", MeasuredAt: f.at}
 		}
 	}
 	if tw := c.toolReady(); tw != "" {
-		return &PlanProjection{State: ProjectionNone, Reason: tw + "; the per-node figures are estimated from the split fraction"}
+		return &PlanProjection{State: ProjectionNone, Reason: tw + "; no load is decided without a projection"}
 	}
 	if bytes <= 0 {
-		return &PlanProjection{State: ProjectionNone, Reason: "the model file's size is not known; the per-node figures are estimated from the split fraction"}
+		return &PlanProjection{State: ProjectionNone, Reason: "the model file's size is not known; no load is decided without a projection"}
 	}
-	if why == "" || strings.HasPrefix(why, "no projection") {
+	if why == "" || why == noProjectionYet {
 		// A plan never runs the pass (it only reads); say that the first
-		// request does, and that this plan is not the one that request gets.
-		return &PlanProjection{State: ProjectionNotRun, Reason: "no projection for this node set and split yet. This plan does not run it: " +
-			"the first request for the profile runs it before loading, once every node of the set is free (it never stops a load for that). " +
-			"The per-node figures here are estimated from the split fraction; the plan after the projection, which may differ, cannot be known until it has run"}
+		// request does.
+		return &PlanProjection{State: ProjectionNotRun, Reason: "no projection for these device kinds and split yet. This plan does not run it: " +
+			"the first request for the profile runs it before loading, once a node of each device kind is free (it never stops a load for that). " +
+			"The fit cannot be known until it has run"}
 	}
-	return &PlanProjection{State: ProjectionNotRun, Reason: why + "; until then the per-node figures are estimated from the split fraction"}
+	return &PlanProjection{State: ProjectionNotRun, Reason: why + "; no load is decided without a projection"}
 }
 
 // ProjectionRow is one kept projection, for GET /api/needs.

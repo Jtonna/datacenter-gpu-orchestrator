@@ -30,7 +30,7 @@ func offHarness(t *testing.T, localExcluded bool, pcFree int) *offHarnessSetup {
 		ps5("a", 2, 15000), // placed console
 		ps5("b", 4, 15000), // placed console
 		core.Node{ID: "pc", Hostname: "pc", Online: true, Addr: "192.0.2.10:50052",
-			TotalMiB: 46000, FreeMiB: pcFree, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11}, // free PC
+			TotalMiB: 46000, FreeMiB: pcFree, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11, MemAvailableMiB: 30000}, // free PC
 	)
 
 	h.llama("m", 8000, func(p *core.Profile) {
@@ -237,9 +237,9 @@ func TestHostOff_MultiplePCs_MostRoomWins(t *testing.T) {
 		ps5("a", 2, 15000),
 		ps5("b", 4, 15000),
 		core.Node{ID: "pc1", Hostname: "pc1", Online: true, Addr: "192.0.2.10:50052",
-			TotalMiB: 46000, FreeMiB: 45000, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11},
+			TotalMiB: 46000, FreeMiB: 45000, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11, MemAvailableMiB: 30000},
 		core.Node{ID: "pc2", Hostname: "pc2", Online: true, Addr: "192.0.2.11:50052",
-			TotalMiB: 64000, FreeMiB: 60000, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11},
+			TotalMiB: 64000, FreeMiB: 60000, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11, MemAvailableMiB: 30000},
 	)
 
 	h.llama("m", 8000, func(p *core.Profile) {
@@ -463,7 +463,7 @@ func TestHostOff_IgnoreBusyExtraNode(t *testing.T) {
 		ps5("a", 2, 15000),
 		ps5("b", 4, 15000),
 		core.Node{ID: "busy", Hostname: "busy", Online: true, Addr: "192.0.2.10:50052",
-			TotalMiB: 46000, FreeMiB: 45000, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11},
+			TotalMiB: 46000, FreeMiB: 45000, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11, MemAvailableMiB: 30000},
 	)
 	// Mark busy node as having a running instance
 	h.c.insts["other-model"] = &inst{
@@ -520,7 +520,7 @@ func TestHostOff_QWen4Scenario(t *testing.T) {
 		ps5("console1", 2, 15000),
 		ps5("console2", 4, 15000),
 		core.Node{ID: "pc-a", Hostname: "pc-a", Online: true, Addr: "192.0.2.10:50052",
-			TotalMiB: 46000, FreeMiB: 45000, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11},
+			TotalMiB: 46000, FreeMiB: 45000, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11, MemAvailableMiB: 30000},
 		core.Node{ID: "pc-b", Hostname: "pc-b", Online: true, Addr: "192.0.2.11:50052",
 			TotalMiB: 14000, FreeMiB: 13000, Priority: 1, HeadroomMiB: 1000, SharedMemory: true, LinkMBs: 11},
 	)
@@ -707,7 +707,8 @@ func TestHostOff_DiscreteGPURAMCharging(t *testing.T) {
 	}
 }
 
-// Test: pc-b alone with 13 GB RAM cannot host (needs 11260 + 4096 = 15356 MiB).
+// Test: pc-b alone with 13 GB RAM cannot host: the projected host buffers
+// (11260 MiB), host_overhead_mib and the host reserve are above it.
 func TestHostOff_DiscreteGPUTooLittleRAM(t *testing.T) {
 	t.Helper()
 	h := newHarness(t)
@@ -730,7 +731,14 @@ func TestHostOff_DiscreteGPUTooLittleRAM(t *testing.T) {
 		p.Model, p.TTL = "qwen4-35b", ptrDur(0)
 	})
 
-	h.c.needs = qwen4InputSizer{mib: 11260}
+	// llama.cpp projects 11260 MiB of host buffers (the input layer)
+	h.c.proj.oracle = func(p *core.Profile, pl core.Placement, in projInput) *projRow {
+		row := needOracle(h.c, p, pl, in)
+		if row != nil {
+			row.Doc.Host.ModelMiB = 11260
+		}
+		return row
+	}
 
 	v := hostGateView{fakeView: h.view, no: map[core.NodeID]string{
 		"console1": "no host_launch",
@@ -748,7 +756,7 @@ func TestHostOff_DiscreteGPUTooLittleRAM(t *testing.T) {
 	}
 	ch := h.c.chooseHost(p, pl, false)
 
-	// pc-b cannot host: 13000 < 15356 (needs RAM for input layer + reserve)
+	// pc-b cannot host: 13000 < 11260 + 1024 + the reserve
 	if ch.node != "" {
 		t.Fatalf("expected no host (refusal), got %s (why: %s)", ch.node, ch.why)
 	}

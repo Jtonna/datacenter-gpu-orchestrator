@@ -12,19 +12,23 @@ import (
 // "Second pass"): each finding's failing case as a test.
 
 // skewedFleet is the SB2 probe: two PS5s with a 9600 budget each, profile m
-// forced over a and b at 1:1 with a stored split of a/b MiB, a margin of
-// 300 on a measured need and no fill reserve; each pre-flight reports
-// preflightFree.
+// forced over a and b at 1:1 that llama.cpp projects at a and b MiB, a
+// margin of 300 and no fill reserve; each pre-flight reports preflightFree.
 func skewedFleet(t *testing.T, a, b, preflightFree int) *harness {
 	h := newHarness(t).nodes(psNode("a", 2, 9600), psNode("b", 4, 9600))
 	d := &h.cfg.Defaults
 	d.PlacementUsesReserved, d.MarginMeasuredMiB = true, 300
-	p := h.llama("m", 0, func(p *core.Profile) {
+	h.llama("m", 0, func(p *core.Profile) {
 		p.ForceNodes, p.TensorSplit, p.LoadTimeout = []string{"a", "b"}, []int{1, 1}, time.Hour
 	})
 	h.needs["m"] = NeedInfo{Need: placer.Estimated(a + b), FileBytes: 1 << 30}
-	h.c.putLearned(&learnedNeed{TotalMiB: a + b, key: needKeyOf(p), profile: "m", placement: []core.NodeID{"a", "b"},
-		split: []float64{0.5, 0.5}, Nodes: []learnedNode{{ID: "a", Fraction: 0.5, MiB: a}, {ID: "b", Fraction: 0.5, MiB: b}}})
+	h.c.proj.oracle = func(p *core.Profile, pl core.Placement, in projInput) *projRow {
+		row := needOracle(h.c, p, pl, in)
+		if row != nil && len(row.Doc.Devices) == 2 {
+			row.Doc.Devices[0].ModelMiB, row.Doc.Devices[1].ModelMiB = a, b
+		}
+		return row
+	}
 	if preflightFree > 0 {
 		h.prober.free["192.0.2.2:50052"] = preflightFree
 		h.prober.free["192.0.2.4:50052"] = preflightFree

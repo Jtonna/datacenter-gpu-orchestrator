@@ -20,13 +20,13 @@ func targets(l effLaunchWorkers) map[core.NodeID]WorkerTarget {
 
 // CR-9, 1a: every worker launch carries the node's share of the need. The
 // harness profile needs 8000 MiB, split 1:1 over a (shared memory) and b
-// (dedicated): a's share takes the split skew margin, as the fit rules do.
+// (dedicated): each takes its projected half (the runtime is 0 here).
 func TestAgents_LaunchCarriesTheNodesShareAsExpectMiB(t *testing.T) {
 	h := agentsHarness(t)
 	h.request("m")
 	ts := targets(h.lastLaunch())
-	if ts["a"].ExpectMiB != 4600 || ts["b"].ExpectMiB != 4000 {
-		t.Fatalf("expect_mib a %d b %d, want 4600 and 4000", ts["a"].ExpectMiB, ts["b"].ExpectMiB)
+	if ts["a"].ExpectMiB != 4000 || ts["b"].ExpectMiB != 4000 {
+		t.Fatalf("expect_mib a %d b %d, want 4000 and 4000", ts["a"].ExpectMiB, ts["b"].ExpectMiB)
 	}
 
 	// A single node is expected to take the whole need.
@@ -99,8 +99,8 @@ func TestAgents_ForcedPlacementThatWouldNotFitIsRefusedWhenPlaced(t *testing.T) 
 		free       int
 		parts      []string
 	}{
-		{"shared memory", "a", 4599, []string{"a", "4600", "4599", "watchdog floor"}},
-		{"dedicated memory", "b", 3999, []string{"b", "4000", "3999"}},
+		{"shared memory", "a", 4599, []string{"node a", "4000", "3599 MiB available (headroom kept)"}},
+		{"dedicated memory", "b", 3999, []string{"node b", "4000", "3799 MiB available (headroom kept)"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := agentsHarness(t) // forced_fit_check is off
@@ -124,8 +124,8 @@ func TestAgents_ForcedPlacementThatWouldNotFitIsRefusedWhenPlaced(t *testing.T) 
 	}
 	// Exactly the usable memory is placed.
 	h := agentsHarness(t)
-	h.view.modify("a", func(n *core.Node) { n.FreeMiB = 4600 })
-	h.view.modify("b", func(n *core.Node) { n.FreeMiB = 4000 })
+	h.view.modify("a", func(n *core.Node) { n.FreeMiB = 4000 + 1000 + h.cfg.Defaults.MarginMeasuredMiB }) // headroom 1000, the shared-memory margin
+	h.view.modify("b", func(n *core.Node) { n.FreeMiB = 4000 + 200 })                                     // headroom 200, no margin
 	h.viewChanged()
 	h.request("m")
 	if len(h.wlaunches) != 1 {

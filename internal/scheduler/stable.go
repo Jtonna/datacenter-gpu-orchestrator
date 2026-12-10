@@ -74,7 +74,7 @@ func (c *schedCore) measuredFor(id core.NodeID, p *core.Profile) bool {
 
 // hostReadingFor: p is hosted on node id and its host figure there is
 // measured. The per-shape host overheads are gone (the placer rewrite): a
-// host is charged its projection plus host_extra_mib.
+// host is charged its projection plus host_overhead_mib.
 func (c *schedCore) hostReadingFor(core.NodeID, *core.Profile) bool { return false }
 
 // candidate is placer.FromNode with what the stable order needs. steady

@@ -87,10 +87,10 @@ func TestFitFirst_AgentsRefusedBeforeEviction(t *testing.T) {
 	h.granted(h.request("qwen"))
 }
 
-// 2: dev needs 12500 MiB, which fits a once qwen is gone (13000 MiB): qwen is
+// 2: dev needs 11500 MiB, which fits a once qwen is gone (13000 MiB, 12000 after the headroom): qwen is
 // evicted, a settles, the check on the real figures passes and dev starts.
 func TestFitFirst_AgentsFitsOnlyAfterEvictionStillEvicts(t *testing.T) {
-	h := fitFirstAgents(t, 12500)
+	h := fitFirstAgents(t, 11500)
 	h.autoExit = false
 	w := h.request("dev")
 	h.wantState("qwen", "stopping")
@@ -113,7 +113,7 @@ func TestFitFirst_AgentsFitsOnlyAfterEvictionStillEvicts(t *testing.T) {
 // gives back less than qwen was expected to hold, so dev is refused after the
 // eviction, on the real figures, as before.
 func TestFitFirst_AgentsCheckAfterEvictionStays(t *testing.T) {
-	h := fitFirstAgents(t, 12500)
+	h := fitFirstAgents(t, 11500)
 	h.autoExit = false
 	w := h.request("dev")
 	h.wantState("qwen", "stopping")
@@ -127,7 +127,7 @@ func TestFitFirst_AgentsCheckAfterEvictionStays(t *testing.T) {
 	h.advance(30 * time.Second)
 	h.viewChanged()
 	e := h.failed(w, http.StatusServiceUnavailable, ReasonForcedDoesNotFit)
-	if strings.Contains(e.Message, "even with nothing loaded") || !strings.Contains(e.Message, "12000") {
+	if strings.Contains(e.Message, "even with nothing loaded") || !strings.Contains(e.Message, "would take 11500 MiB") {
 		t.Fatalf("message %q", e.Message)
 	}
 }
@@ -238,28 +238,9 @@ func TestFitFirst_FleetRejectUsesTheEmptyPreflightFigure(t *testing.T) {
 	}
 }
 
-// 4: with forced_fit_check warn (or off) the fleet path is unchanged: qwen is
-// evicted and dev starts (the warning comes at the pre-flight, as before).
-func TestFitFirst_FleetWarnAndOffUnchanged(t *testing.T) {
-	for _, mode := range []string{config.ForcedFitWarn, config.ForcedFitOff} {
-		t.Run(mode, func(t *testing.T) {
-			h := fitFirstFleet(t, mode, 14691)
-			w := h.request("dev")
-			h.wantState("qwen", "absent") // stopped at once (idle), auto exit
-			h.view.modify("a", func(n *core.Node) { n.FreeMiB = 13000 })
-			h.advance(3 * time.Second) // settle
-			h.wantState("dev", "starting")
-			h.pending(w)
-			if n := len(h.logs.find("forced profile may not fit")); (mode == config.ForcedFitWarn) != (n > 0) {
-				t.Fatalf("%s: %d warnings", mode, n)
-			}
-		})
-	}
-}
-
 // 4: reject mode, dev fits once qwen is gone: evicted and started as before.
 func TestFitFirst_FleetRejectFitsAfterEviction(t *testing.T) {
-	h := fitFirstFleet(t, config.ForcedFitReject, 12500)
+	h := fitFirstFleet(t, config.ForcedFitReject, 11500)
 	w := h.request("dev")
 	h.wantState("qwen", "absent")
 	h.view.modify("a", func(n *core.Node) { n.FreeMiB = 13000 })

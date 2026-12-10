@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
 )
@@ -14,11 +13,16 @@ import (
 func TestProjectionPlan_StatesAndRows(t *testing.T) {
 	h := loopTight(t)
 	rep := h.c.dryPlan("loop")
-	if rep.Memory.Projection == nil || rep.Memory.Projection.State != ProjectionNotRun ||
+	if rep.Memory == nil || rep.Memory.Projection == nil || rep.Memory.Projection.State != ProjectionNotRun || len(rep.Memory.Nodes) != 0 ||
 		!strings.Contains(rep.Memory.Projection.Reason, "This plan does not run it: the first request for the profile runs it") ||
-		!strings.Contains(rep.Memory.Projection.Reason, "once every node of the set is free") ||
+		!strings.Contains(rep.Memory.Projection.Reason, "once a node of each device kind is free") ||
 		!strings.Contains(rep.Memory.Projection.Reason, "cannot be known until it has run") {
 		t.Fatalf("before: %+v", rep.Memory.Projection)
+	}
+	// the plan shows the nodes a request would project, and that the
+	// projection decides, not this section
+	if rep.Action != PlanStart || rep.Reason != pendingPlanText || len(rep.Placement) != 2 || rep.Memory.Decides {
+		t.Fatalf("before: plan %s %q %v decides %v", rep.Action, rep.Reason, rep.Placement, rep.Memory.Decides)
 	}
 	h.c.putProjection(h.keyedRow("loop", loopFits))
 	rep = h.c.dryPlan("loop")
@@ -47,21 +51,14 @@ type fitParamsErr struct{ s string }
 
 func (e *fitParamsErr) Error() string { return e.s }
 
-// Out of scope placements say why in the plan (decision 6 for a host on a
-// node), and the setting off leaves the section out.
-func TestProjectionPlan_OutOfScopeAndOff(t *testing.T) {
+// A host on a node is projected like any placement: the plan says no
+// projection has run for it yet.
+func TestProjectionPlan_HostOnANode(t *testing.T) {
 	h := loopTight(t)
 	h.cfg.Profiles["loop"].Host = core.HostNode
 	pp := h.c.dryPlan("loop").Memory.Projection
-	if pp == nil || pp.State != ProjectionNone || !strings.Contains(pp.Reason, "node") {
+	if pp == nil || pp.State != ProjectionNotRun {
 		t.Fatalf("host on a node: %+v", pp)
-	}
-	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionOff
-	if pp := h.c.dryPlan("loop").Memory.Projection; pp != nil {
-		t.Fatalf("off: %+v", pp)
-	}
-	if d := h.c.needsProjection(); d != nil {
-		t.Fatalf("needs with the setting off: %+v", d)
 	}
 }
 
@@ -79,19 +76,11 @@ func TestProjectionPlan_NeedsRows(t *testing.T) {
 
 // A refusal on a projected row names the projected parts, as the plan does,
 // not "weights + context" with the compute buffer and the runtime lumped
-// into the context; other rows keep today's words.
+// into the context.
 func TestProjectionRefusalWords(t *testing.T) {
 	r := PlanMemoryNode{Basis: BasisProjected, WeightsMiB: 10000, ContextMiB: 1364, FillReserveMiB: 256,
 		ProjectedModelMiB: 10000, ProjectedContextMiB: 560, ProjectedComputeMiB: 204, RuntimeMiB: 600, RuntimeSource: RuntimeFromSetting}
 	if got, want := takeWords(r), "projected model 10000 + context 560 + compute 204 + runtime 600 (device_overhead_mib) + fill reserve 256"; got != want {
 		t.Fatalf("got %q want %q", got, want)
-	}
-	r.ContextMiB = 1500 // raised to a measured need
-	if got := takeWords(r); !strings.Contains(got, ", raised to 11500 + fill reserve 256") {
-		t.Fatalf("raised: %q", got)
-	}
-	e := PlanMemoryNode{Basis: BasisEstimated, WeightsMiB: 10000, ContextMiB: 1364, FillReserveMiB: 256}
-	if got := takeWords(e); got != "weights 10000 + context 1364 + fill reserve 256" {
-		t.Fatalf("estimated: %q", got)
 	}
 }

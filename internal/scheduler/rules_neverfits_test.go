@@ -149,7 +149,7 @@ func TestNeverFits_UnknownOrAbsentNodesWait(t *testing.T) {
 // A forced profile that fits once the holder is gone still waits for min_hold
 // and is then placed by eviction, as before.
 func TestNeverFits_FitsAfterEvictionStillWaits(t *testing.T) {
-	h := neverFitsAgents(t, 12500)
+	h := neverFitsAgents(t, 11500) // fits a (13000, 12000 after the headroom) once qwen is gone
 	w := h.request("dev")
 	h.pending(w)
 	h.wantState("qwen", "ready")

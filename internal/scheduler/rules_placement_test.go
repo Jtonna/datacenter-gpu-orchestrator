@@ -34,9 +34,10 @@ func TestPreflight_AllSucceed_OverrideAndSplitFromProbe(t *testing.T) {
 	argv := h.child("m").Argv()
 	// A shared-memory node's budget is the smaller of the fleet figure (9000 -
 	// 1000 headroom = 8000) and the pre-flight figure (8500 and 9500 minus
-	// 1000): the Vulkan pre-flight overstates what a PS5 can give.
-	if got := argValue(argv, "--tensor-split"); got != "7500,8000" && got != "8000,7500" {
-		t.Fatalf("--tensor-split %q, want the smaller of fleet and pre-flight budgets, 7500 and 8000", got)
+	// 1000): the Vulkan pre-flight overstates what a PS5 can give. The split
+	// is 7500:8000 in 32 steps.
+	if got := argValue(argv, "--tensor-split"); got != "15,17" && got != "17,15" {
+		t.Fatalf("--tensor-split %q, want the smaller of fleet and pre-flight budgets, 7500 and 8000, as 15,17", got)
 	}
 	if got := argValue(argv, "--rpc"); !strings.Contains(got, "192.0.2.2:50052") || !strings.Contains(got, "192.0.2.4:50052") {
 		t.Fatalf("--rpc %q", got)
@@ -205,8 +206,7 @@ func TestCapacity_NeverFits_503AtOnceWithFigures(t *testing.T) {
 	h.llama("huge", 40000)
 	w := h.request("huge")
 	e := h.failed(w, http.StatusServiceUnavailable, ReasonDoesNotFit)
-	// 40000 x 1.15: the set includes a shared-memory node, so the split skew margin applies.
-	if e.NeedMiB != 40000 || e.RequiredMiB != 46000 || e.CapacityMiB != 15000+7800 {
+	if e.NeedMiB != 40000 || e.RequiredMiB != 40000 || e.CapacityMiB != 15000+7800 {
 		t.Fatalf("figures need %d required %d capacity %d", e.NeedMiB, e.RequiredMiB, e.CapacityMiB)
 	}
 	if e.RetryAfter != 0 {
@@ -237,24 +237,6 @@ func TestCapacity_SkippedWhileStale_TimesOutStale(t *testing.T) {
 	h.pending(w)
 	h.advance(600 * time.Second)
 	h.failed(w, http.StatusServiceUnavailable, ReasonFleetStale)
-}
-
-func TestCapacity_EstimatedNeedUsesOverheadAndMargin(t *testing.T) {
-	h := newHarness(t).nodes(hostNode(8151+200-256), laptop("al", 7885-200+256))
-	// 7.2 worked check: Devstral 14K, estimated 14828, both laptops do not fit.
-	h.llama("devstral", 0)
-	h.needs["devstral"] = NeedInfo{Need: placer.Estimated(14828), FileBytes: 1 << 30}
-	h.c.nodes = map[core.NodeID]*nodeState{}
-	n1, _ := h.view.get("host-1")
-	n1.TotalMiB, n1.FreeMiB, n1.HeadroomMiB = 8151, 8151, 256
-	n2, _ := h.view.get("al")
-	n2.TotalMiB, n2.FreeMiB, n2.HeadroomMiB = 7885, 7885, 256
-	h.view.set(n1, n2)
-	w := h.request("devstral")
-	e := h.failed(w, http.StatusServiceUnavailable, ReasonDoesNotFit)
-	if e.CapacityMiB != 14324 || e.RequiredMiB != 15570 {
-		t.Fatalf("capacity %d required %d, want 14324 and 15570", e.CapacityMiB, e.RequiredMiB)
-	}
 }
 
 func TestEligibility_StaleView_RemoteIneligibleLocalOK(t *testing.T) {
@@ -381,21 +363,5 @@ func TestLocalNode_HolderAndEvictionSurviveViewRefresh(t *testing.T) {
 	h.wantState("whisper", "starting")
 	if len(h.c.nodes) != 1 {
 		t.Fatalf("ghost node ids: %v", h.c.nodes)
-	}
-}
-
-// Forced placement has no fit check (7.3): a node whose pre-flight free
-// figure is below its headroom must not make the load fail with a negative
-// tensor-split weight.
-func TestForced_NegativeBudgetStillLoadsWithClampedSplit(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), laptop("al", 7800))
-	h.llama("bench", 1, func(p *core.Profile) { p.ForceNodes = []string{"al", "a"} })
-	h.prober.free["192.0.2.2:50052"] = 600 // below the PS5 tier's 1000 MiB headroom
-	w := h.request("bench")
-	h.wantState("bench", "starting")
-	h.healthy("bench")
-	h.granted(w)
-	if got := argValue(h.child("bench").Argv(), "--tensor-split"); got != "7600,1" {
-		t.Fatalf("--tensor-split %q, want 7600,1", got)
 	}
 }

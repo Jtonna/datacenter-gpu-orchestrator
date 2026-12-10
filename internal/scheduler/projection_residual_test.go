@@ -28,6 +28,8 @@ func projectedDevHarnessWith(t *testing.T, fileLoad bool) *harness {
 	h.cfg.Defaults.WorkerModelDir = fileLoad
 	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionForced
 	h.c.proj.bin, h.c.proj.build = "llama-fit-params", "aaaaaaa1"
+	h.c.proj.oracle = nil // these tests make their projections
+	h.cfg.Defaults.DeviceOverheadMiB = 600
 	h.cfg.Profiles["e"].TensorSplit = []int{1, 1}
 	p, pl := h.cfg.Profiles["e"], h.forcedPlacement("e")
 	in, err := h.c.projectionInput(p, pl, 1<<32)
@@ -37,7 +39,7 @@ func projectedDevHarnessWith(t *testing.T, fileLoad bool) *harness {
 	fig := needstore.ProjectionFigures{ModelMiB: 2000, ContextMiB: 400, ComputeMiB: 1800}
 	h.c.putProjection(&projRow{Projection: needstore.Projection{Key: in.key, Shape: in.shape, Doc: needstore.ProjectionDoc{
 		Schema: needstore.ProjectionSchema, Key: in.keyDoc, Profile: "e", Argv: in.stored,
-		Devices: []needstore.ProjectionDevice{{Name: in.devices[0], Node: "a", ProjectionFigures: fig}, {Name: in.devices[1], Node: "b", ProjectionFigures: fig}},
+		Devices: []needstore.ProjectionDevice{{Name: in.devices[0], Kind: in.kinds[0], Node: "a", ProjectionFigures: fig}, {Name: in.devices[1], Kind: in.kinds[1], Node: "b", ProjectionFigures: fig}},
 		Host:    needstore.ProjectionFigures{ModelMiB: 96}, LlamaBuild: "aaaaaaa1", ModelBytes: 1 << 32, MeasuredAt: t0}}})
 	availReported(h)
 	return h
@@ -145,6 +147,8 @@ func TestProjectionResidual_FirstLoadAfterItsPass(t *testing.T) {
 	h := devHarness(t)
 	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionForced
 	h.c.proj.bin, h.c.proj.build = "llama-fit-params", "aaaaaaa1"
+	h.c.proj.oracle = nil // these tests make their projections
+	h.cfg.Defaults.DeviceOverheadMiB = 600
 	h.cfg.Profiles["e"].TensorSplit = []int{1, 1}
 	availReported(h)
 	w := h.request("e")

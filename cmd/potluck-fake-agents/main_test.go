@@ -95,7 +95,10 @@ func startScheduler(t *testing.T, agentPort, workerPort int) string {
 	sched, err := scheduler.New(cfg, scheduler.Options{View: pl, Workers: pl, LoadGate: pl.LoadGate, Prober: noProber{}, Launcher: noLauncher{},
 		Needs: scheduler.NeedFunc(func(p *core.Profile) (scheduler.NeedInfo, error) {
 			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 20}, nil
-		}), Logger: log, Release: agentproto.Release})
+		}), Logger: log, Release: agentproto.Release,
+		// the host program's build and llama-fit-params as the start check
+		// would find them: plans never run it
+		LlamaBuild: "a01665d30", FitParamsBin: "llama-fit-params", FitParamsBuild: "a01665d30"})
 	if err != nil {
 		t.Fatal(err)
 	}

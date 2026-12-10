@@ -83,19 +83,19 @@ func hostOf(p *core.Profile, pl core.Placement) core.NodeID {
 
 // Values of PlanMemoryNode.HostOverheadSource and PlanReport.HostOverheadSource.
 const (
-	// HostExtraFromSetting: the host process is charged host_extra_mib
+	// HostExtraFromSetting: the host process is charged host_overhead_mib
 	// beyond its projected buffers (a discrete-GPU host, whose Host line is
 	// in system RAM, or a plan without a projection yet).
-	HostExtraFromSetting = "host_extra_mib"
+	HostExtraFromSetting = "host_overhead_mib"
 	// HostFromProjection: llama.cpp's Host line on a shared-memory host,
-	// plus host_extra_mib.
+	// plus host_overhead_mib.
 	HostFromProjection = "projected_host_line"
 )
 
 // hostExtraOn is what the host process takes on node id beyond its
-// projected buffers and the node's runtime: host_extra_mib.
+// projected buffers and the node's runtime: host_overhead_mib.
 func (c *schedCore) hostExtraOn(core.NodeID) int {
-	return max(c.cfg.Defaults.HostExtraMiB, 0)
+	return max(c.cfg.Defaults.HostOverheadMiB, 0)
 }
 
 // hostOverhead is what hosting adds on node id of pl beyond the device

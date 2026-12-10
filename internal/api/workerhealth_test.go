@@ -108,13 +108,15 @@ profiles:
 	view := &healthView{twoView: twoView{fakeView{ch: make(chan struct{}, 1)}}, offline: map[core.NodeID]bool{}, outcome: map[core.NodeID]core.RecoveryOutcome{}}
 	view.twoView.fakeView.ch = view.ch
 	probe := &downProber{down: map[string]bool{}}
-	sched, err := scheduler.New(cfg, scheduler.Options{
+	so := scheduler.Options{
 		View: view, Prober: noProber{}, Launcher: &fakeLauncher{port: 5998}, WorkerProber: probe, RecoveryPoster: poster,
 		Needs: scheduler.NeedFunc(func(p *core.Profile) (scheduler.NeedInfo, error) {
-			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 20}, nil
+			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: needsMiBFile(p)}, nil
 		}),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	}
+	withTestProjector(&so, cfg) // every load is projected first
+	sched, err := scheduler.New(cfg, so)
 	if err != nil {
 		t.Fatal(err)
 	}

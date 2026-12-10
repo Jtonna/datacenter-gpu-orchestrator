@@ -552,6 +552,17 @@ func (s *Scheduler) ForceUnloadNode(ctx context.Context, id core.NodeID) (string
 // execAgents performs the agent effects.
 func (s *Scheduler) execAgents(ef effect) bool {
 	w := s.opts.Workers
+	if ef, ok := ef.(effProject); ok {
+		// every llama load is projected first, in fleet membership too
+		// (its rpc-servers are up already: the pass launches nothing)
+		s.goBg("scheduler.project", func(ctx context.Context) {
+			res, unstopped, err := s.runProjection(ctx, w, ef)
+			s.post(context.Background(), evProjected{job: ef.job, res: res, err: err, unstopped: unstopped})
+		}, func(p any) { // whether its launches ended is not known
+			s.post(context.Background(), evProjected{job: ef.job, err: internalErr(p), stopUnknown: true})
+		})
+		return true
+	}
 	if w == nil {
 		return false // fleet membership: no agent effects are made
 	}
@@ -569,13 +580,6 @@ func (s *Scheduler) execAgents(ef effect) bool {
 				res.Node = ef.spec.Workers[0].Node
 			}
 			s.post(context.Background(), evWorkersLaunched{iid: ef.spec.IID, res: res})
-		})
-	case effProject:
-		s.goBg("scheduler.project", func(ctx context.Context) {
-			res, unstopped, err := s.runProjection(ctx, w, ef)
-			s.post(context.Background(), evProjected{job: ef.job, res: res, err: err, unstopped: unstopped})
-		}, func(p any) { // whether its launches ended is not known
-			s.post(context.Background(), evProjected{job: ef.job, err: internalErr(p), stopUnknown: true})
 		})
 	case effStopWorkers:
 		w.Stop(ef.iid, ef.force)
