@@ -18,7 +18,11 @@
 #      PROFILES: profiles to plan (default: live's stage=production llama profiles),
 #      EXTRA_PROFILES: a file holding a JSON array of profiles ({"id": ..., spec})
 #        created on the copy and planned after the others,
-#      COPY_SETTINGS: JSON PATCHed to the copy's settings before the plans.
+#      COPY_SETTINGS: JSON PATCHed to the copy's settings before the plans,
+#      LLAMA_BUILD_AS: a llama commit the copy's release names as its llama
+#        build (release.json of a copy of the staged programs): a simulated
+#        llama build change, and the way to run a fit tool of a newer build
+#        whose RPC is unchanged (the seeds keep the served rpc-server).
 set -u
 IMG=${1:?image}; PROG=${2:?programs root}; SRC=${3:?src tree}
 ROOT=${POTLUCK_ROOT:-/srv/potluck}; LIVE=${LIVE:-http://127.0.0.1:3122}
@@ -39,6 +43,14 @@ cleanup() {
 docker rm -f "$NAME" "$FK" >/dev/null 2>&1
 docker run --rm -v "$(dirname "$W")":/w alpine rm -rf "/w/$(basename "$W")"
 mkdir -p "$W/data" "$W/history" "$W/child-logs" "$W/fakes"
+if [ -n "${LLAMA_BUILD_AS:-}" ]; then
+  cp -a "$PROG/." "$W/programs/" 2>/dev/null || { mkdir -p "$W/programs" && cp -a "$PROG/." "$W/programs/"; }
+  for f in "$W"/programs/*/release.json; do
+    jq --arg b "$LLAMA_BUILD_AS" '.builds.llama = $b' "$f" > "$f.new" && mv "$f.new" "$f"
+  done
+  PROG=$W/programs
+  rec "the copy's release names llama build $LLAMA_BUILD_AS (simulated build change)"
+fi
 
 # today: live's plans, before the copy exists
 if [ -z "${PROFILES:-}" ]; then
