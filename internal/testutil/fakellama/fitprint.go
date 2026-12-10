@@ -18,7 +18,8 @@ func fitPrintRequested(cfg config) bool {
 // one "<name> <modelMiB> <contextMiB> <computeMiB>" line per device on stdout,
 // then a "Host" line, and exit 0. It is scripted by FAKELLAMA_FIT_PRINT:
 // empty or "auto" = one line per --device name (default: every --rpc endpoint,
-// then CUDA0) with 1000/200/100 MiB and "Host 0 0 0"; otherwise
+// then CUDA0) with 1000/200/100 MiB (model: the --model file's size split
+// evenly over the devices when the file exists) and "Host 0 0 0"; otherwise
 // "NAME:model:ctx:compute,...;Host:model:ctx:compute", printed in that order
 // (a spec without a Host part prints no Host line). FAKELLAMA_FIT_HANG blocks
 // forever, FAKELLAMA_FIT_EXIT exits with that code after a stderr line, and
@@ -50,9 +51,22 @@ func fitPrintLines(cfg config, spec string) []string {
 			}
 			names = append(names, "CUDA0")
 		}
+		model := make([]int, len(names))
+		for i := range model {
+			model[i] = 1000
+		}
+		if st, err := os.Stat(cfg.model); err == nil && cfg.model != "" {
+			// a model file on disk: the devices hold it, split evenly, so the
+			// lines pass the scheduler's file-size plausibility rule
+			mib := int((st.Size() + (1 << 19)) >> 20)
+			for i := range model {
+				model[i] = mib / len(model)
+			}
+			model[len(model)-1] += mib % len(model)
+		}
 		var out []string
-		for _, n := range names {
-			out = append(out, n+" 1000 200 100")
+		for i, n := range names {
+			out = append(out, fmt.Sprintf("%s %d 200 100", n, model[i]))
 		}
 		return append(out, "Host 0 0 0")
 	}

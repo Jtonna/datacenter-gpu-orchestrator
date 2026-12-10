@@ -427,6 +427,14 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		if hist.On() {
 			pl.SetHistory(hist)
 		}
+	} else {
+		// fleet membership serves no program release: llama-fit-params must
+		// be the host program's build
+		so.FitParamsBin = cfg.Defaults.FitParamsBin
+		so.FitParamsBuild, so.FitParamsErr = fitParamsCheckHost(bg, cfg.Defaults.FitParamsBin, so.LlamaBuild)
+		if so.FitParamsErr != "" {
+			log.Warn("llama-fit-params is unavailable; llama loads are refused", "fit_params_bin", cfg.Defaults.FitParamsBin, "reason", so.FitParamsErr)
+		}
 	}
 	sched, err = scheduler.New(cfg, so)
 	if err != nil {

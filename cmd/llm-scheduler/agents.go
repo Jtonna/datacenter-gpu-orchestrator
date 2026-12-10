@@ -107,6 +107,22 @@ func fitParamsCheck(ctx context.Context, bin, want string) (got, problem string)
 	return got, ""
 }
 
+// fitParamsCheckHost is fitParamsCheck without a program release (fleet
+// membership): the tool must be the host program's build.
+func fitParamsCheckHost(ctx context.Context, bin, host string) (got, problem string) {
+	if bin == "" {
+		return "", "fit_params_bin is empty"
+	}
+	got, err := release.HostBuild(ctx, bin)
+	if err != nil {
+		return "", fmt.Sprintf("the build of %s cannot be read: %v", bin, err)
+	}
+	if host == "" || !release.SameCommit(got, host) {
+		return got, fmt.Sprintf("%s is llama build %s, but the host program is build %q; a projection must come from the host program's build", bin, got, host)
+	}
+	return got, ""
+}
+
 // hostBuildCheck runs the host program's --version and compares its commit
 // with the release's llama build.
 func hostBuildCheck(ctx context.Context, bin, want string) (got, problem string) {

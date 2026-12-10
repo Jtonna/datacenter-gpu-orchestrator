@@ -133,6 +133,11 @@ func startCluster(t *testing.T, o options) *cluster {
 	if !strings.Contains(defaults, "membership:") {
 		defaults = "  membership: fleet\n" + defaults
 	}
+	// Every llama placement is projected by llama-fit-params; fakellama
+	// stands in for it (its default lines hold the model file's size).
+	if !strings.Contains(defaults, "fit_params_bin:") {
+		defaults += "  fit_params_bin: \"" + slash(fake) + "\"\n"
+	}
 	cfg := fmt.Sprintf(`listen: "127.0.0.1:%d"
 fleet: {url: "%s", local_node: host-1, stale_after: 60s}
 models_dir: "%s"
