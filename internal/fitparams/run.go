@@ -128,15 +128,24 @@ func RefusedJSON(argv []string, res Result, err error) bool {
 }
 
 // firstLines is the first n non-empty lines of s joined with " | ".
+// firstLines is the first n non-empty lines of s, the tool's own "error"
+// lines first: its reason ("error: invalid argument: ...") can follow a
+// device library's start-up noise.
 func firstLines(s string, n int) string {
-	var keep []string
+	var errs, rest []string
 	for _, line := range strings.Split(s, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			keep = append(keep, line)
-			if len(keep) == n {
-				break
-			}
+		if line = strings.TrimSpace(line); line == "" {
+			continue
 		}
+		if strings.HasPrefix(strings.ToLower(line), "error") {
+			errs = append(errs, line)
+		} else {
+			rest = append(rest, line)
+		}
+	}
+	keep := append(errs, rest...)
+	if len(keep) > n {
+		keep = keep[:n]
 	}
 	return strings.Join(keep, " | ")
 }

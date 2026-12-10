@@ -125,3 +125,11 @@ func TestCapBufferNotesOverflow(t *testing.T) {
 		t.Fatalf("%q over=%v", c.String(), c.over)
 	}
 }
+
+// The tool's own error line leads the summary, ahead of start-up noise.
+func TestRunErrorPutsTheToolsErrorFirst(t *testing.T) {
+	e := &RunError{Reason: "the tool failed (exit status 1)", Stderr: "E ggml_cuda_init: failed to initialize CUDA\nload_backend: loaded RPC\nwarn: x\nError: invalid argument: --spec-type\n"}
+	if got := e.Error(); !strings.Contains(got, "stderr: Error: invalid argument: --spec-type | E ggml_cuda_init") {
+		t.Fatal(got)
+	}
+}
