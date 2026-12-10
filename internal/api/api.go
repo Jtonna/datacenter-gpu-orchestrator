@@ -593,7 +593,9 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	// that makes a client that disconnects mid-upload visible (design 8.2
 	// step 5), because net/http only cancels the context once the body has
 	// been read to the end.
-	actx, cancelWait := context.WithCancelCause(r.Context())
+	// The request log's id rides on the context into the scheduler, so a load
+	// this request causes names it (scheduler/trace.go).
+	actx, cancelWait := context.WithCancelCause(scheduler.WithRequestID(r.Context(), track.ID()))
 	defer cancelWait(nil)
 	ex.Prefetch(func(err error) { cancelWait(err) }, func() {
 		http.NewResponseController(w).SetReadDeadline(time.Now())

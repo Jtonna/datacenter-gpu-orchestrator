@@ -457,7 +457,8 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	}
 
 	benchStore, benchMgr := openBench(svc, dbStore, ln, hist, log) // nil, nil while benchOff
-	ao := api.Options{Logger: log, History: hist, Requests: usage.NewRecorder(usageStore), Version: version, WSMaxClients: cfg.WSMaxClients, Bench: benchMgr, BenchStore: benchStore, BenchOffReason: benchOff, Config: svc,
+	reqRec := usage.NewRecorder(usageStore)
+	ao := api.Options{Logger: log, History: hist, Requests: reqRec, Version: version, WSMaxClients: cfg.WSMaxClients, Bench: benchMgr, BenchStore: benchStore, BenchOffReason: benchOff, Config: svc,
 		System: api.SystemInfo{Listen: cfg.Listen, Safety: safetySummary(cfg), HistoryDir: cfg.HistoryDir, DataDir: cfg.DataDir,
 			ChildLogDir: cfg.ChildLogDir, ModelsDir: cfg.ModelsDir, Bench: map[string]any{"enabled": benchMgr != nil, "regress_load_pct": cfg.Bench.RegressLoadPct,
 				"regress_decode_pct": cfg.Bench.RegressDecodePct, "max_run_minutes": cfg.Bench.MaxRunMinutes}}}
@@ -481,6 +482,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		}
 	}
 	apiSrv = api.New(cfg, sched, ao)
+	startObservability(bg, obsDeps{relay: logRelay, conf: svc.Config, hist: hist, reqs: reqRec, sched: sched, pool: pl, groups: ao.Groups, log: log})
 	started.Store(true)
 	apiSrv.RepairTrash(context.Background()) // a model delete or restore a kill left half done (models slice 3); after started, so profiles it adds back reach the scheduler
 	// MCP at /mcp on the same port; its tools run in-process through apiSrv (design 9.5).

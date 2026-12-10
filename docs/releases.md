@@ -2,6 +2,28 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 programs refresh (v114) — llama potluck-llama-v0.4.3, fused Vulkan ops for Qwen4 decode
+
+The release stays 0.1.12: no agent, wire, setting, table or migration change. The llama programs and the scheduler image's own `llama-server` move together to `a335cea85e9c8ca24b07a5b8cc321db6f5c201a3` (the potluck-llama-v0.4.3 candidate). The scheduler code is v113's.
+
+- **What the llama build brings.** v0.4.2 plus two fork changes, neither of which changes the RPC protocol. Change 13: five more fused Vulkan ops for Qwen4 decode on the consoles (the fork's A/B: 19.05 to 18.31 ms per token on short prompts, -3.9 %; one console stage 4.28 to 4.00 ms of GPU time). Change 12: `llama-fit-params --fit-print json`, not used by this scheduler yet.
+- **Output.** Greedy text from Vulkan workers differs from v0.4.2 from the first tokens on (rounding order only). A check on a cached 26.7k-token document gave 20 of 20 answers and 10 of 10 tool calls, against 20 of 20 and 9 of 10 on v0.4.2. Setting `GGML_VK_DISABLE_FUSION_MAT_VEC_POST`, `_MAT_VEC_GLU`, `_MAT_VEC_GATE_ADD`, `_MOE_SUM` and `_RMS_NORM_SCALE` on a worker gives v0.4.2's output from the new program.
+- **Hand canary of the programs before the switch.** qwen4-35b layout (desktop-llm host, three consoles): `build 13222 (a335cea85)`, decode 18.3 ms per token on short prompts, 20.1 ms at 27.6k, 21.0 ms at 51.9k. qwen3.6 layout hosted on a console: 13.9 ms per token.
+- **Live.** Image `llm-scheduler:v114-d731af2` (base `potluck-base:llama-a335cea-fit`) with the staged `programs/0.1.12`, live since 2026-12-10 20:49 UTC; every node had the new programs within 35 s. Fork tag `potluck-llama-v0.4.3`.
+- **Canaries and prodbench through Potluck.** qwen4-35b hosted on desktop-llm over three consoles: `build 13222 (a335cea85)`, 50.8 tok/s on 1.1k prompts (48.0 on v112), 44.5 tok/s at 27.6k (43.8), 41.2 tok/s at 51.9k (39.7), prefill unchanged (262 and 239 tok/s), the tool call parses. qwen3.6-35b:128k-q8 hosted on a console: 69.8 tok/s short (68.9), 56.5 tok/s at 27.6k (55.9), 46.8 tok/s at 51.9k.
+- **Measured figures after the llama change.** qwen4-35b had no host room until measured on the new build: one window of 3 minutes with `host_overhead_mib` 500, one request each for qwen4-35b (measured 146 MiB) and qwen4-35b-thinking, then back to 1024. qwen4-35b-thinking has started since then for the first time since 12-05; no host figure was stored for it. qwen3.8-27b:64k-3n, which started with 10 MiB to spare before, now waits (its console host is short by about 30 MiB; the Vulkan programs are 14 MB larger).
+- **Going back.** `llm-scheduler:v113-bc5ca09` together with `programs/0.1.12-pre-v114`.
+
+## Scheduler v113 — observability records and transaction ids
+
+The release stays 0.1.12: scheduler only. The agent, the programs, the wire, the settings and the tables do not change (the agent rebuilt bit-identical, bb67eb56).
+
+- **What it adds.** With central logging on, Potluck writes structured records to the existing `potluck-logs` VictoriaLogs through its own relay: `source=event` (every history event, plus the new `placementChosen`), `source=request` (every finished request, no text) and `source=stats` (each machine every 10 s, with phase and thermal figures). They carry `request_id`, `instance_key`, `session_id` and `cause_request_id`, so one request can be followed to its load and the machines' figures while it ran. Every record has the standard base fields (`internal/logschema`): `host`, `service`, `role`, `level`, `level_from`; the stream is `host,service,source`. Runbook: "Observability records and transaction ids".
+- **Relay.** Journal and agent lines get the node's launch stamped only when the batch is fresh (2 min quiet after a start or a refused push, bodies under 16 KiB, launch seen for 10 s). `GET /api/status` `logs.records` has the record writer's queued, sent, dropped and failed figures.
+- **Live.** Image `llm-scheduler:v113-bc5ca09` (base `potluck-base:llama-c961d0e-fit`), live since 2026-12-10 19:40 UTC.
+- **Canaries.** qwen4-35b on desktop-llm over three consoles, 46.8 tok/s; qwen3.6-35b:128k-q8 hosted on a console, 69.7 tok/s. Both left a full trace in the store: request, `placementChosen` and `loadStarted` with the request as cause, `loadFinished`, stats in phase `serving` on every machine of the load, `instanceUnloaded`, under one `instance_key`. No record dropped.
+- **Going back.** `llm-scheduler:v112-defed1b` together with `programs/0.1.12-pre-v113` (identical programs). The records already stored stay and age out with the store's retention.
+
 ## 0.1.12 programs refresh (v112) — llama potluck-llama-v0.4.2, RPC delta upload
 
 The release stays 0.1.12: no agent, wire, setting, table or migration change. The llama programs and the scheduler image's own `llama-server` move together to `c961d0e7d83c49a67e703e292d26fc4fc8a0713b` (potluck-llama-v0.4.2).

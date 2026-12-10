@@ -18,6 +18,10 @@ const (
 	FieldProfile    = "profile"
 	FieldActor      = "actor"
 	FieldClientAddr = "client_addr"
+	// FieldInstanceKey is the trace key of the instance a line belongs to
+	// (scheduler/trace.go): on launch lines, and on a node's journal and
+	// agent lines while it holds exactly one launch.
+	FieldInstanceKey = "instance_key"
 	// FieldInstanceID is set on Potluck's own host output (source host): the
 	// instance of the program that wrote the line. Not a trusted field.
 	FieldInstanceID = "instance_id"
@@ -25,7 +29,7 @@ const (
 
 // trustedFields is every trusted field name, in a fixed order.
 var trustedFields = []string{FieldNodeID, FieldNodeName, FieldPlatform, FieldRelease, FieldSource,
-	FieldLaunchID, FieldProfile, FieldActor, FieldClientAddr}
+	FieldLaunchID, FieldProfile, FieldActor, FieldClientAddr, FieldInstanceKey}
 
 // streamFields is the store's _stream_fields argument: the fields that name
 // a log stream.

@@ -21,13 +21,16 @@ type LogNode struct {
 	Release  string // the agent's release
 }
 
-type logLaunch struct{ node, profile string }
+type logLaunch struct{ node, profile, key string }
 
 // LogSnapshot is the pool's state as the log routes see it. It is never
 // changed after it was published.
 type LogSnapshot struct {
 	nodes    map[string]LogNode
 	launches map[string]logLaunch
+	// current is the one launch a node holds now, by node id; a node with
+	// none or with more than one is not in it.
+	current map[string]string
 }
 
 // Node returns a node whose heartbeat would be accepted: registered, not
@@ -45,6 +48,41 @@ func (s *LogSnapshot) Profile(launchID, nodeID string) (string, bool) {
 		return "", false
 	}
 	return l.profile, true
+}
+
+// IDByName returns the id of the node with that name; a name that is
+// already a node id is returned as it is.
+func (s *LogSnapshot) IDByName(name string) (string, bool) {
+	if _, ok := s.nodes[name]; ok {
+		return name, true
+	}
+	for id, n := range s.nodes {
+		if n.Name == name {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// InstanceKey returns the trace key of the instance a launch of that node
+// belongs to (scheduler/trace.go); "" when not known.
+func (s *LogSnapshot) InstanceKey(launchID, nodeID string) string {
+	l, ok := s.launches[launchID]
+	if !ok || l.node != nodeID {
+		return ""
+	}
+	return l.key
+}
+
+// Current returns the one launch a node holds now: its id, profile and
+// instance key. ok is false when the node holds none or more than one.
+func (s *LogSnapshot) Current(nodeID string) (launchID, profile, key string, ok bool) {
+	id, ok := s.current[nodeID]
+	if !ok {
+		return "", "", "", false
+	}
+	l := s.launches[id]
+	return id, l.profile, l.key, true
 }
 
 // LogSnapshot returns the current snapshot. It takes no lock and never
@@ -79,7 +117,7 @@ func (p *Pool) endLaunchLocked(l *launch, confirmed bool) {
 		}
 		p.rebuildLocked()
 	}
-	p.ended = append(p.ended, endedLaunch{l.id, logLaunch{string(l.node), l.profile}})
+	p.ended = append(p.ended, endedLaunch{l.id, logLaunch{string(l.node), l.profile, l.key}})
 	if n := len(p.ended) - keepEndedLaunches; n > 0 {
 		p.ended = append(p.ended[:0:0], p.ended[n:]...)
 	}
@@ -87,7 +125,8 @@ func (p *Pool) endLaunchLocked(l *launch, confirmed bool) {
 
 // publishLogSnapLocked builds and publishes a new snapshot.
 func (p *Pool) publishLogSnapLocked() {
-	s := &LogSnapshot{nodes: make(map[string]LogNode, len(p.agents)), launches: make(map[string]logLaunch, len(p.launches)+len(p.ended))}
+	s := &LogSnapshot{nodes: make(map[string]LogNode, len(p.agents)), launches: make(map[string]logLaunch, len(p.launches)+len(p.ended)),
+		current: map[string]string{}}
 	for id, a := range p.agents {
 		if a.left || p.admin[id].Removed {
 			continue
@@ -97,8 +136,17 @@ func (p *Pool) publishLogSnapLocked() {
 	for _, e := range p.ended {
 		s.launches[e.id] = e.logLaunch
 	}
+	many := map[string]bool{}
 	for id, l := range p.launches {
-		s.launches[id] = logLaunch{string(l.node), l.profile}
+		s.launches[id] = logLaunch{string(l.node), l.profile, l.key}
+		n := string(l.node)
+		if _, dup := s.current[n]; dup {
+			many[n] = true
+		}
+		s.current[n] = id
+	}
+	for n := range many {
+		delete(s.current, n)
 	}
 	p.logSnap.Store(s)
 }

@@ -46,6 +46,7 @@ type launch struct {
 	node    core.NodeID
 	name    string
 	profile string // the profile the load is for (CR-10: a trusted field of the launch's log lines)
+	key     string // the instance's trace key (scheduler/trace.go), stamped on its log lines
 	base    string // http://addr:50060
 	rpcAddr string
 	// feed, set for a host launch (hostlaunch.go), takes the launch log's
@@ -174,7 +175,7 @@ func (p *Pool) newLaunches(spec scheduler.WorkerLaunchSpec) (ls []*launch, refus
 			return nil, &scheduler.WorkerResult{Node: w.Node, Reason: ReasonAgentUnreachable, Message: "the node's agent is not registered or is lost"}, append([]*launch{}, ls...)
 		}
 		p.seq++
-		l := &launch{p: p, iid: spec.IID, node: w.Node, name: a.reg.Name, rpcAddr: w.Addr, profile: spec.Profile,
+		l := &launch{p: p, iid: spec.IID, node: w.Node, name: a.reg.Name, rpcAddr: w.Addr, profile: spec.Profile, key: spec.InstanceKey,
 			id:      fmt.Sprintf("ln-%d-%d-%d", p.o.Clock().UnixMilli(), spec.IID, p.seq),
 			base:    p.agentBase(a), // the address the call-back check reached
 			changed: make(chan struct{}, 1), done: make(chan struct{})}

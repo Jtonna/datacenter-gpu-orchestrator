@@ -89,6 +89,24 @@ func LogLookups(get func() *pool.Pool) (node func(id string) (logrelay.Node, boo
 	return node, launch
 }
 
+// LogTraceLookups are the relay's trace lookups (logrelay.Options LaunchKey
+// and Current), read from the pool's log snapshot without a lock.
+func LogTraceLookups(get func() *pool.Pool) (launchKey func(launchID, nodeID string) string, current func(nodeID string) (string, string, string, bool)) {
+	launchKey = func(launchID, nodeID string) string {
+		if p := get(); p != nil {
+			return p.LogSnapshot().InstanceKey(launchID, nodeID)
+		}
+		return ""
+	}
+	current = func(nodeID string) (string, string, string, bool) {
+		if p := get(); p != nil {
+			return p.LogSnapshot().Current(nodeID)
+		}
+		return "", "", "", false
+	}
+	return launchKey, current
+}
+
 // logFacts adds what the log route counted for each node to its facts.
 func (s *Server) logFacts(facts []pool.NodeFacts) {
 	rl := s.opts.Logs

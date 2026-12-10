@@ -40,8 +40,11 @@ type WorkerTarget struct {
 type WorkerLaunchSpec struct {
 	IID     uint64
 	Profile string
-	Label   string // the model file, for the agent's logs and status
-	Workers []WorkerTarget
+	// InstanceKey is the instance's trace key (trace.go); the pool stamps
+	// it on the launch's log lines. "" for a projection pass.
+	InstanceKey string
+	Label       string // the model file, for the agent's logs and status
+	Workers     []WorkerTarget
 }
 
 // WorkerResult is the outcome of WorkerLauncher.Launch. Reason empty means
@@ -221,7 +224,7 @@ func (c *schedCore) launchWorkers(in *inst) {
 	c.checkGated(in)
 	in.phase = phWorkers
 	in.workers = true
-	spec := WorkerLaunchSpec{IID: in.iid, Profile: in.prof.Name, Label: path.Base(in.prof.Model)}
+	spec := WorkerLaunchSpec{IID: in.iid, Profile: in.prof.Name, InstanceKey: in.key, Label: path.Base(in.prof.Model)}
 	expect := c.launchExpect(in) // tight.go
 	for i, pn := range in.placement.Nodes {
 		if pn.Local {
@@ -337,6 +340,7 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 	c.record(history.TWorkerLaunchFailed, history.Warn, in.prof.Name,
 		fmt.Sprintf("The worker launch of %s on %s failed: %s (%s).", in.prof.Name, name, res.Reason, res.Message),
 		[]string{name}, "", data)
+	c.keyLast(in)
 	switch res.Reason {
 	case agentproto.ReasonModelSourceUnreachable:
 		// The request stays queued and is tried again after the hold, until
@@ -495,6 +499,7 @@ func (c *schedCore) raiseNeedOnKill(in *inst, node core.NodeID, ex *agentproto.E
 		fmt.Sprintf("The need of %s was raised from %d to %d MiB after its worker on %s was ended by %s.",
 			in.prof.Name, info.Need.MiB, raised, c.nodeName(node), ex.Reason),
 		[]string{c.nodeName(node)}, in.sessionID, map[string]any{"from_mib": info.Need.MiB, "to_mib": raised, "exit": ex.Reason})
+	c.keyLast(in)
 }
 
 // forceUnload is agent contract 7.2's force unload of a node: the instance on
