@@ -28,6 +28,7 @@ import (
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/proxy"
 )
 
@@ -81,8 +82,14 @@ type Options struct {
 	// must not block. Nil: no node is known.
 	Node   func(id string) (Node, bool)
 	Launch func(launchID, nodeID string) (profile string, ok bool)
-	Logger *slog.Logger
-	Now    func() time.Time
+	// LaunchKey returns the instance key of a launch of that node ("" when
+	// not known); Current the one launch a node holds now (ok false for none
+	// or several). Both optional, both must not block: they add the trace
+	// fields (observability plan, section e).
+	LaunchKey func(launchID, nodeID string) string
+	Current   func(nodeID string) (launchID, profile, key string, ok bool)
+	Logger    *slog.Logger
+	Now       func() time.Time
 	// Transport replaces the relay's own transport to the store (tests).
 	Transport http.RoundTripper
 	// ForwardTimeout replaces ForwardTimeout (tests).
@@ -119,7 +126,29 @@ type nodeState struct {
 	bucket bucket
 	busy   bool
 	c      Counters
+	// trouble is when a push of this node was last refused or not taken by
+	// the store: the agent keeps those lines and sends them late. cur is the
+	// launch seen as the node's one launch at its last push, since when it
+	// was first seen so (both for the trace stamp, stampFresh).
+	trouble  time.Time
+	cur      string
+	curSince time.Time
 }
+
+// The trace stamp on agent and journal lines (observability plan, section
+// e.3): such a line carries no launch of its own, so the relay stamps the
+// launch the node holds when the batch arrives. That is right only when the
+// batch is fresh. It is left off while lines may be late: for StampQuiet
+// after Potluck started or after a push of the node was refused or failed
+// (the agent backs off and sends a backlog), for a body over StampMaxBody (a
+// sender catching up), and until the node's launch has been seen for
+// StampSettle (lines from before it, or from the launch before, still
+// arriving).
+const (
+	StampQuiet   = 2 * time.Minute
+	StampSettle  = 10 * time.Second
+	StampMaxBody = 16 << 10
+)
 
 // Relay is the pass-through. Create it with New.
 type Relay struct {
@@ -141,6 +170,8 @@ type Relay struct {
 	clientC        Counters
 	unknown        int64 // requests answered 410
 	lastWarn       time.Time
+	started        time.Time
+	records        atomic.Pointer[func() any] // SetRecordFigures
 }
 
 // New builds a relay. A StoreURL that is not an http or https address is an
@@ -164,7 +195,7 @@ func New(o Options) (*Relay, error) {
 	if o.Launch == nil {
 		o.Launch = func(string, string) (string, bool) { return "", false }
 	}
-	r := &Relay{o: o, log: o.Logger, nodes: map[string]*nodeState{}, clients: map[string]*bucket{}}
+	r := &Relay{o: o, log: o.Logger, nodes: map[string]*nodeState{}, clients: map[string]*bucket{}, started: o.Now()}
 	if s := strings.TrimSpace(o.StoreURL); s != "" {
 		u, err := url.Parse(s)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
@@ -211,6 +242,16 @@ func (r *Relay) passOn() bool { return r.insert != "" && r.o.Config().Enabled }
 // StoreOn reports whether Potluck has a log store and logging_enabled is on:
 // then its own lines go to the store and the store's pages are served.
 func (r *Relay) StoreOn() bool { return r.passOn() }
+
+// RecordURL is the store's intake address for Potluck's observability
+// records (internal/obsrec): every field is in the line itself, built by
+// Potluck, and the stream is logschema.StreamFields (host, service, source). "" while the store is off.
+func (r *Relay) RecordURL() string {
+	if !r.passOn() {
+		return ""
+	}
+	return r.insert + "?" + url.Values{"_stream_fields": {logschema.StreamFields}}.Encode()
+}
 
 // InsertURL is the store's intake address with these fields set for the whole
 // request (and every other trusted field ignored), as the pass-through sends
@@ -365,6 +406,17 @@ func (r *Relay) ServeNode(w http.ResponseWriter, req *http.Request, id string) {
 	fields := []Field{{FieldNodeID, id}, {FieldNodeName, n.Name}, {FieldPlatform, n.Platform}, {FieldRelease, n.Release}, {FieldSource, source}}
 	switch source {
 	case agentproto.LogSourceAgent, agentproto.LogSourceJournal:
+		// Lines of a node that holds one launch belong to that load, when
+		// the batch is fresh (stampFresh).
+		if r.o.Current != nil {
+			lid, prof, key, ok := r.o.Current(id)
+			if !ok {
+				lid = ""
+			}
+			if r.stampFresh(id, lid, req.ContentLength) {
+				fields = append(fields, Field{FieldLaunchID, lid}, Field{FieldProfile, prof}, Field{FieldInstanceKey, key})
+			}
+		}
 	case agentproto.LogSourceLaunch:
 		lid := q.Get("launch_id")
 		if !validLaunchID(lid) {
@@ -374,6 +426,9 @@ func (r *Relay) ServeNode(w http.ResponseWriter, req *http.Request, id string) {
 		fields = append(fields, Field{FieldLaunchID, lid})
 		if prof, ok := r.o.Launch(lid, id); ok {
 			fields = append(fields, Field{FieldProfile, prof})
+		}
+		if r.o.LaunchKey != nil {
+			fields = append(fields, Field{FieldInstanceKey, r.o.LaunchKey(lid, id)})
 		}
 	default:
 		r.refuseNode(w, req, id, http.StatusBadRequest, ReasonBadRequest, "source must be agent, launch or journal", 0)
@@ -416,13 +471,40 @@ func (r *Relay) refuseNode(w http.ResponseWriter, req *http.Request, id string, 
 }
 
 func (r *Relay) count(key string, client bool, reason string) {
+	now := r.o.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if client {
 		r.clientC.refuse(reason)
 		return
 	}
-	r.nodeLocked(key).c.refuse(reason)
+	s := r.nodeLocked(key)
+	s.c.refuse(reason)
+	s.trouble = now
+}
+
+// stampFresh notes lid ("" for none or several) as the node's launch at this
+// push and says whether a batch of that length may be stamped with it (see
+// StampQuiet).
+func (r *Relay) stampFresh(id, lid string, contentLength int64) bool {
+	now := r.o.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.nodeLocked(id)
+	if s.cur != lid || s.curSince.IsZero() {
+		s.cur, s.curSince = lid, now
+	}
+	switch {
+	case lid == "":
+		return false
+	case contentLength < 0 || contentLength > StampMaxBody:
+		return false
+	case now.Sub(r.started) < StampQuiet:
+		return false
+	case !s.trouble.IsZero() && now.Sub(s.trouble) < StampQuiet:
+		return false
+	}
+	return now.Sub(s.curSince) >= StampSettle
 }
 
 func (r *Relay) nodeLocked(id string) *nodeState {
@@ -489,14 +571,17 @@ func (r *Relay) admit(key string, client bool, contentLength int64) (reason stri
 		s := r.nodeLocked(key)
 		if r.inFlight >= MaxInFlight {
 			s.c.refuse(ReasonTooManyRequests)
+			s.trouble = now
 			return ReasonTooManyRequests, 1
 		}
 		if s.busy {
 			s.c.refuse(ReasonNodeBusy)
+			s.trouble = now
 			return ReasonNodeBusy, 1
 		}
 		if w := s.bucket.wait(now, n, NodeBytesPerS, NodeBurstBytes); w > 0 {
 			s.c.refuse(ReasonRateLimited)
+			s.trouble = now
 			return ReasonRateLimited, retrySeconds(w)
 		}
 		s.bucket.tokens -= charge
@@ -511,6 +596,7 @@ func (r *Relay) admit(key string, client bool, contentLength int64) (reason stri
 // without a declared length is charged now. refused, when set, is counted;
 // otherwise the request counts as accepted.
 func (r *Relay) release(key string, client bool, contentLength, read int64, refused string) {
+	now := r.o.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.inFlight--
@@ -530,6 +616,9 @@ func (r *Relay) release(key string, client bool, contentLength, read int64, refu
 		s.busy = false
 		s.bucket.tokens -= late
 		c = &s.c
+		if refused != "" {
+			s.trouble = now
+		}
 	}
 	if refused != "" {
 		c.refuse(refused)
@@ -744,7 +833,14 @@ type Status struct {
 	// until it was read; Warnings says where the settings differ from it.
 	StoreSettings *StoreSettings `json:"store_settings,omitempty"`
 	Warnings      []string       `json:"warnings,omitempty"`
+	// Records are the figures of Potluck's own observability records
+	// (internal/obsrec: queued, sent, dropped, failed posts), absent when
+	// they are not sent.
+	Records any `json:"records,omitempty"`
 }
+
+// SetRecordFigures names what Status reports as Records. It must not block.
+func (r *Relay) SetRecordFigures(f func() any) { r.records.Store(&f) }
 
 // Status returns the relay's figures.
 func (r *Relay) Status() Status {
@@ -755,5 +851,8 @@ func (r *Relay) Status() Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	st.InFlight, st.PeakInFlight, st.Clients, st.UnknownSender = r.inFlight, r.peak, r.clientC.clone(), r.unknown
+	if f := r.records.Load(); f != nil {
+		st.Records = (*f)()
+	}
 	return st
 }

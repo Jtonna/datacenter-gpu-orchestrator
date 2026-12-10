@@ -108,7 +108,10 @@ type inst struct {
 	// without its margin only. Empty for any other load.
 	tight []PlanMemoryNode
 	iid   uint64
-	prof  *core.Profile
+	// key is the instance key (trace.go): unique across restarts, set at
+	// creation, carried by its launches, events and requests.
+	key  string
+	prof *core.Profile
 	// baseProf is the profile the load was asked for when prof is its copy
 	// hosted on a node (hostauto.go); nil otherwise. hostAuto is the host
 	// choice in words (which node hosts and why, or why the scheduler's
@@ -276,6 +279,7 @@ type waiter struct {
 	benchRun  string        // X-Bench-Run id of the benchmark run that sent it; only tags history records
 	pin       []string      // pin.go: load on these nodes only, for this load
 	scoped    *core.Profile // scoped.go: a scoped load; made current under its name on arrival
+	reqID     int64         // trace.go: the request log's id of the request; 0 for none
 }
 
 // grant is a successful admission.
@@ -289,9 +293,10 @@ type grant struct {
 	CutBy   func() *Error   // why the instance was stopped on purpose; nil when it was not
 	// Where the request runs, for the request log: the instance, its load
 	// session and its machines with their roles (shared, never modified).
-	Instance uint64
-	Session  string
-	Nodes    []LeaseNode
+	Instance    uint64
+	InstanceKey string
+	Session     string
+	Nodes       []LeaseNode
 	// Ctx is the context per slot the instance runs with: its server's own
 	// figure once read (/props), else the planned one (realctx.go).
 	Ctx int

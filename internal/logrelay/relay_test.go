@@ -309,7 +309,7 @@ func TestNodePassThroughAddsTrustedFieldsAndKeepsTheBody(t *testing.T) {
 	s := got[0]
 	want := map[string]string{"node_id": node1, "node_name": "console-1", "platform": "linux-amd64-vulkan", "release": "0.1.0", "source": "agent"}
 	if s.path != "/insert/jsonline" || fmt.Sprint(s.extra) != fmt.Sprint(want) || s.stream != "source,node_id,unit" ||
-		strings.Join(s.ignore, ",") != "launch_id,profile,actor,client_addr" || string(s.body) != lines || s.enc != "" {
+		strings.Join(s.ignore, ",") != "launch_id,profile,actor,client_addr,instance_key" || string(s.body) != lines || s.enc != "" {
 		t.Fatalf("store got %+v body %q", s, s.body)
 	}
 
@@ -332,7 +332,7 @@ func TestNodePassThroughAddsTrustedFieldsAndKeepsTheBody(t *testing.T) {
 		t.Fatalf("launch: %d %s", a.status, a.body)
 	}
 	s = g.stored()[2]
-	if s.extra["source"] != "launch" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" || strings.Join(s.ignore, ",") != "actor,client_addr" {
+	if s.extra["source"] != "launch" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" || strings.Join(s.ignore, ",") != "actor,client_addr,instance_key" {
 		t.Fatalf("launch at the store: %v ignore %v", s.extra, s.ignore)
 	}
 	// A launch Potluck does not hold, or holds for another node: no profile,
@@ -347,7 +347,7 @@ func TestNodePassThroughAddsTrustedFieldsAndKeepsTheBody(t *testing.T) {
 		}
 		got := g.stored()
 		s := got[len(got)-1]
-		if _, has := s.extra["profile"]; has || s.extra["node_id"] != id || strings.Join(s.ignore, ",") != "profile,actor,client_addr" {
+		if _, has := s.extra["profile"]; has || s.extra["node_id"] != id || strings.Join(s.ignore, ",") != "profile,actor,client_addr,instance_key" {
 			t.Fatalf("%s at the store: %v ignore %v", q, s.extra, s.ignore)
 		}
 	}
@@ -649,12 +649,12 @@ func TestClientIntake(t *testing.T) {
 	// What the line claims is not Potluck's business (the body is not read),
 	// but the store is told: source is client, and no node field may be set.
 	if len(s.extra) != 3 || s.extra["source"] != "client" || s.extra["client_addr"] != "127.0.0.1" || s.extra["actor"] != "build-bot%2C source=agent" ||
-		strings.Join(s.ignore, ",") != "node_id,node_name,platform,release,launch_id,profile" || string(s.body) != body {
+		strings.Join(s.ignore, ",") != "node_id,node_name,platform,release,launch_id,profile,instance_key" || string(s.body) != body {
 		t.Fatalf("store got %v ignore %v", s.extra, s.ignore)
 	}
 	// Without X-Actor the field is not set and cannot be set by a line.
 	g.send("POST", "/api/logs", strings.NewReader(body))
-	if s := g.stored()[1]; len(s.extra) != 2 || strings.Join(s.ignore, ",") != "node_id,node_name,platform,release,launch_id,profile,actor" {
+	if s := g.stored()[1]; len(s.extra) != 2 || strings.Join(s.ignore, ",") != "node_id,node_name,platform,release,launch_id,profile,actor,instance_key" {
 		t.Fatalf("store got %v ignore %v", s.extra, s.ignore)
 	}
 	if st := g.relay.Status(); st.Clients.AcceptedRequests != 2 || st.Clients.AcceptedBytes != int64(2*len(body)) || !st.ClientIntake {
@@ -787,5 +787,102 @@ func TestConnectionsAreKeptOrClosedAsDocumented(t *testing.T) {
 	}
 	if st, reused := push(node1, "s1", lines); st != http.StatusServiceUnavailable || !reused {
 		t.Fatalf("second push with the store down: %d, reused %v", st, reused)
+	}
+}
+
+// Trace fields (observability plan, section e): a launch line gets the
+// instance key of its launch; a journal or agent line of a node that holds
+// one launch gets that launch's id, profile and instance key.
+func TestTrace_RelayStampsInstanceKey(t *testing.T) {
+	var cur atomic.Value
+	cur.Store("ln-1-7-12")
+	g := newRig(t, func(o *Options) {
+		o.LaunchKey = func(lid, node string) string {
+			if lid == "ln-1-7-12" && node == node1 {
+				return "in-1-7"
+			}
+			return ""
+		}
+		o.Current = func(node string) (string, string, string, bool) {
+			if l := cur.Load().(string); node == node1 && l != "" {
+				return l, "gemma-4-12b", "in-1-7", true
+			}
+			return "", "", "", false
+		}
+	})
+	lines := `{"_msg":"x"}` + "\n"
+	push := func(node, sid, q string) stored {
+		t.Helper()
+		if a := g.push(node, sid, q, lines); a.status != http.StatusNoContent {
+			t.Fatalf("%s push %d %s", q, a.status, a.body)
+		}
+		got := g.stored()
+		return got[len(got)-1]
+	}
+	if s := push(node1, "s1", "source=launch&launch_id=ln-1-7-12"); s.extra["instance_key"] != "in-1-7" || s.extra["launch_id"] != "ln-1-7-12" {
+		t.Fatalf("launch line fields %v", s.extra)
+	}
+	// Right after Potluck starts, agents may be sending a backlog: no stamp.
+	if s := push(node1, "s1", "source=journal"); s.extra["instance_key"] != "" {
+		t.Fatalf("a journal line right after start must not be stamped: %v", s.extra)
+	}
+	g.advance(StampQuiet)
+	if s := push(node1, "s1", "source=journal"); s.extra["source"] != "journal" || s.extra["instance_key"] != "in-1-7" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" {
+		t.Fatalf("journal line fields %v", s.extra)
+	}
+	if s := push(node2, "s2", "source=agent"); s.extra["instance_key"] != "" || s.extra["launch_id"] != "" || !strings.Contains(strings.Join(s.ignore, ","), "instance_key") {
+		t.Fatalf("a node without a launch must get no trace fields, and must not set them: %v %v", s.extra, s.ignore)
+	}
+	// A new launch on the node: lines of the one before may still come, so
+	// no stamp until it has been seen for StampSettle.
+	cur.Store("ln-1-8-13")
+	if s := push(node1, "s1", "source=journal"); s.extra["instance_key"] != "" {
+		t.Fatalf("a journal line just after a launch change must not be stamped: %v", s.extra)
+	}
+	g.advance(StampSettle)
+	if s := push(node1, "s1", "source=journal"); s.extra["launch_id"] != "ln-1-8-13" {
+		t.Fatalf("a settled launch must be stamped: %v", s.extra)
+	}
+	// A refused push means the agent keeps lines and sends them late.
+	g.relay.count(node1, false, ReasonRateLimited)
+	g.advance(StampQuiet - time.Second)
+	if s := push(node1, "s1", "source=journal"); s.extra["launch_id"] != "" {
+		t.Fatalf("a journal line soon after a refusal must not be stamped: %v", s.extra)
+	}
+	g.advance(time.Second)
+	if s := push(node1, "s1", "source=journal"); s.extra["launch_id"] != "ln-1-8-13" {
+		t.Fatalf("stamping must resume after the quiet time: %v", s.extra)
+	}
+	// A large batch is a sender catching up.
+	big := strings.Repeat(`{"_msg":"`+strings.Repeat("y", 1000)+`"}`+"\n", StampMaxBody/1000+2)
+	if a := g.push(node1, "s1", "source=journal", big); a.status != http.StatusNoContent {
+		t.Fatalf("big push %d %s", a.status, a.body)
+	}
+	if got := g.stored(); got[len(got)-1].extra["launch_id"] != "" {
+		t.Fatalf("a large batch must not be stamped: %v", got[len(got)-1].extra)
+	}
+}
+
+func TestRecordURL(t *testing.T) {
+	g := newRig(t)
+	u := g.relay.RecordURL()
+	if !strings.HasPrefix(u, g.store.URL+"/insert/jsonline?") || !strings.Contains(u, "_stream_fields=host%2Cservice%2Csource") || strings.Contains(u, "ignore_fields") {
+		t.Fatalf("record url %q", u)
+	}
+	g.set(func() { g.cfg.Enabled = false })
+	if g.relay.RecordURL() != "" {
+		t.Fatal("record url must be empty while logging is off")
+	}
+}
+
+func TestStatusReportsRecordFigures(t *testing.T) {
+	g := newRig(t)
+	if g.relay.Status().Records != nil {
+		t.Fatal("records reported before any were set")
+	}
+	g.relay.SetRecordFigures(func() any { return map[string]int{"dropped": 3} })
+	b, _ := json.Marshal(g.relay.Status())
+	if !strings.Contains(string(b), `"records":{"dropped":3}`) {
+		t.Fatalf("status %s", b)
 	}
 }

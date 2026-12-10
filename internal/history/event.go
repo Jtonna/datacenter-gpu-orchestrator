@@ -109,21 +109,32 @@ const (
 	// file, trash_id, size_bytes, reason (owner or clearing), profiles,
 	// deleted_at, removed_by. Model file: the file.
 	TModelRemoved = "modelRemoved"
+
+	// TPlacementChosen: a new instance was created on a placement, before any
+	// launch (scheduler/trace.go). Data: nodes (ids), budgets_mib, need_mib,
+	// measured, host_choice (when the host is chosen at load time),
+	// cause_request_id and request_ids (the requests it is started for). It
+	// carries the instance key, so a load that fails before its child starts
+	// still has its decision and its cause on record.
+	TPlacementChosen = "placementChosen"
 )
 
 // Event is one history record. Ts is unix milliseconds; Seq is monotonic per
 // process (events loaded from an earlier run keep theirs).
 type Event struct {
-	Ts        int64          `json:"ts"`
-	Seq       uint64         `json:"seq"`
-	Type      string         `json:"type"`
-	Severity  string         `json:"severity"`
-	Profile   string         `json:"profile,omitempty"`
-	ModelFile string         `json:"model_file,omitempty"`
-	Nodes     []string       `json:"nodes"`
-	SessionID string         `json:"session_id,omitempty"`
-	Summary   string         `json:"summary"`
-	Data      map[string]any `json:"data"`
+	Ts        int64    `json:"ts"`
+	Seq       uint64   `json:"seq"`
+	Type      string   `json:"type"`
+	Severity  string   `json:"severity"`
+	Profile   string   `json:"profile,omitempty"`
+	ModelFile string   `json:"model_file,omitempty"`
+	Nodes     []string `json:"nodes"`
+	SessionID string   `json:"session_id,omitempty"`
+	// InstanceKey is the trace key of the instance the event is about
+	// (scheduler/trace.go); absent for other events and older files.
+	InstanceKey string         `json:"instance_key,omitempty"`
+	Summary     string         `json:"summary"`
+	Data        map[string]any `json:"data"`
 }
 
 // Query selects events. Zero fields do not filter.

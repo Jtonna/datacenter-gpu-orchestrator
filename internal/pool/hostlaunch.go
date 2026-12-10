@@ -137,7 +137,7 @@ func (p *Pool) holdHost(spec scheduler.HostLaunchSpec) (*launch, string, error) 
 	}
 	a := p.agents[string(spec.Node)]
 	p.seq++
-	l := &launch{p: p, iid: spec.IID, node: spec.Node, name: a.reg.Name, profile: spec.Profile,
+	l := &launch{p: p, iid: spec.IID, node: spec.Node, name: a.reg.Name, profile: spec.Profile, key: spec.InstanceKey,
 		id:      fmt.Sprintf("ln-%d-%d-%d", p.o.Clock().UnixMilli(), spec.IID, p.seq),
 		base:    p.agentBase(a),
 		changed: make(chan struct{}, 1), done: make(chan struct{})}

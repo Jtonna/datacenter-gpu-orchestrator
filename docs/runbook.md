@@ -751,6 +751,59 @@ Potluck, its `llama-server` children, every agent, each launch and each node's j
 - **Retention and disk cap** are start flags of the store in the compose file (`-retentionPeriod=14d`, `-retention.maxDiskSpaceUsageBytes=20GiB`). Keep the settings `logs_retention_days` and `logs_max_disk_gib` equal to them; `/api/status` warns when they differ. After a change: `docker compose up -d potluck-logs`.
 - **Wipe**: `docker compose stop potluck-logs && sudo rm -rf /srv/potluck/logs-store && docker compose up -d potluck-logs`.
 
+### Observability records and transaction ids
+
+Besides log lines, Potluck writes three kinds of structured records to the same store while central logging is on (`internal/obsrec`). Every one of them is made from what Potluck already holds in memory: no node is asked for anything, and the workers keep pushing to Potluck as before.
+
+Every record has the standard base fields (`internal/logschema`, the logging standard): `host` (the machine the record is about, else Potluck's machine), `node_id`, `node_name` (a copy of `host` for now), `service` (`potluck`), `role` (`scheduler` for Potluck's own; `host`, `worker`, `idle` or `off` for a machine), `level` (`debug info notice warn error critical alert emergency`) and `level_from` (`default`). Events take `level` from their severity; requests are `info` when done, `warn` when refused, cancelled or answered 4xx, else `error`; stats are `info`, `warn` while the machine is `down`.
+
+- **`source:=event`**: every history event as it is recorded (including `placementChosen`, written when an instance is created on a placement, before any launch: its nodes, `need_mib`, the host choice and the requests it is started for, so a load that fails before its child starts still has its decision and cause on record): `type`, `level` (severity), `summary` as `_msg`, `profile`, `session_id`, `instance_key`, `nodes` (names) and `node_ids` (MACs), and `data.<key>` for each data field (a nested value is a JSON string; read it with `unpack_json`). A load started for waiting requests also has `cause_request_id`.
+- **`source:=request`**: one record per finished `/v1` or `/upstream` request: `request_id` (the request log's id, as in `/api/requests/<id>`), `status`, `reason`, `profile`, `short_name`, `ctx`, `tokens_in`, `tokens_reused`, `tokens_out`, `ttft_ms` (start to first token), `wait_ms`, `duration_ms`, `prefill_tps`, `decode_tps`, `client`, `caller`, `instance_key`, `session_id`, `nodes`, `node_ids`, `node_roles`. `node_id` is the host machine. No prompt or completion text, and no header.
+- **`source:=stats`**: one record per machine every 10 s, from the agents' heartbeats (2 s): `phase` (`idle`, `loading`, `serving`, `loaded_idle`, `cooldown` within 15 min after a load, `down`, `off`), `since_load_end_s`, `zone_state`, `group`, `role`, `agent_role` (the agent's own word), `launch_id`, `profile`, `instance_key`; `gpu0_*`/`gpu1_*`: `temp_c` and the window's `temp_c_max`, `clock_mhz` and the window's `clock_mhz_min`, `power_w`/`power_w_max`, `util_pct` (window average), `fan_pct`, `mem_used_bytes`; `cpu_temp_c`/`cpu_temp_c_max`, `headline_temp_c`/`_max`, `temp_<sensor label>_c`, `fan<n>_duty_pct`/`_rpm`, `cpu_util_pct`, `load1`, `mem_available_bytes`, `net_rx_mbps`/`net_tx_mbps` (primary link), `stats_age_ms`.
+
+The stream fields are `host`, `service` and `source`. The ids are plain fields, cheap to match exactly:
+
+| Id | What it names | Where it is |
+|---|---|---|
+| `request_id` | one request, from the front door | request records; `cause_request_id` and `data.request_ids` of `loadStarted` |
+| `instance_key` (`in-<created ms>-<instance id>`) | one instance, from its creation (before any launch) to its unload | events, requests, stats, every node's `source:=launch` lines, and a node's `journal`/`agent` lines only when the relay can tell the batch is fresh (see below) |
+| `session_id` (`ld-...`) | one load attempt of the instance | events, requests |
+| `launch_id` (`ln-...`) | one node's part of a load | launch, journal and agent lines, stats |
+
+The scheduler's own `llama-server` output (`source:=host`) carries `instance_id` (the instance id inside the key) and `profile`.
+
+**Journal and agent lines carry no launch of their own.** The relay stamps `launch_id`, `profile` and `instance_key` from the one launch the node holds when the batch arrives, which is right only for a fresh batch: the agent pushes at most every 2 s, and keeps lines and sends them late after any failed push. So the stamp is left off: for 2 min after Potluck starts and after any push of that node was refused or not taken by the store; for a body over 16 KiB (a sender catching up); and until the node's launch has been seen for 10 s at its pushes (lines from before it, or from the launch before, may still arrive). A node with no launch or with several gets none. Lines are never stamped with a wrong launch by a backlog the relay can see; one it cannot see (a network failure that never reached Potluck) can still mislabel lines, so for per-load counts use time ranges (the last query below), not `instance_key` on journal lines.
+
+`client` in request records is the body's OpenAI `user` field when the client set one (see "Request log"); some clients put an end-user id or e-mail address there. It is in `usage.db` already, and now also in the store and on `/logs/`.
+
+```sh
+Q() { curl -s "$H/api/logs/query" --data-urlencode "query=$1" --data-urlencode "limit=${2:-200}"; }
+# one request: its instance, then everything about that instance in time order
+Q 'source:=request request_id:=1796918833783001 | fields instance_key, session_id, status, ttft_ms'
+Q 'instance_key:="in-1796918533432-56" | sort by (_time)' 1000
+# the load a request caused (placementChosen always; loadStarted once the host child starts)
+Q 'source:=event cause_request_id:=1796918833783001 | fields _time, type, instance_key, data.nodes, data.host_choice'
+# one instance's lifecycle, events only
+Q 'source:=event instance_key:="in-1796918533432-56" | sort by (_time) | fields _time, type, _msg'
+# every load that failed: ended other than ready, or failed at a worker launch (before its child started)
+Q 'source:=event (type:=loadFinished -data.outcome:=ready OR type:=workerLaunchFailed) | fields _time, type, profile, instance_key, data.outcome, data.reason, nodes'
+# hottest machine and lowest clock while serving, last day
+Q 'source:=stats phase:=serving _time:24h | stats by (node_name) max(gpu0_temp_c_max) peak_c, min(gpu0_clock_mhz_min) min_mhz'
+# cool-down: temperature by minutes since the load ended
+Q 'source:=stats phase:=cooldown _time:7d | math round(since_load_end_s/60) as min | stats by (node_name, min) avg(gpu0_temp_c) c | sort by (node_name, min)' 2000
+# PS5 clock-limiter lines of one load: take its machines and time range from
+# its events (placementChosen to its unload), then count on those machines in
+# that range. The kernel rate-limits these lines: a "ps5_gpufreq_thermal: K
+# callbacks suppressed" line follows a burst, so the number of events is the
+# printed lines plus the K values (read them from _msg)
+Q 'source:=event instance_key:="in-1796918533432-56" | stats min(_time) from, max(_time) to, uniq_values(node_ids) machines'
+Q 'source:=journal node_id:in("<id1>","<id2>") ("limiting the clock" OR "ps5_gpufreq_thermal" "callbacks suppressed") _time:[<from>, <to>] | stats by (node_name) count() lines'
+```
+
+The stats records do not show the PS5 clock limiter itself: it pulls the GPU clock down for 0.1 to 0.3 s at a time (from 2230 to about 2150-2200 MHz), and the agent scrapes every 2 s or more, so `gpu0_clock_mhz_min` misses almost all of it. The journal lines above are the limiter's record; `gpu0_temp_c_max` near the module's `temp_limit` (85 C) shows when it is likely.
+
+The writer keeps at most 4 MiB of records in RAM while the store does not answer (the oldest go first) and retries every 5 s to 60 s. With `logs_enabled` off nothing is made or kept. `GET /api/status` `logs.records` has its figures: `queued`, `sent`, `dropped`, `failed_posts`, `last_error`; drops are also logged once a minute ("observability records dropped"). Records still queued at a shutdown are lost (so `schedulerStopping` seldom reaches the store), and a post that timed out after the store took it is sent again, so a record can appear twice. The stats window's max and min are over the 2 s polls of the agents' last stats, not over every heartbeat: a peak shorter than that can be missed. `data.request_ids` holds at most 50 ids; `data.request_count` is the number of requests waiting. The volume is about 70 000 records a day for eight machines (4 to 10 MB a day stored).
+
 ### Benchmarks
 
 The scheduler runs benchmarks through its own API and keeps every result in the database. Define benchmarks and suites, run them, read and compare the runs: [benchmark-guide.md](benchmark-guide.md). The web UI has a Benchmarks page.

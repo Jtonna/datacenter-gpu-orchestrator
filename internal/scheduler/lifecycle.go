@@ -51,6 +51,7 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 	in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phPreflight, placement: pl,
 		created: c.now, waiters: waiters, entryCreated: e.created, entrySeq: e.seq, entryClock: e.clock,
 		gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error]), hostAuto: autoWhy}
+	in.key = instanceKey(c.now, in.iid)
 	if p != base {
 		in.baseProf = base // the configured (or scoped) profile; in.prof is its hosted copy
 	}
@@ -141,6 +142,7 @@ func (c *schedCore) preflightDone(iid uint64, results []probeOutcome) {
 			c.record(history.TPreflightFailed, history.Warn, in.prof.Name,
 				fmt.Sprintf("Pre-flight of %s failed for %s (%s): %v.", in.prof.Name, c.nodeName(r.id), kind, r.err),
 				[]string{c.nodeName(r.id)}, "", map[string]any{"kind": kind, "addr": r.addr, "duration_s": secs(r.took), "err": r.err.Error()})
+			c.keyLast(in)
 			if pe != nil && pe.Stderr != "" {
 				c.log.Debug("pre-flight raw output", "node", r.id, "addr", r.addr, "stderr", pe.Stderr)
 			}
@@ -348,7 +350,7 @@ func (c *schedCore) healthy(iid uint64, err error) {
 	c.learnNeed(in)
 	for _, n := range in.placement.Nodes {
 		ns := c.ns(n.ID)
-		ns.hasPF, ns.hasClaim = false, false // forgotten when a load on the node succeeds
+		ns.hasPF, ns.hasClaim = false, false      // forgotten when a load on the node succeeds
 		c.noteLastFile(n.ID, lastFileOf(in.prof)) // its file is now likely in the node's cache (lastfile.go)
 	}
 	c.emitState(in, RunningReady)
@@ -563,6 +565,7 @@ func (c *schedCore) logPlacement(in *inst) {
 	}
 	c.log.Info("placement chosen", "profile", in.prof.Name, "nodes", nodeIDStrings(in.nodeIDs()), "budgets", budgets,
 		"need_mib", need, "measured", measured, "waiters", len(in.waiters))
+	c.historyPlacement(in, budgets, need, measured) // trace.go
 }
 
 func nodeIDStrings(ids []core.NodeID) []string {

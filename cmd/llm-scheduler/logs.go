@@ -25,7 +25,9 @@ const envLogsStoreURL = "LLM_SCHEDULER_LOGS_STORE_URL"
 // as before, without central logging.
 func newLogRelay(conf func() *config.Config, getPool func() *pool.Pool, log *slog.Logger) *logrelay.Relay {
 	node, launch := api.LogLookups(getPool)
+	launchKey, current := api.LogTraceLookups(getPool)
 	o := logrelay.Options{StoreURL: strings.TrimSpace(os.Getenv(envLogsStoreURL)), Logger: log, Node: node, Launch: launch,
+		LaunchKey: launchKey, Current: current,
 		Config: func() config.Logs { return conf().Logs }}
 	r, err := logrelay.New(o)
 	if err != nil {

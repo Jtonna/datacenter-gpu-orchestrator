@@ -2,6 +2,16 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## Scheduler v113 — observability records and transaction ids
+
+The release stays 0.1.12: scheduler only. The agent, the programs, the wire, the settings and the tables do not change (the agent rebuilt bit-identical, bb67eb56).
+
+- **What it adds.** With central logging on, Potluck writes structured records to the existing `potluck-logs` VictoriaLogs through its own relay: `source=event` (every history event, plus the new `placementChosen`), `source=request` (every finished request, no text) and `source=stats` (each machine every 10 s, with phase and thermal figures). They carry `request_id`, `instance_key`, `session_id` and `cause_request_id`, so one request can be followed to its load and the machines' figures while it ran. Every record has the standard base fields (`internal/logschema`): `host`, `service`, `role`, `level`, `level_from`; the stream is `host,service,source`. Runbook: "Observability records and transaction ids".
+- **Relay.** Journal and agent lines get the node's launch stamped only when the batch is fresh (2 min quiet after a start or a refused push, bodies under 16 KiB, launch seen for 10 s). `GET /api/status` `logs.records` has the record writer's queued, sent, dropped and failed figures.
+- **Live.** Image `llm-scheduler:v113-bc5ca09` (base `potluck-base:llama-c961d0e-fit`), live since 2026-12-10 19:40 UTC.
+- **Canaries.** qwen4-35b on desktop-llm over three consoles, 46.8 tok/s; qwen3.6-35b:128k-q8 hosted on a console, 69.7 tok/s. Both left a full trace in the store: request, `placementChosen` and `loadStarted` with the request as cause, `loadFinished`, stats in phase `serving` on every machine of the load, `instanceUnloaded`, under one `instance_key`. No record dropped.
+- **Going back.** `llm-scheduler:v112-defed1b` together with `programs/0.1.12-pre-v113` (identical programs). The records already stored stay and age out with the store's retention.
+
 ## 0.1.12 programs refresh (v112) — llama potluck-llama-v0.4.2, RPC delta upload
 
 The release stays 0.1.12: no agent, wire, setting, table or migration change. The llama programs and the scheduler image's own `llama-server` move together to `c961d0e7d83c49a67e703e292d26fc4fc8a0713b` (potluck-llama-v0.4.2).

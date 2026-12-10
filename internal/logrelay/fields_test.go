@@ -67,7 +67,7 @@ func TestExtraFieldsPlainValues(t *testing.T) {
 	if strings.Join(order, ",") != "node_id,node_name,platform,release,source,launch_id,profile" {
 		t.Fatalf("order %v", order)
 	}
-	if strings.Join(ignore, ",") != "actor,client_addr" {
+	if strings.Join(ignore, ",") != "actor,client_addr,instance_key" {
 		t.Fatalf("ignore_fields %v", ignore)
 	}
 }
@@ -120,7 +120,7 @@ func TestExtraFieldsEmptyValuesAreIgnoredFields(t *testing.T) {
 		if len(extra) != 2 || extra["source"] != "client" || extra["client_addr"] != "192.0.2.50" {
 			t.Fatalf("%q: %v", empty, extra)
 		}
-		if strings.Join(ignore, ",") != "node_id,node_name,platform,release,launch_id,profile,actor" {
+		if strings.Join(ignore, ",") != "node_id,node_name,platform,release,launch_id,profile,actor,instance_key" {
 			t.Fatalf("%q: ignore_fields %v", empty, ignore)
 		}
 	}

@@ -155,9 +155,10 @@ type snapshot struct {
 // UpstreamPlacement is where a ready instance runs, for a passthrough
 // request that holds no lease: what the request log keeps of its machines.
 type UpstreamPlacement struct {
-	Instance uint64
-	Session  string
-	Nodes    []LeaseNode // shared read-only: do not modify
+	Instance    uint64
+	InstanceKey string
+	Session     string
+	Nodes       []LeaseNode // shared read-only: do not modify
 }
 
 // New builds a scheduler for a validated config. Call Run to start it.
@@ -305,7 +306,7 @@ func (s *Scheduler) step(ev event) {
 			if k := instance.APIKeyOf(in.child); k != "" {
 				keys[name] = k
 			}
-			place[name] = UpstreamPlacement{Instance: in.iid, Session: in.sessionID, Nodes: s.core.leaseNodesOf(in)} // built once per instance
+			place[name] = UpstreamPlacement{Instance: in.iid, InstanceKey: in.key, Session: in.sessionID, Nodes: s.core.leaseNodesOf(in)} // built once per instance
 		}
 	}
 	pids := map[uint64]int{}
@@ -543,8 +544,10 @@ type Lease struct {
 	// roles, as placed when the request was admitted. Nodes is shared: never
 	// modify it.
 	Instance uint64
-	Session  string
-	Nodes    []LeaseNode
+	// InstanceKey is the instance's trace key (trace.go).
+	InstanceKey string
+	Session     string
+	Nodes       []LeaseNode
 	// Ctx is the context per slot the instance runs with (the server's own
 	// figure once read, else the planned one): the request log's ctx.
 	Ctx int
@@ -584,7 +587,7 @@ func (s *Scheduler) AcquireFor(ctx context.Context, model, benchRun string) (*Le
 	if !ok {
 		return nil, errUnknown(model)
 	}
-	w := &waiter{profile: p.Name, alias: alias, reply: make(chan answer, 1), benchRun: benchRun}
+	w := &waiter{profile: p.Name, alias: alias, reply: make(chan answer, 1), benchRun: benchRun, reqID: RequestIDFrom(ctx)}
 	if !s.post(ctx, evAcquire{w: w}) {
 		if ctx.Err() != nil {
 			return nil, errGone()
@@ -627,7 +630,7 @@ func (s *Scheduler) lease(a answer) (*Lease, error) {
 		stall = cfg.EffectiveStallTimeout(p)
 	}
 	return &Lease{ID: g.ID, Addr: g.Addr, APIKey: g.APIKey, Gone: g.Gone, CutBy: g.CutBy, Profile: g.Profile, Alias: g.Alias, StallTimeout: stall,
-		Instance: g.Instance, Session: g.Session, Nodes: g.Nodes, Ctx: g.Ctx, s: s}, nil
+		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, Nodes: g.Nodes, Ctx: g.Ctx, s: s}, nil
 }
 
 // Load is POST /api/load: a waiter that never disconnects (8.2 step 6).
