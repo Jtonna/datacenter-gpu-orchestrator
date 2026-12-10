@@ -107,6 +107,10 @@ func (p Projection) ModelMiB() int {
 	return sum
 }
 
+// DuplicateSharePct is how far above the file (in percent of it, besides
+// Tolerance) the model buffers may sum: tensors held twice.
+const DuplicateSharePct = 25
+
 // Tolerance is how far the model buffers may sum from the model file before
 // a run is implausible: 2% of the file, at least 128 MiB.
 func Tolerance(fileMiB int) int {
@@ -159,8 +163,12 @@ func Parse(stdout string, devices []string, modelBytes int64) (Projection, error
 		return Projection{}, fmt.Errorf("the model file's size is not known")
 	}
 	fileMiB := int((modelBytes + (1 << 19)) >> 20) // nearest MiB
-	if diff := abs(p.ModelMiB() - fileMiB); diff > Tolerance(fileMiB) {
-		return Projection{}, fmt.Errorf("the model buffers sum to %d MiB but the model file is %d MiB (more than %d MiB apart)", p.ModelMiB(), fileMiB, Tolerance(fileMiB))
+	// Below the file by more than Tolerance, or above it by more than
+	// Tolerance + DuplicateShare: a tensor llama.cpp keeps in two buffers
+	// (tied token embeddings, read on the host and used as the output layer
+	// on a device) is counted twice, so the sum may exceed the file.
+	if sum := p.ModelMiB(); sum < fileMiB-Tolerance(fileMiB) || sum > fileMiB+Tolerance(fileMiB)+fileMiB*DuplicateSharePct/100 {
+		return Projection{}, fmt.Errorf("the model buffers sum to %d MiB but the model file is %d MiB (outside -%d/+%d MiB)", sum, fileMiB, Tolerance(fileMiB), Tolerance(fileMiB)+fileMiB*DuplicateSharePct/100)
 	}
 	return p, nil
 }

@@ -105,7 +105,8 @@ fi
 for p in $PROFILES $EXTRA; do
   res=""; for i in $(seq 1 60); do
     res=$(curl -s -X POST "$C/api/projection" -d "{\"model\":\"$p\"}" | jq -r '.result // .error.message // .error')
-    case "$res" in started|running) sleep 3 ;; *) break ;; esac
+    # nodes just released by the previous pass settle for up to about 30 s
+    case "$res" in started|running|"no free node"*|"no placement"*) sleep 3 ;; *) break ;; esac
   done
   echo "-- projection $p: $res"
 done
