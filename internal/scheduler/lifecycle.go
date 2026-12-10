@@ -142,6 +142,7 @@ func (c *schedCore) preflightDone(iid uint64, results []probeOutcome) {
 			c.record(history.TPreflightFailed, history.Warn, in.prof.Name,
 				fmt.Sprintf("Pre-flight of %s failed for %s (%s): %v.", in.prof.Name, c.nodeName(r.id), kind, r.err),
 				[]string{c.nodeName(r.id)}, "", map[string]any{"kind": kind, "addr": r.addr, "duration_s": secs(r.took), "err": r.err.Error()})
+			c.keyLast(in)
 			if pe != nil && pe.Stderr != "" {
 				c.log.Debug("pre-flight raw output", "node", r.id, "addr", r.addr, "stderr", pe.Stderr)
 			}

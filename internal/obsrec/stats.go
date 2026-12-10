@@ -236,6 +236,11 @@ func (s *Sampler) Poll(ctx context.Context, now time.Time, emit bool) {
 			delete(s.win, id)
 		}
 	}
+	for id := range s.lastBusy {
+		if !seen[id] {
+			delete(s.lastBusy, id)
+		}
+	}
 }
 
 // phase is what the machine is doing, in the words of the plan.

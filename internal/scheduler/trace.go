@@ -41,21 +41,30 @@ func instanceKey(at time.Time, iid uint64) string {
 	return fmt.Sprintf("in-%d-%d", at.UnixMilli(), iid)
 }
 
+// maxCauseIDs bounds request_ids on one event (a burst of queued requests).
+const maxCauseIDs = 50
+
 // causeData adds the requests a load was started for: cause_request_id (the
-// first waiter with a request id) and request_ids (every such waiter). A load
-// asked for by POST /api/load has none and gets neither field.
+// first waiter with a request id), request_ids (the first maxCauseIDs such
+// waiters) and request_count (all of them). A load asked for by POST
+// /api/load has none and gets none of these fields.
 func causeData(in *inst, data map[string]any) {
 	var ids []int64
+	n := 0
 	for _, w := range in.waiters {
 		if w.reqID != 0 {
-			ids = append(ids, w.reqID)
+			n++
+			if len(ids) < maxCauseIDs {
+				ids = append(ids, w.reqID)
+			}
 		}
 	}
-	if len(ids) == 0 {
+	if n == 0 {
 		return
 	}
 	data["cause_request_id"] = ids[0]
 	data["request_ids"] = ids
+	data["request_count"] = n
 }
 
 // instanceKeyOfSession is the key of the instance whose load session is s,

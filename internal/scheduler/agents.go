@@ -340,6 +340,7 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 	c.record(history.TWorkerLaunchFailed, history.Warn, in.prof.Name,
 		fmt.Sprintf("The worker launch of %s on %s failed: %s (%s).", in.prof.Name, name, res.Reason, res.Message),
 		[]string{name}, "", data)
+	c.keyLast(in)
 	switch res.Reason {
 	case agentproto.ReasonModelSourceUnreachable:
 		// The request stays queued and is tried again after the hold, until
@@ -498,6 +499,7 @@ func (c *schedCore) raiseNeedOnKill(in *inst, node core.NodeID, ex *agentproto.E
 		fmt.Sprintf("The need of %s was raised from %d to %d MiB after its worker on %s was ended by %s.",
 			in.prof.Name, info.Need.MiB, raised, c.nodeName(node), ex.Reason),
 		[]string{c.nodeName(node)}, in.sessionID, map[string]any{"from_mib": info.Need.MiB, "to_mib": raised, "exit": ex.Reason})
+	c.keyLast(in)
 }
 
 // forceUnload is agent contract 7.2's force unload of a node: the instance on

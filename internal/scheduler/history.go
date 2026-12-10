@@ -36,7 +36,7 @@ func (c *schedCore) takeHistory() []history.Event {
 // record appends an event stamped with the step's time.
 func (c *schedCore) record(typ, sev, profile, summary string, nodes []string, session string, data map[string]any) {
 	e := history.Event{Ts: c.now.UnixMilli(), Type: typ, Severity: sev, Profile: profile, Nodes: nodes,
-		SessionID: session, InstanceKey: c.keyFor(profile, session), Summary: summary, Data: data}
+		SessionID: session, InstanceKey: c.instanceKeyOfSession(session), Summary: summary, Data: data}
 	if p := c.profile(profile); p != nil {
 		e.ModelFile = p.Model
 	}
@@ -63,20 +63,15 @@ func (c *schedCore) recordInst(in *inst, typ, sev, summary string, data map[stri
 		data["bench_run"] = in.benchRun
 	}
 	c.record(typ, sev, in.prof.Name, summary, c.placementNames(in), in.sessionID, data)
-	c.hist[len(c.hist)-1].InstanceKey = in.key
+	c.keyLast(in)
 }
 
-// keyFor is the instance key an event gets: the instance of its load
-// session, else the profile's current instance (an event about a load that
-// failed before its child started has no session yet).
-func (c *schedCore) keyFor(profile, session string) string {
-	if k := c.instanceKeyOfSession(session); k != "" || session != "" {
-		return k
-	}
-	if in := c.insts[profile]; in != nil {
-		return in.key
-	}
-	return ""
+// keyLast gives the event just recorded the key of the instance it is about:
+// for an event about one instance that has no load session yet (a worker
+// launch or a pre-flight that failed). Events with neither a session nor
+// such a call stay keyless; a profile's current instance is never assumed.
+func (c *schedCore) keyLast(in *inst) {
+	c.hist[len(c.hist)-1].InstanceKey = in.key
 }
 
 // nodeName is the hostname of a node, else its id.

@@ -794,6 +794,8 @@ func TestConnectionsAreKeptOrClosedAsDocumented(t *testing.T) {
 // instance key of its launch; a journal or agent line of a node that holds
 // one launch gets that launch's id, profile and instance key.
 func TestTrace_RelayStampsInstanceKey(t *testing.T) {
+	var cur atomic.Value
+	cur.Store("ln-1-7-12")
 	g := newRig(t, func(o *Options) {
 		o.LaunchKey = func(lid, node string) string {
 			if lid == "ln-1-7-12" && node == node1 {
@@ -802,34 +804,62 @@ func TestTrace_RelayStampsInstanceKey(t *testing.T) {
 			return ""
 		}
 		o.Current = func(node string) (string, string, string, bool) {
-			if node == node1 {
-				return "ln-1-7-12", "gemma-4-12b", "in-1-7", true
+			if l := cur.Load().(string); node == node1 && l != "" {
+				return l, "gemma-4-12b", "in-1-7", true
 			}
 			return "", "", "", false
 		}
 	})
 	lines := `{"_msg":"x"}` + "\n"
-	if a := g.push(node1, "s1", "source=launch&launch_id=ln-1-7-12", lines); a.status != http.StatusNoContent {
-		t.Fatalf("launch push %d %s", a.status, a.body)
+	push := func(node, sid, q string) stored {
+		t.Helper()
+		if a := g.push(node, sid, q, lines); a.status != http.StatusNoContent {
+			t.Fatalf("%s push %d %s", q, a.status, a.body)
+		}
+		got := g.stored()
+		return got[len(got)-1]
 	}
-	if a := g.push(node1, "s1", "source=journal", lines); a.status != http.StatusNoContent {
-		t.Fatalf("journal push %d %s", a.status, a.body)
-	}
-	if a := g.push(node2, "s2", "source=agent", lines); a.status != http.StatusNoContent {
-		t.Fatalf("agent push %d %s", a.status, a.body)
-	}
-	got := g.stored()
-	if len(got) != 3 {
-		t.Fatalf("stored %d", len(got))
-	}
-	if s := got[0]; s.extra["instance_key"] != "in-1-7" || s.extra["launch_id"] != "ln-1-7-12" {
+	if s := push(node1, "s1", "source=launch&launch_id=ln-1-7-12"); s.extra["instance_key"] != "in-1-7" || s.extra["launch_id"] != "ln-1-7-12" {
 		t.Fatalf("launch line fields %v", s.extra)
 	}
-	if s := got[1]; s.extra["source"] != "journal" || s.extra["instance_key"] != "in-1-7" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" {
+	// Right after Potluck starts, agents may be sending a backlog: no stamp.
+	if s := push(node1, "s1", "source=journal"); s.extra["instance_key"] != "" {
+		t.Fatalf("a journal line right after start must not be stamped: %v", s.extra)
+	}
+	g.advance(StampQuiet)
+	if s := push(node1, "s1", "source=journal"); s.extra["source"] != "journal" || s.extra["instance_key"] != "in-1-7" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" {
 		t.Fatalf("journal line fields %v", s.extra)
 	}
-	if s := got[2]; s.extra["instance_key"] != "" || s.extra["launch_id"] != "" || !strings.Contains(strings.Join(s.ignore, ","), "instance_key") {
+	if s := push(node2, "s2", "source=agent"); s.extra["instance_key"] != "" || s.extra["launch_id"] != "" || !strings.Contains(strings.Join(s.ignore, ","), "instance_key") {
 		t.Fatalf("a node without a launch must get no trace fields, and must not set them: %v %v", s.extra, s.ignore)
+	}
+	// A new launch on the node: lines of the one before may still come, so
+	// no stamp until it has been seen for StampSettle.
+	cur.Store("ln-1-8-13")
+	if s := push(node1, "s1", "source=journal"); s.extra["instance_key"] != "" {
+		t.Fatalf("a journal line just after a launch change must not be stamped: %v", s.extra)
+	}
+	g.advance(StampSettle)
+	if s := push(node1, "s1", "source=journal"); s.extra["launch_id"] != "ln-1-8-13" {
+		t.Fatalf("a settled launch must be stamped: %v", s.extra)
+	}
+	// A refused push means the agent keeps lines and sends them late.
+	g.relay.count(node1, false, ReasonRateLimited)
+	g.advance(StampQuiet - time.Second)
+	if s := push(node1, "s1", "source=journal"); s.extra["launch_id"] != "" {
+		t.Fatalf("a journal line soon after a refusal must not be stamped: %v", s.extra)
+	}
+	g.advance(time.Second)
+	if s := push(node1, "s1", "source=journal"); s.extra["launch_id"] != "ln-1-8-13" {
+		t.Fatalf("stamping must resume after the quiet time: %v", s.extra)
+	}
+	// A large batch is a sender catching up.
+	big := strings.Repeat(`{"_msg":"`+strings.Repeat("y", 1000)+`"}`+"\n", StampMaxBody/1000+2)
+	if a := g.push(node1, "s1", "source=journal", big); a.status != http.StatusNoContent {
+		t.Fatalf("big push %d %s", a.status, a.body)
+	}
+	if got := g.stored(); got[len(got)-1].extra["launch_id"] != "" {
+		t.Fatalf("a large batch must not be stamped: %v", got[len(got)-1].extra)
 	}
 }
 
@@ -842,5 +872,17 @@ func TestRecordURL(t *testing.T) {
 	g.set(func() { g.cfg.Enabled = false })
 	if g.relay.RecordURL() != "" {
 		t.Fatal("record url must be empty while logging is off")
+	}
+}
+
+func TestStatusReportsRecordFigures(t *testing.T) {
+	g := newRig(t)
+	if g.relay.Status().Records != nil {
+		t.Fatal("records reported before any were set")
+	}
+	g.relay.SetRecordFigures(func() any { return map[string]int{"dropped": 3} })
+	b, _ := json.Marshal(g.relay.Status())
+	if !strings.Contains(string(b), `"records":{"dropped":3}`) {
+		t.Fatalf("status %s", b)
 	}
 }

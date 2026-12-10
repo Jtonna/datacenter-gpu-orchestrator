@@ -69,10 +69,10 @@ func TestTrace_RequestIDOnContext(t *testing.T) {
 	}
 }
 
-// An event about the profile while its instance exists, recorded with no
-// load session (a worker launch that failed before the child started, the
-// back-off after it), gets the instance's key.
-func TestTrace_SessionlessEventGetsTheCurrentInstancesKey(t *testing.T) {
+// A session-less event about a profile is not given the key of the
+// profile's current instance (a projection, a refusal); only keyLast keys
+// one, for an event about that instance.
+func TestTrace_SessionlessEventIsKeylessUnlessKeyed(t *testing.T) {
 	h := newHarness(t).nodes(ps5("a", 2, 15000))
 	h.llama("m", 8000)
 	h.request("m")
@@ -80,13 +80,17 @@ func TestTrace_SessionlessEventGetsTheCurrentInstancesKey(t *testing.T) {
 	if in == nil {
 		t.Fatal("no instance")
 	}
-	if got := h.c.keyFor("m", ""); got != in.key {
-		t.Fatalf("keyFor = %q, want %q", got, in.key)
+	h.c.record("requestRefused", "warn", "m", "x", nil, "", nil)
+	if got := h.c.hist[len(h.c.hist)-1].InstanceKey; got != "" {
+		t.Fatalf("a session-less event got key %q", got)
 	}
-	if got := h.c.keyFor("other", ""); got != "" {
-		t.Fatalf("a profile without an instance has no key, got %q", got)
+	h.c.record("workerLaunchFailed", "warn", "m", "x", nil, "", nil)
+	h.c.keyLast(in)
+	if got := h.c.hist[len(h.c.hist)-1].InstanceKey; got != in.key {
+		t.Fatalf("keyLast = %q, want %q", got, in.key)
 	}
-	if got := h.c.keyFor("m", "ld-unknown"); got != "" {
-		t.Fatalf("an unknown session must not fall back, got %q", got)
+	h.c.record("x", "info", "m", "x", nil, "ld-unknown", nil)
+	if got := h.c.hist[len(h.c.hist)-1].InstanceKey; got != "" {
+		t.Fatalf("an unknown session must not get a key, got %q", got)
 	}
 }

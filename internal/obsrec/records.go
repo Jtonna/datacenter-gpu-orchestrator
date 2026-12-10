@@ -3,6 +3,7 @@ package obsrec
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -53,19 +54,27 @@ func EventRecord(e history.Event, l Local, idOf IDOf) map[string]any {
 		for _, n := range e.Nodes {
 			if idOf != nil {
 				if id, ok := idOf(n); ok {
-					ids = append(ids, id)
-					continue
+					ids = append(ids, id) // a name not known is left out
 				}
 			}
-			ids = append(ids, n) // already an id, or not known
 		}
-		rec["node_ids"] = strings.Join(ids, ",")
+		if len(ids) > 0 {
+			rec["node_ids"] = strings.Join(ids, ",")
+		}
 	}
 	for k, v := range e.Data {
 		key := "data." + k
 		switch x := v.(type) {
 		case nil:
-		case string, bool, float64, float32, int, int64, uint64, int32, uint32, json.Number:
+		case float64:
+			if !math.IsNaN(x) && !math.IsInf(x, 0) { // JSON has no NaN or Inf: the record would not encode
+				rec[key] = x
+			}
+		case float32:
+			if f := float64(x); !math.IsNaN(f) && !math.IsInf(f, 0) {
+				rec[key] = x
+			}
+		case string, bool, int, int64, uint64, int32, uint32, json.Number:
 			rec[key] = x
 		default:
 			if b, err := json.Marshal(x); err == nil {

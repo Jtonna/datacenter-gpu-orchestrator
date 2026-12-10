@@ -267,11 +267,20 @@ func (w *Writer) Run(ctx context.Context) {
 		pause := time.Duration(0)
 		t := time.NewTicker(w.o.SendEvery)
 		defer t.Stop()
+		var told uint64 // drops already logged
+		lastTold := time.Now()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
+			}
+			if time.Since(lastTold) >= time.Minute {
+				lastTold = time.Now()
+				if f := w.Figures(); f.Dropped > told {
+					w.log.Warn("observability records dropped", "dropped", f.Dropped-told, "dropped_total", f.Dropped, "queued", f.Queued, "last_error", f.LastError)
+					told = f.Dropped
+				}
 			}
 			if pause > 0 {
 				select {

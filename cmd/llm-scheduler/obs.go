@@ -40,6 +40,7 @@ func startObservability(ctx context.Context, d obsDeps) *obsrec.Writer {
 	}
 	w := obsrec.New(obsrec.Options{URL: d.relay.RecordURL, Logger: d.log})
 	w.Run(ctx)
+	d.relay.SetRecordFigures(func() any { return w.Figures() })
 	local := func() obsrec.Local {
 		name := "local"
 		if c := d.conf(); c != nil && c.LocalNodeName() != "" {
@@ -55,11 +56,19 @@ func startObservability(ctx context.Context, d obsDeps) *obsrec.Writer {
 	// S1: the history events, as recorded (the subscriber runs on the
 	// recording goroutine: it only encodes and queues).
 	if d.hist != nil && d.hist.On() {
-		d.hist.Subscribe(func(e history.Event) { w.Add(obsrec.EventRecord(e, local(), idOf)) })
+		d.hist.Subscribe(func(e history.Event) {
+			if w.On() {
+				w.Add(obsrec.EventRecord(e, local(), idOf))
+			}
+		})
 	}
 	// S2: every finished request.
 	if d.reqs != nil {
-		d.reqs.SetSink(func(r usage.Request) { w.Add(obsrec.RequestRecord(r, local())) })
+		d.reqs.SetSink(func(r usage.Request) {
+			if w.On() {
+				w.Add(obsrec.RequestRecord(r, local()))
+			}
+		})
 	}
 	// S3: the stats sampler, from the agents' last heartbeats.
 	if d.pool != nil && d.sched != nil {
