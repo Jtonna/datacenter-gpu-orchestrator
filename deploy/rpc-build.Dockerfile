@@ -4,10 +4,10 @@
 # (https://github.com/Jtonna/llama.cpp-for-datacenter-gpu-orchestrator) and
 # installs it as `llama-server-rpc`.
 #
-# Pinned fork commit: 128216897284863bbf1e89d9f80f6e426332a3de (potluck-llama-v0.4.1),
-# the llama build of release 0.1.12 from its third programs refresh (v0.4.0 plus the fork's
-# changes 8 to 10: Vulkan q8_0 sparse flash-attention gate, the qwen4exp hop, batched
-# SUPPORTS_OP; upstream f7c9e791e; llama RPC protocol 11.0.0, 101 ops, unchanged). It must
+# Pinned fork commit: c961d0e7d83c49a67e703e292d26fc4fc8a0713b (potluck-llama-v0.4.2),
+# the llama build of release 0.1.12 from its fourth programs refresh (v0.4.1 plus the RPC
+# delta upload: command 26, used only when both sides set its HELLO bit; upstream
+# f7c9e791e). It must
 # equal builds.llama in the served release.json: the scheduler checks its own
 # llama-server against it at start (agent contract 5.1). Pass LLAMA_COMMIT to build
 # another commit.
@@ -37,7 +37,7 @@ RUN if [ -z "$BASE_IMAGE" ]; then echo "BASE_IMAGE is required: pass --build-arg
 
 FROM nvidia/cuda:13.3.1-devel-ubuntu24.04 AS build
 ARG LLAMA_REMOTE=https://github.com/Jtonna/llama.cpp-for-datacenter-gpu-orchestrator.git
-ARG LLAMA_COMMIT=128216897284863bbf1e89d9f80f6e426332a3de
+ARG LLAMA_COMMIT=c961d0e7d83c49a67e703e292d26fc4fc8a0713b
 ARG JOBS=12
 RUN apt-get update && apt-get install -y --no-install-recommends git cmake ninja-build g++ ca-certificates \
     && rm -rf /var/lib/apt/lists/*

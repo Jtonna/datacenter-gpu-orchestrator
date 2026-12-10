@@ -2,6 +2,16 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 programs refresh (v112) — llama potluck-llama-v0.4.2, RPC delta upload
+
+The release stays 0.1.12: no agent, wire, setting, table or migration change. The llama programs and the scheduler image's own `llama-server` move together to `c961d0e7d83c49a67e703e292d26fc4fc8a0713b` (potluck-llama-v0.4.2).
+
+- **What the llama build brings.** v0.4.1 plus the RPC delta upload: a new command 26, used only when both ends set its HELLO bit, so it is byte-identical in output. The fork's A/B measured decode 13 % faster at 27.6k context and 20 % at 52k.
+- **Live.** Image `llm-scheduler:v112-defed1b` (base `potluck-base:llama-c961d0e-fit`) with the staged `programs/0.1.12`, live since 2026-12-10 15:41 UTC; every node had the new programs within 8 s.
+- **Canaries.** qwen4-35b hosted on desktop-llm over three consoles: `build 13208 (c961d0e7d)`, host last, 47.7 tok/s on a short prompt, 42.0 tok/s at 26.9k prompt tokens, 40.8 tok/s at 56.7k. qwen3.6-35b:128k-q8 hosted on a console: 69.2 tok/s on a short prompt.
+- **Measured figures after the llama change.** As at v111, qwen4-35b had no host room until measured on the new build: one load with `host_overhead_mib` 500 (measured 154 MiB), then back to 1024. No other production profile needed it. See `deploy/scripts/release/plan-profiles.sh`.
+- **Going back.** `llm-scheduler:v111-620e64f` together with `programs/0.1.12-pre-v112`.
+
 ## 0.1.12 programs refresh (v111) — llama potluck-llama-v0.4.1
 
 The release stays 0.1.12: no agent, wire, setting, table or migration change. The llama programs of the release and the scheduler image's own `llama-server` move together to the fork commit `128216897284863bbf1e89d9f80f6e426332a3de` (potluck-llama-v0.4.1).
