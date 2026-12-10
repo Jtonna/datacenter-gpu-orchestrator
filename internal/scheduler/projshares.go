@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
 )
 
 // Values of PlanMemoryNode.RuntimeSource.
@@ -17,7 +18,22 @@ const (
 	// RuntimeSameKind: the highest residual measured on another node of the
 	// same device kind, on any build (a node never measured borrows it).
 	RuntimeSameKind = "measured_same_kind"
+	// RuntimeLocalDefault: a device in the host process whose projection
+	// carries the backend's scratch: what the scratch leaves out, by
+	// backend (cudaContextMiB per CUDA context, 0 otherwise), until the
+	// node measures its own.
+	RuntimeLocalDefault = "local_backend_default"
 )
+
+// cudaContextMiB is a CUDA context's memory beyond the scratch llama.cpp
+// reports: the cuBLAS handle (about 66 MiB on the 5060 and 2070S). A draft
+// context (MTP, a draft model) on the device has its own.
+const cudaContextMiB = 66
+
+// workerDequantBytesPerCell is what an RPC worker allocates per KV cell
+// for flash attention's dequantized K/V (about 4 KiB per cell for a q8_0
+// cache, 256 MiB at 64k): the tool cannot see a remote backend's scratch.
+const workerDequantBytesPerCell = 4096
 
 // projShare is one node's share from a projection (design 3.5):
 //
@@ -31,7 +47,9 @@ type projShare struct {
 	model, context, compute int
 	output                  int // the output buffer; 0 on a row without it
 	self                    int // the tool's self figure (JSON form); 0 on a row without it
-	device                  int // what is charged for the device: self, else model + context + compute
+	device                  int // what is charged for the device: self (+ scratch + dequant), else model + context + compute
+	scratch                 int // the backend's run-time memory llama.cpp reports for the row and its draft (local backends)
+	dequant                 int // an RPC worker's flash-attention dequant buffer (workerDequantBytesPerCell)
 	runtime                 int
 	runtimeSrc              string
 	// host is, on the node that hosts the load when its device memory is
@@ -65,6 +83,25 @@ func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info Nee
 		rt, src := c.runtimeOn(pl.Nodes[j].ID)
 		s := projShare{model: d.ModelMiB, context: d.ContextMiB, compute: d.ComputeMiB, output: d.OutputMiB,
 			device: d.DeviceMiB(), runtime: rt, runtimeSrc: src}
+		if row.Doc.ScratchKnown {
+			s.scratch = d.ScratchMiB + draftScratch(d.Draft)
+			if d.Backend == "RPC" {
+				if row.Doc.FlashAttn {
+					s.dequant = int((int64(row.Doc.NCtx)*workerDequantBytesPerCell + (1<<20 - 1)) >> 20)
+				}
+			} else if src == RuntimeFromSetting {
+				// a device in the host process: its scratch is reported, so
+				// the setting (sized for what a worker's process leaves out)
+				// gives way to what the scratch leaves out
+				s.runtime, s.runtimeSrc = 0, RuntimeLocalDefault
+				if d.Backend == "CUDA" {
+					s.runtime = cudaContextMiB
+					if d.Draft != nil {
+						s.runtime += cudaContextMiB
+					}
+				}
+			}
+		}
 		if row.Doc.LazySplit { // the JSON form: self is the tool's own sum (in the text form it is the parts')
 			s.self = d.SelfMiB
 		}
@@ -79,6 +116,7 @@ func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info Nee
 				s.host = c.projectedHostMiB(p, row.Doc)
 			}
 		}
+		s.device += s.scratch + s.dequant
 		s.share = s.device + s.runtime + s.host
 		out[j] = s
 	}
@@ -122,6 +160,12 @@ func (c *schedCore) projectedText(row *projRow, s projShare) string {
 	if s.self > 0 && s.self != s.model+s.context+s.compute+s.output {
 		parts += fmt.Sprintf(" (%d as llama.cpp sums them)", s.self)
 	}
+	if s.scratch > 0 {
+		parts += fmt.Sprintf(" + backend scratch %d", s.scratch)
+	}
+	if s.dequant > 0 {
+		parts += fmt.Sprintf(" + worker flash-attention dequant %d", s.dequant)
+	}
 	if sc := row.Doc.SelfCheck; sc != nil {
 		return fmt.Sprintf("logged by a load of %s on %s (llama.cpp's projection, build %s, disagreed with its log) for this node set and split: %s + runtime %d MiB (%s)",
 			sc.Profile, dateOf(sc.At), shortBuild(row.Doc.LlamaBuild), parts, s.runtime, runtimeWords(s.runtimeSrc))
@@ -138,8 +182,18 @@ func runtimeWords(src string) string {
 		return "measured on the node on another llama build"
 	case RuntimeSameKind:
 		return "measured on a node of the same device kind"
+	case RuntimeLocalDefault:
+		return "the backend's default beyond its reported scratch"
 	}
 	return "device_overhead_mib"
+}
+
+// draftScratch is a draft's scratch, 0 without a draft.
+func draftScratch(d *needstore.ProjectionDraft) int {
+	if d == nil {
+		return 0
+	}
+	return d.ScratchMiB
 }
 
 // shortBuild is a commit cut to 8 characters for messages.

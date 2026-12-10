@@ -45,6 +45,7 @@ type ProjectionFigures struct {
 	SelfMiB     int              `json:"self_mib,omitempty"`
 	ResidentMiB int              `json:"resident_mib,omitempty"`
 	LazyMiB     int              `json:"lazy_mib,omitempty"`
+	ScratchMiB  int              `json:"scratch_mib,omitempty"` // backend run-time memory, not in SelfMiB
 	Draft       *ProjectionDraft `json:"draft,omitempty"`
 }
 
@@ -55,6 +56,7 @@ type ProjectionDraft struct {
 	ComputeMiB int `json:"compute_mib"`
 	OutputMiB  int `json:"output_mib"`
 	SelfMiB    int `json:"self_mib"`
+	ScratchMiB int `json:"scratch_mib,omitempty"`
 }
 
 // DeviceMiB is what the line's device holds: SelfMiB when the row has it,
@@ -97,6 +99,12 @@ type ProjectionDoc struct {
 	// LazyMiB apart (the tool's JSON form); a row without it (text form, or
 	// written before it) is charged by the model's own tensor list.
 	LazySplit bool `json:"lazy_split,omitempty"`
+	// ScratchKnown: the lines carry the backends' scratch (fitparams);
+	// NCtx and FlashAttn as the tool printed them (workers' flash-attention
+	// dequant buffer, projshares.go).
+	ScratchKnown bool `json:"scratch_known,omitempty"`
+	NCtx         int  `json:"n_ctx,omitempty"`
+	FlashAttn    bool `json:"flash_attn,omitempty"`
 	// FitBuild is the build commit the tool's JSON form named; Fit is that
 	// object as printed, fields this build does not read included.
 	FitBuild string          `json:"fit_build,omitempty"`

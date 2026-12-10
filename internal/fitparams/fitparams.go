@@ -47,6 +47,10 @@ type Figures struct {
 	ComputeMiB int `json:"compute_mib"`
 	OutputMiB  int `json:"output_mib,omitempty"`
 	SelfMiB    int `json:"self_mib,omitempty"`
+	// ScratchMiB is the backend's run-time memory (CUDA pool and cuBLAS
+	// workspace, the Vulkan flash-attention buffer), JSON form of builds
+	// that print it (fork change 13); not in SelfMiB. Local backends only.
+	ScratchMiB int `json:"scratch_mib,omitempty"`
 }
 
 // TotalMiB is model + context + compute.
@@ -60,6 +64,7 @@ type Draft struct {
 	ComputeMiB int `json:"compute_mib"`
 	OutputMiB  int `json:"output_mib"`
 	SelfMiB    int `json:"self_mib"`
+	ScratchMiB int `json:"scratch_mib,omitempty"` // not in SelfMiB
 }
 
 // Device is one device line: the name as printed and its figures. Kind
@@ -93,7 +98,14 @@ type Projection struct {
 	Host      Host     `json:"host"`
 	LazySplit bool     `json:"lazy_split,omitempty"`
 	Build     string   `json:"build,omitempty"`
-	Raw       []byte   `json:"-"`
+	// ScratchKnown: the rows carry the scratch figure (a build with fork
+	// change 13). NCtx is the context over every slot and FlashAttn whether
+	// flash attention is on, as the JSON form prints them (0/false in the
+	// text form).
+	ScratchKnown bool   `json:"scratch_known,omitempty"`
+	NCtx         int    `json:"n_ctx,omitempty"`
+	FlashAttn    bool   `json:"flash_attn,omitempty"`
+	Raw          []byte `json:"-"`
 }
 
 // ModelMiB is the model buffers over every device and the host: the whole

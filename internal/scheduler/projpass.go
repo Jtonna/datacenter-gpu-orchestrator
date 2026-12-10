@@ -390,7 +390,8 @@ func (c *schedCore) projected(e evProjected) {
 		Schema: needstore.ProjectionSchema, Key: ps.in.keyDoc, Profile: ps.profile, Argv: argv, Env: ps.in.env,
 		Host:       host,
 		LlamaBuild: c.proj.build, Release: c.buildRelease, ModelBytes: ps.in.bytes, MeasuredAt: c.now, ToolMS: e.res.Took.Milliseconds(),
-		LazySplit: proj.LazySplit, FitBuild: proj.Build, Fit: proj.Raw}}}
+		LazySplit: proj.LazySplit, FitBuild: proj.Build, Fit: proj.Raw,
+		ScratchKnown: proj.ScratchKnown, NCtx: proj.NCtx, FlashAttn: proj.FlashAttn}}}
 	perNode := make([]map[string]any, 0, len(proj.Devices))
 	for i, d := range proj.Devices {
 		// in --device order, by kind: the row serves any node set of these kinds
@@ -418,9 +419,9 @@ func (c *schedCore) projected(e evProjected) {
 
 // storedFigures is a projection line as the store keeps it.
 func storedFigures(f fitparams.Figures, d *fitparams.Draft) needstore.ProjectionFigures {
-	out := needstore.ProjectionFigures{ModelMiB: f.ModelMiB, ContextMiB: f.ContextMiB, ComputeMiB: f.ComputeMiB, OutputMiB: f.OutputMiB, SelfMiB: f.SelfMiB}
+	out := needstore.ProjectionFigures{ModelMiB: f.ModelMiB, ContextMiB: f.ContextMiB, ComputeMiB: f.ComputeMiB, OutputMiB: f.OutputMiB, SelfMiB: f.SelfMiB, ScratchMiB: f.ScratchMiB}
 	if d != nil {
-		out.Draft = &needstore.ProjectionDraft{ModelMiB: d.ModelMiB, ContextMiB: d.ContextMiB, ComputeMiB: d.ComputeMiB, OutputMiB: d.OutputMiB, SelfMiB: d.SelfMiB}
+		out.Draft = &needstore.ProjectionDraft{ModelMiB: d.ModelMiB, ContextMiB: d.ContextMiB, ComputeMiB: d.ComputeMiB, OutputMiB: d.OutputMiB, SelfMiB: d.SelfMiB, ScratchMiB: d.ScratchMiB}
 	}
 	return out
 }

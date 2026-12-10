@@ -281,3 +281,27 @@ func TestProjectionKeyNamesTheTextForm(t *testing.T) {
 		t.Fatalf("argv %q key %s", in.argv, in.keyDoc)
 	}
 }
+
+// A build that prints the backends' scratch: each RPC worker is charged its
+// self plus the flash-attention dequant buffer (4 KiB per cell; the tool
+// cannot see a remote backend's scratch) and the runtime as before.
+func TestProjectionJSON_ScratchAndWorkerDequant(t *testing.T) {
+	h := loopTight(t)
+	h.request("loop")
+	ef := h.lastProject()
+	out := strings.Replace(h.loopJSON(ef), `"n_ctx":4096,`, `"n_ctx":16384,"flash_attn":"enabled",`, 1)
+	out = strings.Replace(out, `"self":329}`, `"self":329,"scratch":40}`, 1)
+	h.step(evProjected{job: ef.job, res: fitparams.Result{Stdout: out, Took: time.Second}})
+	var row *projRow
+	for _, r := range h.c.proj.rows {
+		row = r
+	}
+	if row == nil || !row.Doc.ScratchKnown || row.Doc.NCtx != 16384 || !row.Doc.FlashAttn || row.Doc.Host.ScratchMiB != 40 {
+		t.Fatalf("row %+v", row)
+	}
+	h.passStopSeen()
+	ts := targets(h.lastLaunch())
+	if ts["a"].ExpectMiB != 2946+64+600 || ts["b"].ExpectMiB != 11255+64+600 {
+		t.Fatalf("expect_mib a %d b %d", ts["a"].ExpectMiB, ts["b"].ExpectMiB)
+	}
+}

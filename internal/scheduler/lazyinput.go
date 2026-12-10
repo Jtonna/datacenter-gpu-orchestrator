@@ -141,7 +141,7 @@ func (c *schedCore) projectedHostMiB(p *core.Profile, d needstore.ProjectionDoc)
 		if lazyReads(p, c.cfg.Defaults.HostNoMmap) {
 			lazy = min(lazy, max(c.cfg.Defaults.HostLazyResidentMiB, 0))
 		}
-		return hostSelfMiB(h) + lazy
+		return hostSelfMiB(h) + lazy + h.ScratchMiB + draftScratch(h.Draft)
 	}
 	lazy, allow := c.lazyAllowance(p, h.ModelMiB)
 	return h.ModelMiB - lazy + allow + h.ContextMiB + h.ComputeMiB

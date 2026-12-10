@@ -21,8 +21,10 @@ type (
 		Build  *struct {
 			Commit *string `json:"commit"`
 		} `json:"build"`
-		Devices *[]jsonDevice `json:"devices"`
-		Host    *jsonHost     `json:"host"`
+		Devices   *[]jsonDevice `json:"devices"`
+		Host      *jsonHost     `json:"host"`
+		NCtx      int           `json:"n_ctx"`
+		FlashAttn string        `json:"flash_attn"`
 	}
 	jsonFigs struct {
 		Model   *int `json:"model"`
@@ -30,6 +32,7 @@ type (
 		Compute *int `json:"compute"`
 		Output  *int `json:"output"`
 		Self    *int `json:"self"`
+		Scratch *int `json:"scratch"` // optional: builds before fork change 13 lack it
 	}
 	jsonDevice struct {
 		Index   *int    `json:"index"`
@@ -85,7 +88,11 @@ func parseJSON(stdout string) (Projection, error) {
 	if err := json.Compact(&compact, raw); err != nil {
 		return Projection{}, fmt.Errorf("the JSON output cannot be read: %v", err)
 	}
-	p := Projection{LazySplit: true, Build: *o.Build.Commit, Raw: compact.Bytes()}
+	p := Projection{LazySplit: true, Build: *o.Build.Commit, NCtx: max(o.NCtx, 0), FlashAttn: o.FlashAttn == "enabled" || o.FlashAttn == "on", Raw: compact.Bytes()}
+	p.ScratchKnown = o.Host.Scratch != nil
+	for _, d := range *o.Devices {
+		p.ScratchKnown = p.ScratchKnown || d.Scratch != nil
+	}
 	for i, d := range *o.Devices {
 		what := fmt.Sprintf("device %d", i+1)
 		if d.Index == nil || *d.Index != i {
@@ -151,7 +158,15 @@ func (j jsonFigs) figures(what string) (Figures, error) {
 		}
 		v[i] = n
 	}
-	return Figures{ModelMiB: v[0], ContextMiB: v[1], ComputeMiB: v[2], OutputMiB: v[3], SelfMiB: v[4]}, nil
+	f := Figures{ModelMiB: v[0], ContextMiB: v[1], ComputeMiB: v[2], OutputMiB: v[3], SelfMiB: v[4]}
+	if j.Scratch != nil {
+		n, err := figure(what, "scratch", j.Scratch)
+		if err != nil {
+			return Figures{}, err
+		}
+		f.ScratchMiB = n
+	}
+	return f, nil
 }
 
 // draftOf reads an entry's draft, nil when there is none.
@@ -167,7 +182,7 @@ func draftOf(what string, j *jsonFigs) (*Draft, error) {
 	if err := selfAgrees(what, f.SelfMiB, []int{f.ModelMiB, f.ContextMiB, f.ComputeMiB, f.OutputMiB}, nil); err != nil {
 		return nil, err
 	}
-	return &Draft{ModelMiB: f.ModelMiB, ContextMiB: f.ContextMiB, ComputeMiB: f.ComputeMiB, OutputMiB: f.OutputMiB, SelfMiB: f.SelfMiB}, nil
+	return &Draft{ModelMiB: f.ModelMiB, ContextMiB: f.ContextMiB, ComputeMiB: f.ComputeMiB, OutputMiB: f.OutputMiB, SelfMiB: f.SelfMiB, ScratchMiB: f.ScratchMiB}, nil
 }
 
 // selfAgrees: self is the sum of parts (and of draft's self) within one MiB

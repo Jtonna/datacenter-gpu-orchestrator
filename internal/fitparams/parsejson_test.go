@@ -181,3 +181,20 @@ func TestTextArgv(t *testing.T) {
 		t.Fatal("text argv asks for json")
 	}
 }
+
+// A build with fork change 13 prints scratch per row and draft: read apart
+// from self; n_ctx and flash attention are kept.
+func TestParseJSONScratch(t *testing.T) {
+	out := strings.Replace(qwen4, `"output":0,"self":25064}`, `"output":0,"scratch":97,"draft":{"model":0,"context":0,"compute":0,"output":0,"scratch":12,"self":0},"self":25064}`, 1)
+	p, err := Parse(out, []string{"CUDA0"}, qwen4Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.ScratchKnown || p.NCtx != 131072 || !p.FlashAttn || p.Devices[0].ScratchMiB != 97 || p.Devices[0].Draft.ScratchMiB != 12 {
+		t.Fatalf("%+v %+v", p, p.Devices[0])
+	}
+	q, err := Parse(qwen4, []string{"CUDA0"}, qwen4Bytes)
+	if err != nil || q.ScratchKnown {
+		t.Fatalf("no scratch: known %v err %v", q.ScratchKnown, err)
+	}
+}
