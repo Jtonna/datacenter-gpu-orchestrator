@@ -2,6 +2,16 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 programs refresh (v111) — llama potluck-llama-v0.4.1
+
+The release stays 0.1.12: no agent, wire, setting, table or migration change. The llama programs of the release and the scheduler image's own `llama-server` move together to the fork commit `128216897284863bbf1e89d9f80f6e426332a3de` (potluck-llama-v0.4.1).
+
+- **What the llama build brings.** The fork's changes 8 to 10 on top of v0.4.0: the Vulkan q8_0 sparse flash-attention gate at 2x (was 16x; `GGML_VK_FA_SPARSE_MIN_RATIO_Q8` overrides it), the qwen4exp hop, and a batched SUPPORTS_OP. The RPC protocol stays 11.0.0 with 101 operations.
+- **Live.** Image `llm-scheduler:v111-620e64f` (base `potluck-base:llama-1282168-fit`) with the staged `programs/0.1.12` (llama-server and rpc-server for Vulkan and CUDA; agent and exporters unchanged), live since 2026-12-10 11:50 UTC. Built and checked with `deploy/scripts/release/` (`stage-llama.sh`, `build.sh`, `readiness.sh`, `switch.sh`) from clean clones. Every node had the new programs within 10 s.
+- **Canaries.** qwen4-35b hosted on desktop-llm over three consoles: `build 13202 (128216897)`, `--device RPC0,RPC1,RPC2,CUDA0`, 46.7 tok/s on a short prompt (40.9 the hour before on v0.4.0). qwen3.6-35b:128k-q8 hosted on a console over two consoles: `--device RPC0,RPC1,Vulkan0`, output layer on the host, 69.1 tok/s.
+- **Measured figures after a llama change.** Host overheads and device figures measured on another llama build are not trusted, so a host on a node plans with `host_overhead_mib` until a load measures again. qwen4-35b then had no room on any node (desktop-llm short by 175 MiB) and would have waited with nothing to measure it. It was placed once with `host_overhead_mib` 500 (measured on the new build: 146 MiB), then the setting went back to 1024. The other production profiles planned as before.
+- **Going back.** The previous image `llm-scheduler:v110-620f2d2` together with `programs/0.1.12-pre-v111` (host and workers must match).
+
 ## 0.1.12 scheduler image and agent build (v110) — the host's device named last, so the logits stay on the host
 
 Scheduler image and agent build. One new setting and one new profile field, both off by default (off = the new order); one new optional wire field and capability word; one new optional field in the learned-need rows (no table or migration).
