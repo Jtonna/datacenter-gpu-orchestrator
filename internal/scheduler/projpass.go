@@ -17,6 +17,7 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fitparams"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 )
 
@@ -580,9 +581,11 @@ func (s *Scheduler) runProjectionAt(ctx context.Context, w WorkerLauncher, ef ef
 		lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+5*time.Second)
 		lr := w.Launch(lctx, ef.spec, func(r WorkerReport) {
 			if r.Exit != nil {
-				exitMu.Lock()
-				exited[r.Node] = true
-				exitMu.Unlock()
+				func() {
+					exitMu.Lock()
+					defer supervise.Unlocked("scheduler", exitMu.Unlock)
+					exited[r.Node] = true
+				}()
 			}
 		})
 		cancel()
@@ -614,9 +617,11 @@ func (s *Scheduler) runProjectionAt(ctx context.Context, w WorkerLauncher, ef ef
 	if err != nil && len(probes) > 0 && ctx.Err() == nil {
 		// the tool failed: a probe that ended meanwhile is the cause, not
 		// the key
-		exitMu.Lock()
-		gone := maps.Clone(exited)
-		exitMu.Unlock()
+		gone := func() map[core.NodeID]bool {
+			exitMu.Lock()
+			defer supervise.Unlocked("scheduler", exitMu.Unlock)
+			return maps.Clone(exited)
+		}()
 		if bad, msg := s.probesDown(ctx, probes, gone); len(bad) > 0 {
 			return res, nil, time.Time{}, bad, fmt.Errorf("probe ended before the tool finished: %s (tool: %v)", msg, err)
 		}
