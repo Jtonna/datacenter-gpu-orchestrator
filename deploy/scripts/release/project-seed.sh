@@ -10,8 +10,9 @@
 #
 # Nothing is loaded and nothing is written on the nodes: the rpc-servers are
 # the agents' own programs, run in place (a PS5's are in RAM, under the
-# root-owned /dev/shm/potluck; a CUDA node's in its potluck-agent container).
-# They are stopped by pid.
+# root-owned /dev/shm/potluck, run through sudo -n since Vulkan needs root
+# there; a CUDA node's in its potluck-agent container). They are stopped by
+# pid.
 #
 #   usage: project-seed.sh check
 #          project-seed.sh start <fakes.json> <copy docker network>
@@ -68,7 +69,8 @@ start() {
     name=${r% *}; addr=${r#* }
     case "$name" in
       ps5-*) ip=$PS5; port=$((PORT0 + nps5)); nps5=$((nps5 + 1))
-        pid=$(ps5 "nohup $PS5_RPC -H 0.0.0.0 -p $port </dev/null >/dev/null 2>&1 & echo \$!")
+        # Vulkan needs root on a console: through sudo -n, as Potluck's agent runs it
+        pid=$(ps5 "sudo -n nohup $PS5_RPC -H 0.0.0.0 -p $port </dev/null >/dev/null 2>&1 & echo \$!")
         echo "ps5 $ip $pid $port" >> "$DIR/state"
         rec "rpc-server $PS5_RPC on $ip:$port pid $pid (for fake $name $addr)" ;;
       desktop-llm|alienware-llm) ip=$DESK; [ "$name" = alienware-llm ] && ip=$ALIEN; port=$PORT0
@@ -109,7 +111,7 @@ stop() {
     [ -n "$id" ] || { echo "$kind $ip:$port: no pid recorded; check by hand"; continue; }
     case "$kind" in
       ps5) if ps5 "tr '\\0' ' ' </proc/$id/cmdline 2>/dev/null | grep -q -- '-p $port'"; then
-             ps5 "kill $id" && rec "stopped rpc-server pid $id on $ip:$port"
+             ps5 "sudo -n kill $id" && rec "stopped rpc-server (sudo) pid $id on $ip:$port"
            else rec "rpc-server pid $id on $ip:$port already gone"; fi ;;
       cuda) if cuda "$ip" "docker exec potluck-agent sh -c \"tr '\\\\0' ' ' </proc/$id/cmdline\" 2>/dev/null" | grep -q -- "-p $port"; then
               cuda "$ip" "docker exec potluck-agent kill $id" && rec "stopped rpc-server container pid $id on $ip:$port"
