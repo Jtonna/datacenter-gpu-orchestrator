@@ -75,7 +75,7 @@ func TestProjectionPass_RunsBeforeTheFirstLoadThenTheLoadUsesIt(t *testing.T) {
 			t.Fatalf("pass target %+v: want no expect_mib and the floor kept", wt)
 		}
 	}
-	if ef.argv[0] != "llama-fit-params" || !strings.Contains(strings.Join(ef.argv, " "), "--fit-print on") {
+	if ef.argv[0] != "llama-fit-params" || !strings.Contains(strings.Join(ef.argv, " "), "--fit-print json") {
 		t.Fatalf("argv %q", ef.argv)
 	}
 	if h.c.isFree("a") || h.c.isFree("b") {

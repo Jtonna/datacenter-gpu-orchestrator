@@ -10,9 +10,9 @@ import (
 func projSample(key, shape string) Projection {
 	return Projection{Key: key, Shape: shape, Doc: ProjectionDoc{Schema: ProjectionSchema, Key: json.RawMessage(`{"shape":"` + shape + `"}`),
 		Profile: "q", Argv: []string{"--model", "m.gguf", "--fit-print", "on"}, Env: []string{"CUDA_VISIBLE_DEVICES="},
-		Devices: []ProjectionDevice{{Name: "RPC0", Kind: "vulkan-14912", Node: "a", ProjectionFigures: ProjectionFigures{2684, 150, 111}},
-			{Name: "RPC1", Kind: "vulkan-14912", Node: "b", ProjectionFigures: ProjectionFigures{10000, 1051, 203}}},
-		Host: ProjectionFigures{303, 0, 12}, LlamaBuild: "aaaaaaa1", Release: "0.1.12", ModelBytes: 13000 << 20, MeasuredAt: t0, ToolMS: 2100}}
+		Devices: []ProjectionDevice{{Name: "RPC0", Kind: "vulkan-14912", Node: "a", ProjectionFigures: ProjectionFigures{ModelMiB: 2684, ContextMiB: 150, ComputeMiB: 111}},
+			{Name: "RPC1", Kind: "vulkan-14912", Node: "b", ProjectionFigures: ProjectionFigures{ModelMiB: 10000, ContextMiB: 1051, ComputeMiB: 203}}},
+		Host: ProjectionFigures{ModelMiB: 303, ComputeMiB: 12}, LlamaBuild: "aaaaaaa1", Release: "0.1.12", ModelBytes: 13000 << 20, MeasuredAt: t0, ToolMS: 2100}}
 }
 
 // The release before this build (the five ledgers of the per-device build)
@@ -103,6 +103,9 @@ func TestProjection_RefusesAndSkipsUnusableRows(t *testing.T) {
 		func(p *Projection) { p.Doc.Devices[0].Kind = "" },
 		func(p *Projection) { p.Doc.Devices[1].ComputeMiB = -1 },
 		func(p *Projection) { p.Doc.Host.ModelMiB = MaxProjectionMiB + 1 },
+		func(p *Projection) { p.Doc.Host.LazyMiB = -1 },
+		func(p *Projection) { p.Doc.Devices[0].SelfMiB = MaxProjectionMiB + 1 },
+		func(p *Projection) { p.Doc.Devices[0].Draft = &ProjectionDraft{OutputMiB: -1} },
 	}
 	for i, f := range bad {
 		p := projSample("k", "S")
@@ -161,5 +164,45 @@ func TestResidual_RoundTripAndDeleteByNode(t *testing.T) {
 	}
 	if left, _ := st.AllResidual(); len(left) != 1 || left[0].Node != "b" {
 		t.Fatalf("after DeleteResidual %+v", left)
+	}
+}
+
+// A row of the tool's JSON form keeps its new figures, draft and object; a
+// row written before them (no such fields) still loads, with them zero.
+func TestProjection_JSONFiguresRoundTripAndOldRowsLoad(t *testing.T) {
+	st, err := Open(openDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := projSample("k1", "S")
+	p.Doc.Devices[0].OutputMiB, p.Doc.Devices[0].SelfMiB, p.Doc.Devices[0].ToolKind, p.Doc.Devices[0].Backend = 2, 3447, "gpu", "RPC"
+	p.Doc.Devices[0].Draft = &ProjectionDraft{ModelMiB: 400, ContextMiB: 60, ComputeMiB: 40, SelfMiB: 500}
+	p.Doc.Host = ProjectionFigures{ModelMiB: 11260, ComputeMiB: 55, OutputMiB: 1, SelfMiB: 328, ResidentMiB: 273, LazyMiB: 10987}
+	p.Doc.LazySplit, p.Doc.FitBuild, p.Doc.Fit = true, "602c4ba02", json.RawMessage(`{"schema":"potluck-fit/1","future":1}`)
+	if err := st.PutProjection(p); err != nil {
+		t.Fatal(err)
+	}
+	// a row as the build before wrote it
+	old := `{"schema":2,"key":{"shape":"S"},"profile":"q","argv":["--fit-print","on"],"env":[],` +
+		`"devices":[{"name":"RPC0","kind":"vulkan-14912","model_mib":2684,"context_mib":150,"compute_mib":111}],` +
+		`"host":{"model_mib":303,"context_mib":0,"compute_mib":12},"llama_build":"aaaaaaa1","release":"0.1.12","model_bytes":13631488000,"measured_at":"2026-01-01T00:00:00Z","tool_ms":5}`
+	if err := st.db.Write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO needs_projection (key, shape, devices, doc, measured_at, llama_build, model_bytes) VALUES ('k0','S',1,?,0,'aaaaaaa1',13631488000)`, old)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, skipped, err := st.AllProjection()
+	if err != nil || len(got) != 2 || len(skipped) != 0 {
+		t.Fatalf("rows %+v skipped %v err %v", got, skipped, err)
+	}
+	o, n := got[0].Doc, got[1].Doc
+	if o.LazySplit || o.FitBuild != "" || o.Fit != nil || o.Host.SelfMiB != 0 || o.Devices[0].DeviceMiB() != 2945 || o.Devices[0].Draft != nil {
+		t.Fatalf("old row %+v", o)
+	}
+	d := n.Devices[0]
+	if !n.LazySplit || n.FitBuild != "602c4ba02" || string(n.Fit) != `{"schema":"potluck-fit/1","future":1}` || d.DeviceMiB() != 3447 || d.OutputMiB != 2 ||
+		d.ToolKind != "gpu" || d.Backend != "RPC" || d.Draft == nil || d.Draft.SelfMiB != 500 || n.Host.ResidentMiB != 273 || n.Host.LazyMiB != 10987 {
+		t.Fatalf("new row %+v", n)
 	}
 }

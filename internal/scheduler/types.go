@@ -623,8 +623,12 @@ type PlanProjection struct {
 	LlamaBuild string    `view:"omitempty"`
 	ToolMS     int64     `view:"omitempty"`
 	// HostModelMiB is what llama.cpp projects for the model in the host
-	// process's own memory.
+	// process's own memory; HostLazyMiB the part of it llama.cpp reports as
+	// read on demand from the mapped file (the tool's JSON form only; the
+	// host is then charged min(it, host_lazy_resident_mib) for it without
+	// reading the model's tensor list).
 	HostModelMiB int `view:"omitempty"`
+	HostLazyMiB  int `view:"omitempty"`
 }
 
 // PlanMemoryNode is one node of PlanMemory. AvailableMiB is the figure the
@@ -665,15 +669,21 @@ type PlanMemoryNode struct {
 	HostOverheadSource string `view:"omitempty"`
 	// ProjectedHostMiB is, on the host row of a shared-memory host, the Host
 	// line llama.cpp projects (the lazily read tensors charged
-	// host_lazy_resident_mib), part of HostOverheadMiB.
+	// host_lazy_resident_mib; its output buffer in it when the projection
+	// reports one), part of HostOverheadMiB.
 	ProjectedHostMiB int `view:"omitempty"`
-	// On a row of basis projected: the model, context and compute buffers
-	// llama.cpp projects on the node and the device runtime added (the
-	// node's measured residual or device_overhead_mib, RuntimeSource);
-	// absent on any other row (projshares.go).
+	// On a row of basis projected: the model, context, compute and output
+	// buffers llama.cpp projects on the node and the device runtime added
+	// (the node's measured residual or device_overhead_mib, RuntimeSource);
+	// absent on any other row (projshares.go). ProjectedOutputMiB and
+	// ProjectedSelfMiB come from the tool's JSON form only: self is what is
+	// charged for the device (the four buffers as llama.cpp sums them, each
+	// rounded up on its own); without it, model + context + compute.
 	ProjectedModelMiB   int    `view:"omitempty"`
 	ProjectedContextMiB int    `view:"omitempty"`
 	ProjectedComputeMiB int    `view:"omitempty"`
+	ProjectedOutputMiB  int    `view:"omitempty"`
+	ProjectedSelfMiB    int    `view:"omitempty"`
 	RuntimeMiB          int    `view:"omitempty"`
 	RuntimeSource       string `view:"omitempty"`
 	// SpareMiB is AvailableMiB - WillTakeMiB: what the node keeps beyond

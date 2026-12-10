@@ -25,7 +25,7 @@ func TestProjectArgsTwoRemotes(t *testing.T) {
 	}
 	want := []string{"llama-fit-params", "--model", "/models/g.gguf", "--n-gpu-layers", "999", "--fit", "off",
 		"--ctx-size", "8192", "--parallel", "1", "--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1",
-		"--tensor-split", "6,43", "-ctk", "q8_0", "-ctv", "q8_0", "--flash-attn", "on", "--threads", "4", "--fit-print", "on"}
+		"--tensor-split", "6,43", "-ctk", "q8_0", "-ctv", "q8_0", "--flash-attn", "on", "--threads", "4", "--fit-print", "json"}
 	if !reflect.DeepEqual(argv, want) {
 		t.Fatalf("argv\n got: %q\nwant: %q", argv, want)
 	}
@@ -96,7 +96,7 @@ func TestProjectArgsPassesPlacementErrors(t *testing.T) {
 
 // ProjectArgs is BuildArgs without the program, --host and --port and the
 // server-only flags, in the same order with the same values, plus one
-// --fit-print on at the end: checked over random profiles and placements.
+// --fit-print json at the end: checked over random profiles and placements.
 func TestProjectArgsIsBuildArgsLessStripList(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
 	pool := [][]string{

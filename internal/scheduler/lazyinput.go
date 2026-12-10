@@ -16,10 +16,11 @@ import (
 // counts every tensor the host process holds in its Host line, but the
 // llama fork reads a per-layer token table over 4 GiB on demand from the
 // mapped file (its --lazy-mode auto): the qwen4 host keeps 0.2 to 1.1 GB of
-// its 10,987 MiB resident. Until the fork prints the lazy part apart (slice
-// B: --fit-print json with model_resident and model_mapped_lazy), the host
-// is charged the Host line less those tensors plus host_lazy_resident_mib
-// (at most the tensors' size). The tensor sizes come from the model's GGUF
+// its 10,987 MiB resident. The host is charged the Host line less those
+// tensors plus host_lazy_resident_mib (at most the tensors' size). A
+// projection of the tool's JSON form (slice B: --fit-print json) reports
+// them apart (model_mapped_lazy); for a row without that split (the text
+// form of a build before it), the tensor sizes come from the model's GGUF
 // tensor list, every shard, by the fork's own rule (gguf.LazyInputBytes).
 // With host_no_mmap, --no-mmap, -lm none or dio, or -lzm off the host loads
 // them, and the Host line is charged whole.
@@ -120,10 +121,37 @@ func (c *schedCore) lazyAllowance(p *core.Profile, hostModelMiB int) (lazy, allo
 	return lazy, min(max(c.cfg.Defaults.HostLazyResidentMiB, 0), lazy)
 }
 
-// projectedHostMiB is what the host process of p takes on a shared-memory
-// host node beside its device: llama.cpp's Host line (model + context +
-// compute) with the lazily read tensors charged host_lazy_resident_mib.
-func (c *schedCore) projectedHostMiB(p *core.Profile, h needstore.ProjectionFigures) int {
+// projectedHostMiB is what the host process of p takes beside its device
+// (on a shared-memory host node, or in a discrete host's system RAM):
+// llama.cpp's Host line with the lazily read tensors charged
+// host_lazy_resident_mib (at most their size).
+//
+// A row of the tool's JSON form (d.LazySplit) says which tensors are read
+// lazily: the charge is the host's self (model_resident + context +
+// compute + output, any draft included) + min(lazy, host_lazy_resident_mib),
+// and the model's GGUF is not read; when p's host does not read lazily
+// (lazyReads) the lazy part is charged whole. A row without the split (the
+// text form, or a row written before it) is charged model + context +
+// compute with the lazy tensors found in the GGUF tensor list
+// (lazyAllowance).
+func (c *schedCore) projectedHostMiB(p *core.Profile, d needstore.ProjectionDoc) int {
+	h := d.Host
+	if d.LazySplit {
+		lazy := max(h.LazyMiB, 0)
+		if lazyReads(p, c.cfg.Defaults.HostNoMmap) {
+			lazy = min(lazy, max(c.cfg.Defaults.HostLazyResidentMiB, 0))
+		}
+		return hostSelfMiB(h) + lazy
+	}
 	lazy, allow := c.lazyAllowance(p, h.ModelMiB)
 	return h.ModelMiB - lazy + allow + h.ContextMiB + h.ComputeMiB
+}
+
+// hostSelfMiB is a split Host line's resident part: its self, else (a self
+// of 0) model_resident + context + compute + output.
+func hostSelfMiB(h needstore.ProjectionFigures) int {
+	if h.SelfMiB > 0 {
+		return h.SelfMiB
+	}
+	return h.ResidentMiB + h.ContextMiB + h.ComputeMiB + h.OutputMiB
 }

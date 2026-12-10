@@ -210,9 +210,17 @@ func takeWords(r PlanMemoryNode) string {
 	if r.Basis != BasisProjected || r.ProjectedModelMiB <= 0 {
 		return fmt.Sprintf("weights %d + context %d + fill reserve %d", r.WeightsMiB, r.ContextMiB, r.FillReserveMiB)
 	}
-	t := fmt.Sprintf("projected model %d + context %d + compute %d + runtime %d (%s)",
-		r.ProjectedModelMiB, r.ProjectedContextMiB, r.ProjectedComputeMiB, r.RuntimeMiB, runtimeWords(r.RuntimeSource))
-	if sum := r.ProjectedModelMiB + r.ProjectedContextMiB + r.ProjectedComputeMiB + r.RuntimeMiB; sum != r.WeightsMiB+r.ContextMiB {
+	parts := r.ProjectedModelMiB + r.ProjectedContextMiB + r.ProjectedComputeMiB + r.ProjectedOutputMiB
+	t := fmt.Sprintf("projected model %d + context %d + compute %d", r.ProjectedModelMiB, r.ProjectedContextMiB, r.ProjectedComputeMiB)
+	if r.ProjectedOutputMiB > 0 {
+		t += fmt.Sprintf(" + output %d", r.ProjectedOutputMiB)
+	}
+	if r.ProjectedSelfMiB > 0 && r.ProjectedSelfMiB != parts {
+		t += fmt.Sprintf(" (%d as llama.cpp sums them)", r.ProjectedSelfMiB)
+		parts = r.ProjectedSelfMiB
+	}
+	t += fmt.Sprintf(" + runtime %d (%s)", r.RuntimeMiB, runtimeWords(r.RuntimeSource))
+	if sum := parts + r.RuntimeMiB; sum != r.WeightsMiB+r.ContextMiB {
 		t += fmt.Sprintf(", raised to %d", r.WeightsMiB+r.ContextMiB)
 	}
 	return t + fmt.Sprintf(" + fill reserve %d", r.FillReserveMiB)

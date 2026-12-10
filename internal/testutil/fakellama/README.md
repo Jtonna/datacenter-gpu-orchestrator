@@ -57,7 +57,11 @@ on Windows, where Go cannot deliver that signal to a child.
 A command line with `--fit-print` (any value) is a projection run: the start
 log records mode `fit-print`, and the fake prints one
 `<name> <modelMiB> <contextMiB> <computeMiB>` line per device on stdout, then a
-`Host` line, and exits 0.
+`Host` line, and exits 0. With `--fit-print json` it prints the same figures
+as one `potluck-fit/1` JSON object on one line instead (each device and the
+host with `output` 0 and `self` the sum; the host's model resident unless
+`FAKELLAMA_FIT_LAZY` is set; build commit `FAKELLAMA_BUILD`, default
+`a01665d30`).
 
 | Variable | Effect |
 |---|---|
@@ -65,3 +69,5 @@ log records mode `fit-print`, and the fake prints one
 | `FAKELLAMA_FIT_EXIT` | Non-zero: print an error on stderr and exit with this code. |
 | `FAKELLAMA_FIT_HANG` | Non-empty: block forever, printing nothing. |
 | `FAKELLAMA_FIT_GARBAGE` | Printed as an extra stdout line before the device lines. |
+| `FAKELLAMA_FIT_LAZY` | With `json`: that many MiB (at most the host's model) move from `model_resident` to `model_mapped_lazy`. |
+| `FAKELLAMA_FIT_TEXT_ONLY` | Non-empty: refuse `--fit-print json` as a build before the JSON form does (an error on stderr, exit 1, nothing on stdout); `on` still works. |

@@ -77,7 +77,7 @@ func (c *schedCore) residualReadings(in *inst) (out []deviceReading, wait bool) 
 		if !ok {
 			return nil, true
 		}
-		p := in.proj[i].model + in.proj[i].context + in.proj[i].compute
+		p := in.proj[i].device // self, else model + context + compute
 		logPart := 0
 		if logMiB, ok := c.reportedOn(in, id); ok {
 			logPart = logMiB - p

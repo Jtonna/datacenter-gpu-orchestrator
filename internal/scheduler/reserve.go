@@ -575,6 +575,7 @@ func (c *schedCore) memoryRowsFor(p *core.Profile, pl core.Placement, freed map[
 		}
 		if r.Proj != nil { // projshares.go
 			e.ProjectedModelMiB, e.ProjectedContextMiB, e.ProjectedComputeMiB = r.Proj.model, r.Proj.context, r.Proj.compute
+			e.ProjectedOutputMiB, e.ProjectedSelfMiB = r.Proj.output, r.Proj.self
 			e.RuntimeMiB, e.RuntimeSource = r.Proj.runtime, r.Proj.runtimeSrc
 			e.ProjectedHostMiB = r.Proj.host
 		}

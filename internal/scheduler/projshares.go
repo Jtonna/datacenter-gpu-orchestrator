@@ -21,11 +21,17 @@ const (
 
 // projShare is one node's share from a projection (design 3.5):
 //
-//	share = model + context + compute + runtime
+//	share = device + runtime (+ host)
 //
-// scaled up to a measured need when the shares add up to less.
+// where device is what llama.cpp says the device holds: its self (model +
+// context + compute + output, as the tool's JSON form sums them) when the
+// row has it, else model + context + compute; scaled up to a measured need
+// when the shares add up to less.
 type projShare struct {
 	model, context, compute int
+	output                  int // the output buffer; 0 on a row without it
+	self                    int // the tool's self figure (JSON form); 0 on a row without it
+	device                  int // what is charged for the device: self, else model + context + compute
 	runtime                 int
 	runtimeSrc              string
 	// host is, on the node that hosts the load when its device memory is
@@ -57,13 +63,17 @@ func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info Nee
 	for i, d := range row.Doc.Devices { // --device order; in.order places line i
 		j := in.order[i]
 		rt, src := c.runtimeOn(pl.Nodes[j].ID)
-		s := projShare{model: d.ModelMiB, context: d.ContextMiB, compute: d.ComputeMiB, runtime: rt, runtimeSrc: src}
+		s := projShare{model: d.ModelMiB, context: d.ContextMiB, compute: d.ComputeMiB, output: d.OutputMiB,
+			device: d.DeviceMiB(), runtime: rt, runtimeSrc: src}
+		if row.Doc.LazySplit { // the JSON form: self is the tool's own sum (in the text form it is the parts')
+			s.self = d.SelfMiB
+		}
 		if i == in.hostedAt {
 			if n, ok := c.node(pl.Nodes[j].ID); ok && n.SharedMemory {
-				s.host = c.projectedHostMiB(p, row.Doc.Host)
+				s.host = c.projectedHostMiB(p, row.Doc)
 			}
 		}
-		s.share = s.model + s.context + s.compute + s.runtime + s.host
+		s.share = s.device + s.runtime + s.host
 		out[j] = s
 	}
 	return out, row
@@ -99,9 +109,15 @@ func (c *schedCore) runtimeOn(id core.NodeID) (int, string) {
 // projectedText is the fit text of a projected share, as the plan and the
 // refusals word it.
 func (c *schedCore) projectedText(row *projRow, s projShare) string {
-	t := fmt.Sprintf("projected by llama.cpp (build %s, %s) for this node set and split: model %d + context %d + compute %d + runtime %d MiB (%s)",
-		shortBuild(row.Doc.LlamaBuild), dateOf(row.Doc.MeasuredAt), s.model, s.context, s.compute, s.runtime, runtimeWords(s.runtimeSrc))
-	return t
+	parts := fmt.Sprintf("model %d + context %d + compute %d", s.model, s.context, s.compute)
+	if s.output > 0 {
+		parts += fmt.Sprintf(" + output %d", s.output)
+	}
+	if s.self > 0 && s.self != s.model+s.context+s.compute+s.output {
+		parts += fmt.Sprintf(" (%d as llama.cpp sums them)", s.self)
+	}
+	return fmt.Sprintf("projected by llama.cpp (build %s, %s) for this node set and split: %s + runtime %d MiB (%s)",
+		shortBuild(row.Doc.LlamaBuild), dateOf(row.Doc.MeasuredAt), parts, s.runtime, runtimeWords(s.runtimeSrc))
 }
 
 func runtimeWords(src string) string {

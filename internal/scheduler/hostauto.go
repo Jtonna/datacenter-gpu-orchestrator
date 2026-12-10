@@ -478,7 +478,7 @@ func (c *schedCore) hostRAMNeed(p *core.Profile, pl core.Placement) (int, bool) 
 	if row == nil || why != "" {
 		return 0, false
 	}
-	return c.projectedHostMiB(p, row.Doc.Host) + c.hostExtraOn(hostOf(p, pl)), true
+	return c.projectedHostMiB(p, row.Doc) + c.hostExtraOn(hostOf(p, pl)), true
 }
 
 // asked is the profile the load of in was asked for: the configured, scoped

@@ -24,6 +24,46 @@ func runFake(t *testing.T, env []string, timeout time.Duration) (Result, error) 
 	return Run(context.Background(), argv, append(os.Environ(), env...), timeout)
 }
 
+// The JSON form through the fake tool; a tool that refuses json is
+// RefusedJSON, and its text form still runs.
+func TestRunJSONAndRefusal(t *testing.T) {
+	argv := []string{harness.BuildFakeLlama(t), "--model", "m.gguf", "--fit", "off",
+		"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1", "--fit-print", "json"}
+	env := append(os.Environ(), "FAKELLAMA_FIT_PRINT=RPC0:2684:150:111,RPC1:10000:1051:203;Host:303:0:12", "FAKELLAMA_FIT_LAZY=300")
+	res, err := Run(context.Background(), argv, env, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Parse(res.Stdout, []string{"RPC0", "RPC1"}, 13000*mib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.LazySplit || p.Host.LazyMiB != 300 || p.Host.ResidentMiB != 3 || p.Devices[1].SelfMiB != 11254 || p.Build != "a01665d30" {
+		t.Fatalf("%+v", p)
+	}
+	textOnly := append(env, "FAKELLAMA_FIT_TEXT_ONLY=1")
+	res, err = Run(context.Background(), argv, textOnly, 0)
+	if !RefusedJSON(argv, res, err) {
+		t.Fatalf("not a refusal: %+v %v", res, err)
+	}
+	text, _ := TextArgv(argv)
+	if RefusedJSON(text, res, err) {
+		t.Fatal("a text run is a json refusal")
+	}
+	res, err = Run(context.Background(), text, textOnly, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := Parse(res.Stdout, []string{"RPC0", "RPC1"}, 13000*mib); err != nil || p.LazySplit {
+		t.Fatalf("%+v %v", p, err)
+	}
+	// a timeout is no refusal
+	_, err = Run(context.Background(), argv, append(env, "FAKELLAMA_FIT_HANG=1"), 300*time.Millisecond)
+	if RefusedJSON(argv, Result{}, err) {
+		t.Fatal("a timeout is a refusal")
+	}
+}
+
 func TestRunAndParseFake(t *testing.T) {
 	res, err := runFake(t, []string{"FAKELLAMA_FIT_PRINT=RPC0:2684:150:111,RPC1:10000:1051:203;Host:303:0:12"}, 0)
 	if err != nil {
