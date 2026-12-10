@@ -629,6 +629,11 @@ type PlanProjection struct {
 	// reading the model's tensor list).
 	HostModelMiB int `view:"omitempty"`
 	HostLazyMiB  int `view:"omitempty"`
+	// SelfCheck is "failed" when a load's log disagreed with the
+	// projection (selfcheck.go): the rows are then the logged figures, and
+	// Reason says which load and where. "" otherwise.
+	SelfCheck   string    `view:"omitempty"`
+	SelfCheckAt time.Time `view:"omitempty"`
 }
 
 // PlanMemoryNode is one node of PlanMemory. AvailableMiB is the figure the

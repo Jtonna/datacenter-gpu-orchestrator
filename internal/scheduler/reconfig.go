@@ -95,6 +95,7 @@ func (c *schedCore) applyConfig(nc *config.Config) {
 		}
 		e.prof = np
 	}
+	c.prewarmConfig(old) // prewarm.go
 	c.log.Info("configuration applied", "revision", nc.Revision, "profiles", len(nc.Profiles))
 	c.changed = true
 }

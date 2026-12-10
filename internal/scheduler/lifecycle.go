@@ -348,6 +348,7 @@ func (c *schedCore) healthy(iid uint64, err error) {
 	in.loadDuration = c.now.Sub(in.created)
 	delete(c.backoffs, in.prof.Name) // reset when the profile next reaches ready
 	c.learnNeed(in)
+	c.selfCheck(in) // selfcheck.go
 	for _, n := range in.placement.Nodes {
 		ns := c.ns(n.ID)
 		ns.hasPF, ns.hasClaim = false, false      // forgotten when a load on the node succeeds

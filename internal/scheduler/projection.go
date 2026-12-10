@@ -38,6 +38,7 @@ const BasisProjected = "projected"
 type projRow struct {
 	needstore.Projection
 	restored bool
+	oracle   bool // made by the test oracle: not self-checked (selfcheck.go)
 }
 
 // projFail is a failed projection of one key, kept in memory only: no new
@@ -308,7 +309,9 @@ func (c *schedCore) projectionFor(p *core.Profile, pl core.Placement, modelBytes
 	}
 	row := c.proj.rows[in.key]
 	if row == nil && c.proj.oracle != nil {
-		row = c.proj.oracle(p, pl, in)
+		if row = c.proj.oracle(p, pl, in); row != nil {
+			row.oracle = true
+		}
 	}
 	if row == nil {
 		return nil, in, noProjectionYet

@@ -1,8 +1,10 @@
 package scheduler
 
 import (
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"fmt"
 	"slices"
+
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"strings"
 	"time"
 
@@ -31,6 +33,15 @@ func (c *schedCore) planProjection(p *core.Profile, pl core.Placement, rows []Pl
 		}
 		if len(rows) > 0 && !slices.ContainsFunc(rows, func(r PlanMemoryNode) bool { return r.Basis == BasisProjected }) {
 			pp.Reason = "a stored peak above the projection counts on every node"
+		}
+		if sc := row.Doc.SelfCheck; sc != nil {
+			pp.SelfCheck, pp.SelfCheckAt = SelfCheckFailed, sc.At
+			why := fmt.Sprintf("the load log of %s on %s disagreed with llama.cpp's projection (%s): the figures are the logged ones until the llama build changes",
+				sc.Profile, dateOf(sc.At), sc.Reason)
+			if pp.Reason != "" {
+				why = pp.Reason + "; " + why
+			}
+			pp.Reason = why
 		}
 		return pp
 	}
@@ -75,7 +86,23 @@ type ProjectionRow struct {
 	Argv                                        []string
 	// Trusted: the build agrees with the host's and the served release's.
 	Trusted, Restored bool
+	// SelfCheck is set when a load's log disagreed with the projection
+	// (selfcheck.go); its devices are the logged figures, in Devices'
+	// order, which plans use in place of the projected ones.
+	SelfCheck *ProjectionSelfCheckRow
 }
+
+// ProjectionSelfCheckRow is a failed self-check of a ProjectionRow.
+type ProjectionSelfCheckRow struct {
+	State   string // SelfCheckFailed
+	At      time.Time
+	Profile string
+	Reason  string
+	Devices []ProjectionRowDevice
+}
+
+// SelfCheckFailed is the state of a projection a load's log disagreed with.
+const SelfCheckFailed = "failed"
 
 // ProjectionRowDevice is one device of a ProjectionRow.
 type ProjectionRowDevice struct {
@@ -113,6 +140,13 @@ func (c *schedCore) projectionRows() []ProjectionRow {
 			pr.Devices = append(pr.Devices, ProjectionRowDevice{Name: dev.Name, Node: name, ModelMiB: dev.ModelMiB, ContextMiB: dev.ContextMiB, ComputeMiB: dev.ComputeMiB,
 				OutputMiB: dev.OutputMiB, SelfMiB: dev.SelfMiB})
 		}
+		if sc := d.SelfCheck; sc != nil && len(sc.Devices) == len(d.Devices) {
+			pr.SelfCheck = &ProjectionSelfCheckRow{State: SelfCheckFailed, At: sc.At, Profile: sc.Profile, Reason: sc.Reason}
+			for i, l := range sc.Devices {
+				pr.SelfCheck.Devices = append(pr.SelfCheck.Devices, ProjectionRowDevice{Name: d.Devices[i].Name, Node: pr.Nodes[i],
+					ModelMiB: l.ModelMiB, ContextMiB: l.ContextMiB, ComputeMiB: l.ComputeMiB})
+			}
+		}
 		out = append(out, pr)
 	}
 	slices.SortFunc(out, func(a, b ProjectionRow) int { return strings.Compare(a.Profile+"\x00"+a.Key, b.Profile+"\x00"+b.Key) })
@@ -137,5 +171,5 @@ func (c *schedCore) residualRows() []ResidualRow {
 // node_memory_projection is no longer read).
 func (c *schedCore) needsProjection() *NeedsProjection {
 	return &NeedsProjection{Setting: config.ProjectionForced, ToolBin: c.proj.bin, ToolBuild: c.proj.build, ToolProblem: c.toolReady(),
-		Projections: c.projectionRows(), Residuals: c.residualRows()}
+		Projections: c.projectionRows(), Residuals: c.residualRows(), Prewarm: c.prewarmDoc()}
 }

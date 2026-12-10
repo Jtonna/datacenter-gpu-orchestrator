@@ -22,6 +22,11 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 		}
 	}
 
+	// A pre-warm that waits for the node set to settle (prewarm.go).
+	if at := c.prewarmDeadline(); !at.IsZero() {
+		add(at)
+	}
+
 	// Queue clocks (they run only while no instance is starting).
 	if !c.anyStarting() {
 		for _, e := range c.entries {

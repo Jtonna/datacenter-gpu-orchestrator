@@ -303,9 +303,13 @@ func (c *schedCore) startPass(p *core.Profile, pl core.Placement, in projInput) 
 	c.changed = true
 	names := c.nodeNames(ps.nodes)
 	c.log.Info("projecting node memory with llama-fit-params", "profile", p.Name, "nodes", names, "key", in.key[:12], "argv", strings.Join(in.argv, " "))
-	c.record(history.TProjection, history.Info, p.Name,
-		fmt.Sprintf("Projecting the memory of %s on %s with llama-fit-params before its first load there.", p.Name, strings.Join(names, ", ")),
-		names, "", map[string]any{"key": in.key, "argv": in.stored, "env": in.env})
+	summary := fmt.Sprintf("Projecting the memory of %s on %s with llama-fit-params before its first load there.", p.Name, strings.Join(names, ", "))
+	data := map[string]any{"key": in.key, "argv": in.stored, "env": in.env}
+	if c.pre.starting { // prewarm.go
+		summary = fmt.Sprintf("Projecting the memory of %s on %s with llama-fit-params ahead of any request (pre-warm); nothing is loaded.", p.Name, strings.Join(names, ", "))
+		data["prewarm"] = true
+	}
+	c.record(history.TProjection, history.Info, p.Name, summary, names, "", data)
 	c.effects = append(c.effects, effProject{job: job, spec: spec, argv: in.argv, env: in.env})
 }
 

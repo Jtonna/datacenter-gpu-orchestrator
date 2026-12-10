@@ -110,7 +110,10 @@ func (c *schedCore) projectedTotal(shape string) (int, time.Time) {
 			continue
 		}
 		sum := 0
-		for _, d := range r.Doc.Devices {
+		for i, d := range r.Doc.Devices {
+			if l, ok := selfChecked(r, i); ok { // a load's log disagreed (selfcheck.go)
+				d.ProjectionFigures = l
+			}
 			sum += d.ModelMiB + d.ContextMiB + d.ComputeMiB
 		}
 		if sum > best {
@@ -139,6 +142,17 @@ func dateOf(t time.Time) string {
 // loadByNode is what load reports on each node of in's placement (device
 // order), and whether the node had a device in the report.
 func (c *schedCore) loadByNode(in *inst, load instance.LoadStats) ([]float64, []bool) {
+	parts, seen := c.loadPartsByNode(in, load)
+	mib := make([]float64, len(parts))
+	for i, d := range parts {
+		mib[i] = d.TotalMiB()
+	}
+	return mib, seen
+}
+
+// loadPartsByNode is loadByNode by buffer kind: the model, KV and compute
+// buffers the load log put on each node of in's placement.
+func (c *schedCore) loadPartsByNode(in *inst, load instance.LoadStats) ([]instance.DeviceMem, []bool) {
 	byKey := map[string]int{}
 	for i, pn := range in.placement.Nodes {
 		switch {
@@ -150,8 +164,8 @@ func (c *schedCore) loadByNode(in *inst, load instance.LoadStats) ([]float64, []
 			byKey[pn.Addr] = i
 		}
 	}
-	mib := make([]float64, len(in.placement.Nodes))
-	seen := make([]bool, len(mib))
+	parts := make([]instance.DeviceMem, len(in.placement.Nodes))
+	seen := make([]bool, len(parts))
 	for _, d := range load.Devices {
 		if d.Host {
 			continue
@@ -166,11 +180,13 @@ func (c *schedCore) loadByNode(in *inst, load instance.LoadStats) ([]float64, []
 			}
 		}
 		if i, ok := byKey[key]; ok {
-			mib[i] += d.TotalMiB()
+			parts[i].ModelMiB += d.ModelMiB
+			parts[i].KVMiB += d.KVMiB
+			parts[i].ComputeMiB += d.ComputeMiB
 			seen[i] = true
 		}
 	}
-	return mib, seen
+	return parts, seen
 }
 
 // reportedOn is what in's own load log reported on node id (MiB, rounded

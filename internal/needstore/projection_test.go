@@ -106,6 +106,12 @@ func TestProjection_RefusesAndSkipsUnusableRows(t *testing.T) {
 		func(p *Projection) { p.Doc.Host.LazyMiB = -1 },
 		func(p *Projection) { p.Doc.Devices[0].SelfMiB = MaxProjectionMiB + 1 },
 		func(p *Projection) { p.Doc.Devices[0].Draft = &ProjectionDraft{OutputMiB: -1} },
+		func(p *Projection) {
+			p.Doc.SelfCheck = &ProjectionSelfCheck{Devices: []ProjectionFigures{{ModelMiB: 1}}}
+		},
+		func(p *Projection) {
+			p.Doc.SelfCheck = &ProjectionSelfCheck{Devices: []ProjectionFigures{{ModelMiB: 1}, {ContextMiB: -1}}}
+		},
 	}
 	for i, f := range bad {
 		p := projSample("k", "S")
@@ -204,5 +210,33 @@ func TestProjection_JSONFiguresRoundTripAndOldRowsLoad(t *testing.T) {
 	if !n.LazySplit || n.FitBuild != "602c4ba02" || string(n.Fit) != `{"schema":"potluck-fit/1","future":1}` || d.DeviceMiB() != 3447 || d.OutputMiB != 2 ||
 		d.ToolKind != "gpu" || d.Backend != "RPC" || d.Draft == nil || d.Draft.SelfMiB != 500 || n.Host.ResidentMiB != 273 || n.Host.LazyMiB != 10987 {
 		t.Fatalf("new row %+v", n)
+	}
+}
+
+// A self-check mark round-trips with the row; a row without one has none.
+func TestProjection_SelfCheckRoundTrip(t *testing.T) {
+	st, err := Open(openDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := projSample("k", "S")
+	p.Doc.SelfCheck = &ProjectionSelfCheck{At: t0, Profile: "q", Reason: "b off by 900 MiB",
+		Devices: []ProjectionFigures{{ModelMiB: 2684, ContextMiB: 150, ComputeMiB: 111}, {ModelMiB: 10900, ContextMiB: 1051, ComputeMiB: 203}}}
+	if err := st.PutProjection(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutProjection(projSample("k2", "S")); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := st.AllProjection()
+	if err != nil || len(got) != 2 {
+		t.Fatalf("rows %+v err %v", got, err)
+	}
+	sc := got[0].Doc.SelfCheck
+	if sc == nil || !sc.At.Equal(t0) || sc.Profile != "q" || sc.Reason != "b off by 900 MiB" || len(sc.Devices) != 2 || sc.Devices[1].ModelMiB != 10900 {
+		t.Fatalf("self-check %+v", sc)
+	}
+	if got[1].Doc.SelfCheck != nil {
+		t.Fatalf("a row without a mark has one: %+v", got[1].Doc.SelfCheck)
 	}
 }
