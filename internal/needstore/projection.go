@@ -29,19 +29,53 @@ const ProjectionSchema = 2
 // MaxProjectionMiB bounds one figure of a projection (fitparams.MaxMiB).
 const MaxProjectionMiB = 1 << 20
 
-// ProjectionFigures is one line of a projection, in MiB.
+// ProjectionFigures is one line of a projection, in MiB. The fields after
+// ComputeMiB come from the tool's JSON form (fitparams) and are absent on
+// rows written before it (zero): OutputMiB is the graph's output buffer,
+// SelfMiB what stays resident (model + context + compute + output, any
+// draft included; on a text row model + context + compute), and on the
+// host line ResidentMiB and LazyMiB split ModelMiB into the resident part
+// and the tensors read on demand (ProjectionDoc.LazySplit). Draft is a
+// draft model's part, already in SelfMiB.
 type ProjectionFigures struct {
+	ModelMiB    int              `json:"model_mib"`
+	ContextMiB  int              `json:"context_mib"`
+	ComputeMiB  int              `json:"compute_mib"`
+	OutputMiB   int              `json:"output_mib,omitempty"`
+	SelfMiB     int              `json:"self_mib,omitempty"`
+	ResidentMiB int              `json:"resident_mib,omitempty"`
+	LazyMiB     int              `json:"lazy_mib,omitempty"`
+	Draft       *ProjectionDraft `json:"draft,omitempty"`
+}
+
+// ProjectionDraft is a draft model's buffers in a projection line, in MiB.
+type ProjectionDraft struct {
 	ModelMiB   int `json:"model_mib"`
 	ContextMiB int `json:"context_mib"`
 	ComputeMiB int `json:"compute_mib"`
+	OutputMiB  int `json:"output_mib"`
+	SelfMiB    int `json:"self_mib"`
+}
+
+// DeviceMiB is what the line's device holds: SelfMiB when the row has it,
+// else (a row written before it) model + context + compute.
+func (f ProjectionFigures) DeviceMiB() int {
+	if f.SelfMiB > 0 {
+		return f.SelfMiB
+	}
+	return f.ModelMiB + f.ContextMiB + f.ComputeMiB
 }
 
 // ProjectionDevice is one device line with the device kind it stands for
 // (core.Node.DeviceKind) and, for reading only, the node the pass ran on.
+// ToolKind and Backend are what the tool's JSON form says of the device
+// (gpu, cpu, ...; CUDA, RPC, ...), for reading only.
 type ProjectionDevice struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"`
-	Node string `json:"node,omitempty"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Node     string `json:"node,omitempty"`
+	ToolKind string `json:"tool_kind,omitempty"`
+	Backend  string `json:"backend,omitempty"`
 	ProjectionFigures
 }
 
@@ -59,6 +93,14 @@ type ProjectionDoc struct {
 	ModelBytes int64              `json:"model_bytes"`
 	MeasuredAt time.Time          `json:"measured_at"`
 	ToolMS     int64              `json:"tool_ms"`
+	// LazySplit: the Host line's model is reported as ResidentMiB and
+	// LazyMiB apart (the tool's JSON form); a row without it (text form, or
+	// written before it) is charged by the model's own tensor list.
+	LazySplit bool `json:"lazy_split,omitempty"`
+	// FitBuild is the build commit the tool's JSON form named; Fit is that
+	// object as printed, fields this build does not read included.
+	FitBuild string          `json:"fit_build,omitempty"`
+	Fit      json.RawMessage `json:"fit,omitempty"`
 }
 
 // Projection is one stored row.
@@ -127,7 +169,11 @@ func usableProjection(d ProjectionDoc) string {
 		figs = append(figs, x.ProjectionFigures)
 	}
 	for _, f := range figs {
-		for _, v := range []int{f.ModelMiB, f.ContextMiB, f.ComputeMiB} {
+		vs := []int{f.ModelMiB, f.ContextMiB, f.ComputeMiB, f.OutputMiB, f.SelfMiB, f.ResidentMiB, f.LazyMiB}
+		if dr := f.Draft; dr != nil {
+			vs = append(vs, dr.ModelMiB, dr.ContextMiB, dr.ComputeMiB, dr.OutputMiB, dr.SelfMiB)
+		}
+		for _, v := range vs {
 			if v < 0 || v > MaxProjectionMiB {
 				return "a figure out of range"
 			}

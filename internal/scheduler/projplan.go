@@ -26,6 +26,9 @@ func (c *schedCore) planProjection(p *core.Profile, pl core.Placement, rows []Pl
 	if row != nil {
 		pp := &PlanProjection{State: ProjectionUsed, MeasuredAt: row.Doc.MeasuredAt, LlamaBuild: row.Doc.LlamaBuild, ToolMS: row.Doc.ToolMS,
 			HostModelMiB: row.Doc.Host.ModelMiB}
+		if row.Doc.LazySplit {
+			pp.HostLazyMiB = row.Doc.Host.LazyMiB
+		}
 		if len(rows) > 0 && !slices.ContainsFunc(rows, func(r PlanMemoryNode) bool { return r.Basis == BasisProjected }) {
 			pp.Reason = "a stored peak above the projection counts on every node"
 		}
@@ -59,11 +62,17 @@ type ProjectionRow struct {
 	Devices             []ProjectionRowDevice
 	HostModelMiB        int
 	HostComputeMiB      int
-	LlamaBuild, Release string
-	ModelBytes          int64
-	MeasuredAt          time.Time
-	ToolMS              int64
-	Argv                []string
+	// From the tool's JSON form only (LazySplit): the host's output
+	// buffer, the resident and lazily read parts of HostModelMiB, and the
+	// build the tool named.
+	HostOutputMiB, HostResidentMiB, HostLazyMiB int
+	LazySplit                                   bool
+	FitBuild                                    string
+	LlamaBuild, Release                         string
+	ModelBytes                                  int64
+	MeasuredAt                                  time.Time
+	ToolMS                                      int64
+	Argv                                        []string
 	// Trusted: the build agrees with the host's and the served release's.
 	Trusted, Restored bool
 }
@@ -72,6 +81,8 @@ type ProjectionRow struct {
 type ProjectionRowDevice struct {
 	Name, Node                       string
 	ModelMiB, ContextMiB, ComputeMiB int
+	// OutputMiB and SelfMiB: from the tool's JSON form only (0 otherwise).
+	OutputMiB, SelfMiB int
 }
 
 // ResidualRow is one node's measured device runtime residual, for GET
@@ -94,11 +105,13 @@ func (c *schedCore) projectionRows() []ProjectionRow {
 		d := r.Doc
 		pr := ProjectionRow{Key: r.Key, Profile: d.Profile, Shape: r.Shape, HostModelMiB: d.Host.ModelMiB, HostComputeMiB: d.Host.ComputeMiB,
 			LlamaBuild: d.LlamaBuild, Release: d.Release, ModelBytes: d.ModelBytes, MeasuredAt: d.MeasuredAt, ToolMS: d.ToolMS,
-			Argv: slices.Clone(d.Argv), Trusted: c.buildsAgree(d.LlamaBuild), Restored: r.restored, Devices: []ProjectionRowDevice{}}
+			Argv: slices.Clone(d.Argv), Trusted: c.buildsAgree(d.LlamaBuild), Restored: r.restored, Devices: []ProjectionRowDevice{},
+			HostOutputMiB: d.Host.OutputMiB, HostResidentMiB: d.Host.ResidentMiB, HostLazyMiB: d.Host.LazyMiB, LazySplit: d.LazySplit, FitBuild: d.FitBuild}
 		for _, dev := range d.Devices {
 			name := c.nodeName(core.NodeID(dev.Node))
 			pr.Nodes = append(pr.Nodes, name)
-			pr.Devices = append(pr.Devices, ProjectionRowDevice{Name: dev.Name, Node: name, ModelMiB: dev.ModelMiB, ContextMiB: dev.ContextMiB, ComputeMiB: dev.ComputeMiB})
+			pr.Devices = append(pr.Devices, ProjectionRowDevice{Name: dev.Name, Node: name, ModelMiB: dev.ModelMiB, ContextMiB: dev.ContextMiB, ComputeMiB: dev.ComputeMiB,
+				OutputMiB: dev.OutputMiB, SelfMiB: dev.SelfMiB})
 		}
 		out = append(out, pr)
 	}

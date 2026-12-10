@@ -19,8 +19,9 @@ func TestParseSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Devices) != 2 || p.Devices[0] != (Device{"RPC0", Figures{2684, 150, 111}}) ||
-		p.Devices[1] != (Device{"RPC1", Figures{10000, 1051, 203}}) || p.Host != (Figures{303, 0, 12}) {
+	if len(p.Devices) != 2 || p.Devices[0] != (Device{Name: "RPC0", Figures: Figures{ModelMiB: 2684, ContextMiB: 150, ComputeMiB: 111, SelfMiB: 2945}}) ||
+		p.Devices[1] != (Device{Name: "RPC1", Figures: Figures{ModelMiB: 10000, ContextMiB: 1051, ComputeMiB: 203, SelfMiB: 11254}}) ||
+		p.Host != (Host{Figures: Figures{ModelMiB: 303, ComputeMiB: 12, SelfMiB: 315}}) || p.LazySplit || p.Build != "" || p.Raw != nil {
 		t.Fatalf("got %+v", p)
 	}
 	if p.ModelMiB() != 12987 || p.Devices[1].TotalMiB() != 11254 {

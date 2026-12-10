@@ -340,6 +340,9 @@ func (c *schedCore) projected(e evProjected) {
 	if err == nil {
 		proj, err = fitparams.Parse(e.res.Stdout, ps.in.devices, ps.in.bytes)
 	}
+	if err == nil && proj.Build != "" && !fitparams.SameBuild(proj.Build, c.proj.build) {
+		err = fmt.Errorf("the tool printed llama build %s, not the build %s checked at start", proj.Build, c.proj.build)
+	}
 	if err == nil && !c.buildsAgree(c.proj.build) {
 		err = fmt.Errorf("the llama build in use changed during the run")
 	}
@@ -362,24 +365,49 @@ func (c *schedCore) projected(e evProjected) {
 				ps.profile, strings.Join(names, ", "), reason), names, "", data)
 		return
 	}
+	argv := ps.in.stored
+	if e.res.TextFallback {
+		argv, _ = fitparams.TextArgv(argv) // as run
+	}
+	host := storedFigures(proj.Host.Figures, proj.Host.Draft)
+	host.ResidentMiB, host.LazyMiB = proj.Host.ResidentMiB, proj.Host.LazyMiB
 	row := &projRow{Projection: needstore.Projection{Key: ps.in.key, Shape: ps.in.shape, Doc: needstore.ProjectionDoc{
-		Schema: needstore.ProjectionSchema, Key: ps.in.keyDoc, Profile: ps.profile, Argv: ps.in.stored, Env: ps.in.env,
-		Host:       needstore.ProjectionFigures(proj.Host),
-		LlamaBuild: c.proj.build, Release: c.buildRelease, ModelBytes: ps.in.bytes, MeasuredAt: c.now, ToolMS: e.res.Took.Milliseconds()}}}
+		Schema: needstore.ProjectionSchema, Key: ps.in.keyDoc, Profile: ps.profile, Argv: argv, Env: ps.in.env,
+		Host:       host,
+		LlamaBuild: c.proj.build, Release: c.buildRelease, ModelBytes: ps.in.bytes, MeasuredAt: c.now, ToolMS: e.res.Took.Milliseconds(),
+		LazySplit: proj.LazySplit, FitBuild: proj.Build, Fit: proj.Raw}}}
 	perNode := make([]map[string]any, 0, len(proj.Devices))
 	for i, d := range proj.Devices {
 		// in --device order, by kind: the row serves any node set of these kinds
 		node := ps.nodes[ps.in.order[i]]
-		row.Doc.Devices = append(row.Doc.Devices, needstore.ProjectionDevice{Name: d.Name, Kind: ps.in.kinds[i], Node: string(node), ProjectionFigures: needstore.ProjectionFigures(d.Figures)})
-		perNode = append(perNode, map[string]any{"node": c.nodeName(node), "kind": ps.in.kinds[i], "device": d.Name, "model_mib": d.ModelMiB, "context_mib": d.ContextMiB, "compute_mib": d.ComputeMiB})
+		row.Doc.Devices = append(row.Doc.Devices, needstore.ProjectionDevice{Name: d.Name, Kind: ps.in.kinds[i], Node: string(node),
+			ToolKind: d.Kind, Backend: d.Backend, ProjectionFigures: storedFigures(d.Figures, d.Draft)})
+		pn := map[string]any{"node": c.nodeName(node), "kind": ps.in.kinds[i], "device": d.Name, "model_mib": d.ModelMiB, "context_mib": d.ContextMiB, "compute_mib": d.ComputeMiB}
+		if proj.LazySplit {
+			pn["output_mib"], pn["self_mib"] = d.OutputMiB, d.SelfMiB
+		}
+		perNode = append(perNode, pn)
 	}
 	c.putProjection(row)
 	c.setProjState(ps.profile, ProjectionUsed, "")
-	c.log.Info("node memory projected", "profile", ps.profile, "nodes", names, "per_node", perNode, "host_model_mib", proj.Host.ModelMiB, "tool_ms", e.res.Took.Milliseconds())
+	c.log.Info("node memory projected", "profile", ps.profile, "nodes", names, "per_node", perNode, "host_model_mib", proj.Host.ModelMiB,
+		"host_lazy_mib", proj.Host.LazyMiB, "lazy_split", proj.LazySplit, "text_fallback", e.res.TextFallback, "tool_ms", e.res.Took.Milliseconds())
 	data := map[string]any{"key": ps.in.key, "per_node": perNode, "host": proj.Host, "tool_ms": e.res.Took.Milliseconds(), "llama_build": c.proj.build}
+	if e.res.TextFallback {
+		data["text_fallback"] = true
+	}
 	c.record(history.TProjection, history.Info, ps.profile,
 		fmt.Sprintf("Projected the memory of %s on %s with llama-fit-params; its loads on nodes of these device kinds are planned with these figures.",
 			ps.profile, strings.Join(names, ", ")), names, "", data)
+}
+
+// storedFigures is a projection line as the store keeps it.
+func storedFigures(f fitparams.Figures, d *fitparams.Draft) needstore.ProjectionFigures {
+	out := needstore.ProjectionFigures{ModelMiB: f.ModelMiB, ContextMiB: f.ContextMiB, ComputeMiB: f.ComputeMiB, OutputMiB: f.OutputMiB, SelfMiB: f.SelfMiB}
+	if d != nil {
+		out.Draft = &needstore.ProjectionDraft{ModelMiB: d.ModelMiB, ContextMiB: d.ContextMiB, ComputeMiB: d.ComputeMiB, OutputMiB: d.OutputMiB, SelfMiB: d.SelfMiB}
+	}
+	return out
 }
 
 // nodeNames is ids by their names.
@@ -414,6 +442,14 @@ func (s *Scheduler) runProjection(ctx context.Context, w WorkerLauncher, ef effP
 		pr = ExecProjector{}
 	}
 	res, err = pr.Project(ctx, ef.argv, ef.env)
+	if fitparams.RefusedJSON(ef.argv, res, err) && ctx.Err() == nil {
+		// a tool of a build before the JSON form refuses --fit-print json:
+		// once more with the text form (instance.FitPrintArgs)
+		if text, ok := fitparams.TextArgv(ef.argv); ok {
+			res, err = pr.Project(ctx, text, ef.env)
+			res.TextFallback = true
+		}
+	}
 	return res, nil, err
 }
 

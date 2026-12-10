@@ -10,10 +10,13 @@ import (
 )
 
 // FitPrintArgs is what a projection adds to the load's arguments: llama.cpp
-// prints the memory it would allocate per device and exits. --fit off is
+// prints the memory it would allocate per device and exits, as one JSON
+// object (the llama fork's change 12; fitparams.Parse). A tool of a build
+// before it refuses json; the projection pass then runs it once more with
+// --fit-print on (fitparams.TextArgv) and reads the text lines. --fit off is
 // already on every llama command line; --fit on is never used (it chooses a
 // split of its own and ignores the other loads).
-var FitPrintArgs = []string{"--fit-print", "on"}
+var FitPrintArgs = []string{"--fit-print", "json"}
 
 // ProjectArgs is the argv of a llama-fit-params run that projects the
 // memory of p placed on pl: bin, then the arguments BuildArgs would give the

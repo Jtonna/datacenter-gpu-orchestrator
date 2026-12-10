@@ -91,7 +91,7 @@ func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
 		t.Fatalf("%d llama-fit-params runs, want 1", n)
 	}
 	for _, s := range c.starts() {
-		if s.Mode == "fit-print" && !strings.Contains(strings.Join(s.Argv, " "), "--fit-print on") {
+		if s.Mode == "fit-print" && !strings.Contains(strings.Join(s.Argv, " "), "--fit-print json") {
 			t.Fatalf("tool argv %q", s.Argv)
 		}
 	}

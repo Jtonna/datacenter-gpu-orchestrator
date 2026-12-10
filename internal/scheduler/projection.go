@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fitparams"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
 )
@@ -17,8 +18,8 @@ import (
 // Projected per-node memory (docs/design/projected-node-memory.md). For a
 // placement of two or more nodes with no trusted per-node figures of its
 // own, llama.cpp's llama-fit-params, run with the host's real arguments plus
-// --fit-print on, says what each device takes: model, context and compute
-// MiB. That projection becomes a per-node basis of its own, BasisProjected,
+// --fit-print json (on, for a build before the JSON form), says what each
+// device takes: model, context, compute and output MiB. That projection becomes a per-node basis of its own, BasisProjected,
 // below every figure a real load measured (peaks, learned per-node figures)
 // and above the estimate (need x split fraction).
 //
@@ -261,7 +262,10 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 			in.stored[i+1] = strings.Join(remotes, ",")
 		}
 	}
-	doc, err := json.Marshal(projKeyDoc{Shape: in.shape, Kinds: in.kinds, HostedAt: in.hostedAt, Argv: in.stored, Env: in.env, LlamaBuild: c.llamaBuild, ModelBytes: modelBytes})
+	// the key names the text form (--fit-print on): the JSON form prints the
+	// same projection, so the rows made before it keep their keys
+	keyArgv, _ := fitparams.TextArgv(in.stored)
+	doc, err := json.Marshal(projKeyDoc{Shape: in.shape, Kinds: in.kinds, HostedAt: in.hostedAt, Argv: keyArgv, Env: in.env, LlamaBuild: c.llamaBuild, ModelBytes: modelBytes})
 	if err != nil {
 		return projInput{}, err
 	}
