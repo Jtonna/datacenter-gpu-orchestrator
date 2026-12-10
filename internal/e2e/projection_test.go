@@ -202,3 +202,38 @@ func TestNodeMemoryProjectionLoadWaitsForThePassToStop(t *testing.T) {
 		t.Fatalf("backoffs %v", b)
 	}
 }
+
+// TestNodeMemoryProjectionPreWarm: POST /api/projection runs the pass of
+// the placement a request would take, without a load: the agents see only
+// the pass's launches, the projection is kept, a second call answers
+// "projected already", and the plan then decides on projected figures.
+func TestNodeMemoryProjectionPreWarm(t *testing.T) {
+	c, agents := projectionCluster(t, map[string]string{"FAKELLAMA_FIT_PRINT": "RPC0:10:100:50,RPC1:10:2000:400;Host:0:0:0"})
+	if st, body := c.post("/api/projection", `{"model":"split"}`); st != 200 || !strings.Contains(body, `"result":"started"`) {
+		t.Fatalf("projection: %d %s", st, body)
+	}
+	c.waitFor("the projection kept", 20*time.Second, func() bool {
+		pr, _ := c.jsonGet("/api/needs")["projection"].(map[string]any)
+		rows, _ := pr["projections"].([]any)
+		return len(rows) == 1
+	})
+	if n := c.countStarts("fit-print"); n != 1 {
+		t.Fatalf("%d llama-fit-params runs, want 1", n)
+	}
+	for _, a := range agents {
+		ls := a.Launches()
+		if len(ls) != 1 || !strings.HasPrefix(ls[0].Label, "projection: ") {
+			t.Fatalf("%s: launches %+v, want only the pass's", a.Name, ls)
+		}
+	}
+	if len(c.runningModels()) != 0 {
+		t.Fatalf("something loaded: %v", c.runningModels())
+	}
+	if st, body := c.post("/api/projection", `{"model":"split"}`); st != 200 || !strings.Contains(body, "projected already") {
+		t.Fatalf("second projection: %d %s", st, body)
+	}
+	st, body := c.post("/api/plan", `{"model":"split"}`)
+	if st != 200 || !strings.Contains(body, `"state":"used"`) {
+		t.Fatalf("plan: %d %s", st, body)
+	}
+}

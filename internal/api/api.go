@@ -410,6 +410,7 @@ func (s *Server) routes() *http.ServeMux {
 	m.HandleFunc("GET /api/history/export", s.handleHistoryExport)
 	m.HandleFunc("GET /api/about", s.handleAbout)
 	m.HandleFunc("POST /api/plan", s.handlePlan)
+	m.HandleFunc("POST /api/projection", s.handleProjection)
 	m.HandleFunc("POST /api/load", s.handleLoad)
 	m.HandleFunc("POST /api/unload", s.handleUnload)
 	m.HandleFunc("POST /api/forget-need", s.handleForgetNeed)
@@ -978,6 +979,22 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// handleProjection runs llama.cpp's projection of the placement a request
+// for the model would take now, without a load (a pre-warm). 200 with
+// "result": started, running, "projected already", or why no pass runs.
+func (s *Server) handleProjection(w http.ResponseWriter, r *http.Request) {
+	req, ok := readModelRequest(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.sched.Project(r.Context(), req.Model)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"model": req.Model, "result": res})
 }
 
 func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {

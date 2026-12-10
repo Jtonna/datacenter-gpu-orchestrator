@@ -103,7 +103,8 @@ var routeScopes = map[string]access.Scope{
 	"POST /api/zones/pending": access.Zones, "DELETE /api/zones/pending/{id}": access.Zones,
 
 	// models: load and unload (a benchmark run loads models)
-	"POST /api/load": access.Models, "POST /api/unload": access.Models, "POST /api/models/unload": access.Models,
+	"POST /api/projection": access.Models, // runs llama-fit-params; loads nothing
+	"POST /api/load":       access.Models, "POST /api/unload": access.Models, "POST /api/models/unload": access.Models,
 	"POST /api/models/unload/{model...}": access.Models, "GET /unload": access.Models, "POST /unload": access.Models,
 	"POST /api/nodes/{id}/force-unload": access.Models, "POST /api/cache/evict": access.Models,
 	"POST /api/models/drain/{model...}": access.Models, "POST /api/models/undrain/{model...}": access.Models,
