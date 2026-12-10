@@ -8,3 +8,7 @@ internal/bench/reasonshort.go: strings.Contains(low, "is not a console")
 # The old install-script flag, accepted and ignored for one release
 # (build-92); remove with the flag.
 internal/api/pending.go: const oldOverrideFlag = "--not-a-console"
+
+# JavaScript inside a shell script (the served-UI check writes a small Node
+# program); the guard lets console.* through in .js files only.
+deploy/scripts/release/ui-served.sh: console.log(
