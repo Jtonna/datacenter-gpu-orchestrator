@@ -102,9 +102,9 @@ type Projection struct {
 	// change 13). NCtx is the context over every slot and FlashAttn whether
 	// flash attention is on, as the JSON form prints them (0/false in the
 	// text form).
-	ScratchKnown bool   `json:"scratch_known,omitempty"`
-	NCtx         int    `json:"n_ctx,omitempty"`
-	FlashAttn    bool   `json:"flash_attn,omitempty"`
+	ScratchKnown bool `json:"scratch_known,omitempty"`
+	NCtx         int  `json:"n_ctx,omitempty"`
+	FlashAttn    bool `json:"flash_attn,omitempty"`
 	// KVQuant: the KV cache's type_k or type_v is a quantized type (not
 	// f32, f16 or bf16), as the JSON form prints them.
 	KVQuant bool   `json:"kv_quant,omitempty"`
