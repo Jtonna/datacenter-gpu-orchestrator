@@ -117,7 +117,6 @@ func TestEventRecordCarriesTraceIDs(t *testing.T) {
 	rec := EventRecord(e, Local{ID: "omen-runner", Name: "omen-runner"}, idOf)
 	want := map[string]any{"source": "event", "node_id": "omen-runner", "type": "loadStarted", "instance_key": "in-1796918533432-56",
 		"session_id": "ld-1-56", "profile": "qwen4-35b", "nodes": "desktop-llm,ps5-a", "node_ids": "b4:2e:99:34:4d:d0", // ps5-a is not known: left out
-		
 		"cause_request_id": "1796918533000001", "_msg": "Loading.", "data.bytes_total": float64(10)}
 	for k, v := range want {
 		if rec[k] != v {
