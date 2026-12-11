@@ -231,9 +231,10 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 		share := proj[i].share
 		if host != "" && host == pn.ID {
 			// the host process beside its device: its Host line (in share on
-			// a shared-memory node), host_overhead_mib, and the counted
-			// host-memory term (hostmem.go)
-			extra := c.hostExtraOn(pn.ID) + c.hostTermOn(p, pl, pn.ID)
+			// a shared-memory node), host_overhead_mib (on a shared-memory
+			// node; a discrete device's host takes system RAM, hostRAMNeed),
+			// and the counted host-memory term (hostmem.go)
+			extra := c.hostExtraBesideDevice(pn.ID) + c.hostTermOn(p, pl, pn.ID)
 			r.Host, share = proj[i].host+extra, share+extra
 		}
 		r.Fill = fill

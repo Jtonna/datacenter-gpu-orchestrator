@@ -105,9 +105,21 @@ func (c *schedCore) hostExtraOn(core.NodeID) int {
 // extra and the counted host-memory term on the host node, 0 elsewhere.
 func (c *schedCore) hostOverhead(p *core.Profile, pl core.Placement, id core.NodeID) int {
 	if h := hostOf(p, pl); h != "" && h == id {
-		return c.hostExtraOn(id) + c.hostTermOn(p, pl, id) // hostmem.go: 0 unless count_host_memory
+		return c.hostExtraBesideDevice(id) + c.hostTermOn(p, pl, id) // hostmem.go: 0 unless count_host_memory
 	}
 	return 0
+}
+
+// hostExtraBesideDevice is the host extra in the memory a node's device
+// uses: hostExtraOn on a node whose device memory is its system memory; 0
+// on a discrete device, whose host process takes system RAM (hostRAMNeed
+// charges hostExtraOn there) and whose device side, the GPU context, is in
+// the device's runtime (runtimeOn).
+func (c *schedCore) hostExtraBesideDevice(id core.NodeID) int {
+	if n, ok := c.node(id); ok && !n.SharedMemory {
+		return 0
+	}
+	return c.hostExtraOn(id)
 }
 
 // hostPlacementError says why p cannot be hosted on pl; "" when it can.

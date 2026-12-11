@@ -114,21 +114,37 @@ if [ -n "${EXTRA_PROFILES:-}" ]; then
 fi
 
 # pre-warm each profile: one pass at a time (they share the nodes)
-for p in $PROFILES $EXTRA; do
-  res=""; for i in $(seq 1 60); do
-    res=$(curl -s -X POST "$C/api/projection" -d "{\"model\":\"$p\"}" | jq -r '.result // .error.message // .error')
-    # nodes just released by the previous pass settle for up to about 30 s
-    case "$res" in started|running|"no free node"*|"no placement"*) sleep 3 ;; *) break ;; esac
+prewarm() {
+  local p res i
+  for p in "$@"; do
+    res=""; for i in $(seq 1 60); do
+      res=$(curl -s -X POST "$C/api/projection" -d "{\"model\":\"$p\"}" | jq -r '.result // .error.message // .error')
+      # nodes just released by the previous pass settle for up to about 30 s
+      case "$res" in started|running|"no free node"*|"no placement"*) sleep 3 ;; *) break ;; esac
+    done
+    echo "-- projection $p: $res"
   done
-  echo "-- projection $p: $res"
+  # the last pass's nodes settle (about 30 s) before the plans are read
+  for i in $(seq 1 30); do
+    [ "$(curl -s "$C/api/status" | jq '[.instances[]?] | length')" = 0 ] && [ -z "$(curl -s "$C/api/needs" | jq -r '.projection.prewarm.pending[]?')" ] && break
+    sleep 3
+  done
+  sleep 35
+}
+prewarm $PROFILES $EXTRA
+# a plan on the settled nodes may ask for a layout the pre-warm's placement
+# did not (another host among the placed nodes): asking the plan notes it,
+# and the next pre-warm projects it
+for round in 1 2; do
+  again=""
+  for p in $PROFILES $EXTRA; do
+    plan_line "$C" "$p" | grep -q "waiting for llama.cpp's projection" && again="$again $p"
+  done
+  [ -z "$again" ] && break
+  rec "pre-warm round $((round + 1)) for:$again"
+  prewarm $again
 done
 rec "pre-warm done"
-# the last pass's nodes settle (about 30 s) before the plans are read
-for i in $(seq 1 30); do
-  [ "$(curl -s "$C/api/status" | jq '[.instances[]?] | length')" = 0 ] && [ -z "$(curl -s "$C/api/needs" | jq -r '.projection.prewarm.pending[]?')" ] && break
-  sleep 3
-done
-sleep 35
 echo "-- copy pre-warm state: $(curl -s "$C/api/needs" | jq -c '.projection.prewarm')"
 
 echo "== profile | today (live) | copy | same nodes"
