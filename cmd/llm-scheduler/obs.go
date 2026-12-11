@@ -33,10 +33,11 @@ type obsDeps struct {
 // startObservability writes Potluck's observability records to the log store
 // (internal/obsrec; observability plan S1 to S3): every history event, every
 // finished request and a stats sample per machine every 10 s, with the trace
-// ids. It does nothing without a log store, and writes nothing while
-// logs_enabled is off. Every producer only reads memory and queues.
+// ids. It writes nothing while there is no log store (logs_store_url may be
+// set later) or logs_enabled is off. Every producer only reads memory and
+// queues.
 func startObservability(ctx context.Context, d obsDeps) *obsrec.Writer {
-	if d.relay == nil || !d.relay.HasStore() {
+	if d.relay == nil {
 		return nil
 	}
 	w := obsrec.New(obsrec.Options{URL: d.relay.RecordURL, Logger: d.log})
