@@ -74,6 +74,10 @@ check() {
   for k in "${!GLOB[@]}"; do
     p=$(on "$k" "pgrep -x rpc-server; pgrep -x llama-server" | tr '\n' ' ')
     if [ -n "${p// }" ]; then echo "${TARGET[$k]} runs rpc-server/llama-server: pids $p"; ok=1; fi
+    # a GPU in use by anything (a hand test may run another program, or
+    # outside the agent's container): device memory above GPU_BUSY_MIB
+    g=$(on "$k" "command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits" | awk '{s+=$1} END {print s+0}')
+    if [ "${g:-0}" -gt "${GPU_BUSY_MIB:-256}" ]; then echo "${TARGET[$k]} GPU in use: ${g} MiB of device memory (above ${GPU_BUSY_MIB:-256})"; ok=1; fi
   done
   [ $ok = 0 ] && echo "check: live idle, no rpc-server/llama-server on ${TARGET[*]}"
   return $ok

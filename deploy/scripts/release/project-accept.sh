@@ -116,7 +116,7 @@ rec "copy $NAME of $IMG up (WIPE=${WIPE:-0})"
 if [ -n "$ONLY" ]; then
   keep=" $PROFILES "
   for id in $(other_profiles "$C" "$keep"); do
-    curl -s -X DELETE -H "X-Comment: project-accept: only $PROFILES" "$C/api/config/profiles/$id" >/dev/null
+    curl -s -X DELETE -H "X-Comment: project-accept: only $PROFILES" "$C/api/config/profiles/$id?force=1" >/dev/null # force: benchmarks may name it
   done
   rec "copy keeps only:$keep(others removed: $(other_profiles "$C" "$keep" | wc -w) left)"
 fi
