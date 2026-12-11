@@ -77,6 +77,7 @@ type projShare struct {
 	device                  int // what is charged for the device: self (+ scratch + dequant), else model + context + compute
 	scratch                 int // the backend's run-time memory llama.cpp reports for the row and its draft (local backends)
 	dequant                 int // an RPC worker's flash-attention dequant buffer (workerDequantBytesPerCell)
+	ckpt                    int // the context checkpoints kept on the device (devckpt.go)
 	runtime                 int
 	runtimeSrc              string
 	// host is, on the node that hosts the load when its device memory is
@@ -105,6 +106,11 @@ func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info Nee
 		return nil, nil
 	}
 	out := make([]projShare, len(pl.Nodes))
+	models := make([]int, len(row.Doc.Devices))
+	for i, d := range row.Doc.Devices {
+		models[i] = d.ModelMiB
+	}
+	ckpts := devCkptShares(c.devCkptCellMiB(p), models)
 	for i, d := range row.Doc.Devices { // --device order; in.order places line i
 		j := in.order[i]
 		rt, src := c.runtimeOn(pl.Nodes[j].ID)
@@ -141,7 +147,8 @@ func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info Nee
 				s.host = c.projectedHostMiB(p, row.Doc)
 			}
 		}
-		s.device += s.scratch + s.dequant
+		s.ckpt = ckpts[i]
+		s.device += s.scratch + s.dequant + s.ckpt
 		s.share = s.device + s.runtime + s.host
 		out[j] = s
 	}
@@ -190,6 +197,9 @@ func (c *schedCore) projectedText(row *projRow, s projShare) string {
 	}
 	if s.dequant > 0 {
 		parts += fmt.Sprintf(" + worker flash-attention dequant %d", s.dequant)
+	}
+	if s.ckpt > 0 {
+		parts += fmt.Sprintf(" + device-held checkpoints %d", s.ckpt)
 	}
 	if sc := row.Doc.SelfCheck; sc != nil {
 		return fmt.Sprintf("logged by a load of %s on %s (llama.cpp's projection, build %s, disagreed with its log) for this node set and split: %s + runtime %d MiB (%s)",
