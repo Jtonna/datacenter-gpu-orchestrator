@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 )
@@ -375,6 +376,16 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 				why = "claimed by " + ns.claim
 			}
 			reasons = append(reasons, fmt.Sprintf("%s is not free (%s)", c.nodeName(n.ID), why))
+			// A discrete-GPU host settling after its own unload is the host
+			// rule B would rank first, and it is free again within seconds:
+			// fewerStages waits for it (settleWaitBound) instead of taking a
+			// slower host. A shared-memory node is the last choice anyway.
+			if (ns.settle == setWaiting || ns.settle == setFetching) && ns.claim == "" && ns.projecting == 0 && !n.SharedMemory {
+				if pending == nil {
+					pending = map[core.NodeID]string{}
+				}
+				pending[n.ID] = settleKey(n.ID, ns.heldChanged)
+			}
 			continue
 		}
 		if g, ok := c.view.(HostGate); ok {
@@ -561,3 +572,15 @@ func shortWorker(rows []PlanMemoryNode) (string, int) {
 	}
 	return "", 0
 }
+
+// settleKey is the stage-wait key of a discrete host settling after the
+// release at at: one wait per settle, never carried to the next one.
+func settleKey(id core.NodeID, at time.Time) string {
+	return fmt.Sprintf("%s%s@%d", settlePrefix, id, at.UnixNano())
+}
+
+const settlePrefix = "settle:"
+
+// settleWaitBound is the longest fewerStages waits for a settling discrete
+// host before it decides without it (a settle takes a few seconds).
+const settleWaitBound = 60 * time.Second

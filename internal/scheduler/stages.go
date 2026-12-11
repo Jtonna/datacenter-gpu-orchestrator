@@ -116,8 +116,12 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 			placed[pn.ID] = true
 		}
 		cands, reasons, pending := c.extraHostCands(p, q, placed, nil, gate)
-		waiting := 0
+		waiting, settling := 0, 0
 		for id, key := range pending {
+			bound := stageWaitBound
+			if strings.HasPrefix(key, settlePrefix) {
+				bound = settleWaitBound
+			}
 			since, ok := c.stageWait[key]
 			if !ok {
 				if c.stageWait == nil {
@@ -126,17 +130,27 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 				since = c.now
 				c.stageWait[key] = since
 			}
-			if c.now.Sub(since) >= stageWaitBound {
-				reasons = append(reasons, fmt.Sprintf("%s left out: its layout was not projected within %s", c.nodeName(id), stageWaitBound))
+			if c.now.Sub(since) >= bound {
+				if bound == settleWaitBound {
+					reasons = append(reasons, fmt.Sprintf("%s left out: still settling after %s", c.nodeName(id), bound))
+				} else {
+					reasons = append(reasons, fmt.Sprintf("%s left out: its layout was not projected within %s", c.nodeName(id), bound))
+				}
 				continue
 			}
 			waiting++
+			if bound == settleWaitBound {
+				settling++
+			}
 		}
 		if waiting > 0 {
 			if gate {
 				c.reserveGate(ch.prof, ch.pl, nil) // the mark is ch's again
 			}
 			ch.refused = fmt.Sprintf("%s (%d of the hosts beside %d workers; at most %s each)", hostProjectionPending, waiting, w, stageWaitBound)
+			if settling == waiting {
+				ch.refused = fmt.Sprintf("%s (%d of the hosts beside %d workers; at most %s each)", hostSettlePending, waiting, w, settleWaitBound)
+			}
 			return ch
 		}
 		if len(cands) == 0 {
@@ -193,6 +207,10 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 	}
 	return ch
 }
+
+// hostSettlePending is fewerStages' refusal while it waits only for discrete
+// hosts settling after their own unload.
+const hostSettlePending = "waiting for a host that is settling after its last unload"
 
 // stageWaitBound is the longest fewerStages waits for one hosted layout's
 // projection before it decides without that host: a pass takes 20 to 90 s.
