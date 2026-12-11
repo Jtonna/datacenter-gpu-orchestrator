@@ -442,6 +442,9 @@ type schedCore struct {
 	avgAlways bool
 	// wantFig: the nodes last given to a FigureWatch view (neverfits.go).
 	wantFig map[core.NodeID]time.Time
+	// stageWait: when fewerStages first found a hosted layout waiting for
+	// its projection, by projection key (stages.go: the wait is bounded)
+	stageWait map[string]time.Time
 	// localSysMiB is this machine's system memory (0 when unknown) and
 	// envFileLoad the LLAMA_RPC_FILE_LOAD the host child inherits; both are
 	// read once, for the reload-from-cache figure and the load mode.

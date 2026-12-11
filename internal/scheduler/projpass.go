@@ -703,19 +703,27 @@ func (c *schedCore) passSettling(id core.NodeID) bool {
 // its input can be built. A request runs the projection before it decides;
 // a plan shows the placement with the projection still to run.
 func (c *schedCore) projectionPending(p *core.Profile, pl core.Placement) bool {
+	_, ok := c.pendingKey(p, pl)
+	return ok
+}
+
+// pendingKey is projectionPending with the projection's key.
+func (c *schedCore) pendingKey(p *core.Profile, pl core.Placement) (string, bool) {
 	if p.Kind != core.KindLlama || c.toolReady() != "" {
-		return false
+		return "", false
 	}
 	info, err := c.needAt(p, len(pl.Nodes))
 	if err != nil {
-		return false
+		return "", false
 	}
 	row, in, why := c.projectionFor(p, pl, info.FileBytes)
 	if row != nil || why != noProjectionYet {
-		return false
+		return "", false
 	}
-	_, failed := c.proj.failed[in.key]
-	return !failed
+	if _, failed := c.proj.failed[in.key]; failed {
+		return "", false
+	}
+	return in.key, true
 }
 
 // pendingPlanText is a plan's reason for a placement whose projection has

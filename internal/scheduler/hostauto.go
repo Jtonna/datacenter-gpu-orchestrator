@@ -305,7 +305,7 @@ func (c *schedCore) extraHosts(p *core.Profile, pl core.Placement, nots []string
 	for _, pn := range pl.Nodes {
 		placed[pn.ID] = true
 	}
-	extraCands, reasons := c.extraHostCands(p, pl, placed, nots, gate)
+	extraCands, reasons, _ := c.extraHostCands(p, pl, placed, nots, gate)
 	if extraCands == nil {
 		return nil, reasons
 	}
@@ -326,10 +326,13 @@ func (c *schedCore) extraHosts(p *core.Profile, pl core.Placement, nots []string
 	return &extraCands[0], reasons
 }
 
-// extraHostCands returns the best candidate from online idle nodes outside
-// placement and its reasons. reasons includes nots (why placed nodes failed).
+// extraHostCands returns the host candidates among online idle nodes
+// outside the placement and its reasons; reasons includes nots (why placed
+// nodes failed). pending are the nodes whose hosted layout waits for its
+// projection, by projection key (its reason says so too).
 func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
-	placed map[core.NodeID]bool, nots []string, gate bool) ([]hostCand, []string) {
+	placed map[core.NodeID]bool, nots []string, gate bool) ([]hostCand, []string, map[core.NodeID]string) {
+	var pending map[core.NodeID]string
 	var cands []hostCand
 	var reasons []string
 	// Copy placed-node reasons so the refusal lists everything.
@@ -395,6 +398,20 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 		q.HostReserveMiB = c.hostOverhead(hp, q, n.ID) + c.outputLayerOn(hp, q, n.ID) // deviceorder.go
 		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
 		if !ok {
+			if key, ok := c.pendingKey(hp, q); ok {
+				if _, _, can := c.passStandIn(q); !can {
+					// no pass can run for it now: deciding without this host
+					// beats waiting for nodes that may stay busy
+					reasons = append(reasons, fmt.Sprintf("%s: no free nodes to project the layout it hosts", c.nodeName(n.ID)))
+					continue
+				}
+				if pending == nil {
+					pending = map[core.NodeID]string{}
+				}
+				pending[n.ID] = key
+				reasons = append(reasons, fmt.Sprintf("%s: waiting for llama.cpp's projection of the layout it hosts", c.nodeName(n.ID)))
+				continue
+			}
 			reasons = append(reasons, fmt.Sprintf("%s: need unknown, cannot check room", c.nodeName(n.ID)))
 			continue
 		}
@@ -437,7 +454,7 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 		}
 		cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB, share: r.WeightsMiB})
 	}
-	return cands, reasons
+	return cands, reasons, pending
 }
 
 // isIdle reports whether node id has no running instance.

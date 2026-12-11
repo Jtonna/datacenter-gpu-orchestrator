@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 )
@@ -21,8 +22,17 @@ import (
 // node outside them as the host, and takes the first w where a host fits on
 // llama.cpp's projection (extraHostCands: the host's row, every worker's
 // row, the gate when gate is set, and the host's system RAM on a discrete
-// GPU). Among the hosts that fit at that w the order is extraHosts' own:
-// the most room (hostRoomCmp).
+// GPU). Among the hosts that fit at that w, the set with the fewest
+// shared-memory nodes wins (stageCmp: such a node is the scarce pool, and as
+// the host it carries the host process and the CPU-side tensors in the same
+// memory), then the most room (hostRoomCmp).
+//
+// A set is decided only on every host it could have: while a host's layout
+// waits for its projection the choice is refused with hostProjectionPending
+// (the request waits, and the pass for it runs: projectionWaits), at most
+// stageWaitBound per layout; past that, and for a layout that cannot be
+// projected (no tool, a failed pass), the host is left out with its reason
+// and the set is decided on the hosts checked.
 // ch is returned when no smaller set fits, and for a forced profile, a
 // forced split, or a load the scheduler's machine hosts.
 func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoice, gate bool) hostChoice {
@@ -60,6 +70,11 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 			outside = max(outside, c.liveBudget(n.ID, n))
 		}
 	}
+	for k, t := range c.stageWait {
+		if c.now.Sub(t) > 10*stageWaitBound {
+			delete(c.stageWait, k) // long decided: a later wait starts afresh
+		}
+	}
 	var notes []string // why each smaller set was not taken, shown in the host choice
 	sum := 0
 	for w := 1; w+1 < stages && w <= len(workers); w++ {
@@ -79,7 +94,30 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 		for _, pn := range q.Nodes {
 			placed[pn.ID] = true
 		}
-		cands, reasons := c.extraHostCands(p, q, placed, nil, gate)
+		cands, reasons, pending := c.extraHostCands(p, q, placed, nil, gate)
+		waiting := 0
+		for id, key := range pending {
+			since, ok := c.stageWait[key]
+			if !ok {
+				if c.stageWait == nil {
+					c.stageWait = map[string]time.Time{}
+				}
+				since = c.now
+				c.stageWait[key] = since
+			}
+			if c.now.Sub(since) >= stageWaitBound {
+				reasons = append(reasons, fmt.Sprintf("%s left out: its layout was not projected within %s", c.nodeName(id), stageWaitBound))
+				continue
+			}
+			waiting++
+		}
+		if waiting > 0 {
+			if gate {
+				c.reserveGate(ch.prof, ch.pl, nil) // the mark is ch's again
+			}
+			ch.refused = fmt.Sprintf("%s (%d of the hosts beside %d workers; at most %s each)", hostProjectionPending, waiting, w, stageWaitBound)
+			return ch
+		}
 		if len(cands) == 0 {
 			if len(reasons) > stageReasons {
 				reasons = append(reasons[:stageReasons:stageReasons], fmt.Sprintf("and %d more", len(reasons)-stageReasons))
@@ -87,14 +125,27 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 			notes = append(notes, fmt.Sprintf("%d workers (%s): no host fits: %s", w, strings.Join(nodeNames(c, q), ", "), strings.Join(reasons, "; ")))
 			continue
 		}
-		slices.SortStableFunc(cands, hostRoomCmp) // the host order extraHosts uses
+		slices.SortStableFunc(cands, c.stageCmp)
 		best := cands[0]
+		var others []string
+		for _, k := range cands[1:] {
+			others = append(others, fmt.Sprintf("%s (%d shared-memory nodes, keeps %d MiB)", c.nodeName(k.id), c.sharedNodes(k.pl), k.room))
+		}
+		if len(reasons) > stageReasons {
+			reasons = append(reasons[:stageReasons:stageReasons], fmt.Sprintf("and %d more", len(reasons)-stageReasons))
+		}
 		if gate {
 			c.reserveGate(best.prof, best.pl, nil) // the gate's mark is the placement taken
 		}
-		return hostChoice{prof: best.prof, pl: best.pl, node: best.id, room: best.room, overhead: best.overhead,
-			why: fmt.Sprintf("hosted on %s with %d workers: the fewest stages that fit (%d nodes instead of %d); its share is %d MiB and it keeps %d MiB",
-				c.nodeName(best.id), w, w+1, stages, best.share, best.room)}
+		why := fmt.Sprintf("hosted on %s with %d workers: the fewest stages that fit (%d nodes instead of %d), %d of them shared-memory; its share is %d MiB and it keeps %d MiB",
+			c.nodeName(best.id), w, w+1, stages, c.sharedNodes(best.pl), best.share, best.room)
+		if len(others) > 0 {
+			why += "; other hosts that fit: " + strings.Join(others, ", ")
+		}
+		if len(reasons) > 0 {
+			why += "; not: " + strings.Join(reasons, "; ")
+		}
+		return hostChoice{prof: best.prof, pl: best.pl, node: best.id, room: best.room, overhead: best.overhead, why: why}
 	}
 	if gate {
 		c.reserveGate(ch.prof, ch.pl, nil) // the mark is ch's again
@@ -103,6 +154,31 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 		ch.why += "; fewer stages not possible: " + strings.Join(notes, "; ")
 	}
 	return ch
+}
+
+// stageWaitBound is the longest fewerStages waits for one hosted layout's
+// projection before it decides without that host: a pass takes 20 to 90 s.
+const stageWaitBound = 3 * time.Minute
+
+// stageCmp orders host candidates of one stage count: fewer shared-memory
+// nodes in the set first, then hostRoomCmp.
+func (c *schedCore) stageCmp(a, b hostCand) int {
+	if d := c.sharedNodes(a.pl) - c.sharedNodes(b.pl); d != 0 {
+		return d
+	}
+	return hostRoomCmp(a, b)
+}
+
+// sharedNodes is how many of pl's nodes have memory shared with their
+// system (core.Node.SharedMemory).
+func (c *schedCore) sharedNodes(pl core.Placement) int {
+	n := 0
+	for _, pn := range pl.Nodes {
+		if nd, ok := c.node(pn.ID); ok && nd.SharedMemory {
+			n++
+		}
+	}
+	return n
 }
 
 // stageReasons bounds the host reasons fewerStages shows per set.
