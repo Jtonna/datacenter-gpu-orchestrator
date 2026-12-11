@@ -120,6 +120,7 @@ func New(o Options) *Shipper {
 		MaxPause:    o.MaxPause,
 		Target:      s.target,
 		Who:         "potluck",
+		QuietErrors: true, // the log store is a service of its own and may be away
 	})
 	// Potluck's own clock: the wall clock at start, then the monotonic time
 	// since. A line's _time is when Potluck produced it.

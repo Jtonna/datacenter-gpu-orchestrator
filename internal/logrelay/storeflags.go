@@ -41,32 +41,24 @@ type storeFlags struct {
 	logged string // the last warning logged, so it is logged once per change
 }
 
-// flagRefresh is how often the store's flags are read again; a failed read is
-// tried again every flagCheck.
+// flagCheck is how often the store's flags are read: also the check that the
+// store answers (Status.StoreState), for when nothing else writes to it.
 const (
-	flagRefresh = 10 * time.Minute
-	flagCheck   = time.Minute
+	flagCheck = time.Minute
 )
 
-// WatchStore reads the store's flags now and then for the status, until ctx
-// ends. While there is no store address it reads nothing (the address may be
+// WatchStore reads the store's flags every flagCheck for the status, until
+// ctx ends. While there is no store address it reads nothing (the address may be
 // set later). It never blocks anything else: it is its own goroutine with its
 // own short requests.
 func (r *Relay) WatchStore(ctx context.Context) {
-	var last time.Time
-	lastBase := ""
 	t := time.NewTicker(flagCheck)
 	defer t.Stop()
 	for {
-		base := r.store().base
-		cur := r.flags.cur.Load()
-		switch {
-		case base == "":
+		if r.store().base == "" {
 			r.flags.cur.Store(nil)
-			last, lastBase = time.Time{}, ""
-		case base != lastBase || last.IsZero() || cur == nil || cur.ReadError != "" || time.Since(last) >= flagRefresh:
+		} else {
 			r.ReadStoreFlags(ctx)
-			last, lastBase = time.Now(), base
 		}
 		select {
 		case <-ctx.Done():
@@ -82,8 +74,12 @@ func (r *Relay) ReadStoreFlags(ctx context.Context) StoreSettings {
 	text, err := r.fetchFlags(ctx)
 	if err != nil {
 		st.ReadError = err.Error()
+		if ctx.Err() == nil {
+			r.storeDown("op", "flags", "err", err)
+		}
 	} else {
 		st.RetentionDays, st.MaxDiskGiB = parseStoreFlags(text)
+		r.storeUp()
 	}
 	r.flags.cur.Store(&st)
 	return st

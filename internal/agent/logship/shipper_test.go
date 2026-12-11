@@ -431,3 +431,23 @@ func TestHungPotluckNeverBlocksProducers(t *testing.T) {
 	}
 	t.Logf("slowest add %v", worst)
 }
+
+// The log store being away is DEBUG, never WARN: from Potluck's 503
+// store_unavailable on an agent, and for every error of a sender with
+// QuietErrors (Potluck's own). Other errors still warn.
+func TestStoreAwayIsQuiet(t *testing.T) {
+	for _, c := range []struct {
+		quiet bool
+		kind  string
+		warn  bool
+	}{{false, "store", false}, {false, "busy", true}, {true, "post", false}, {true, "other", false}} {
+		var buf strings.Builder
+		s := New(Config{QuietErrors: c.quiet, Now: func() time.Duration { return 0 }})
+		s.SetLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		s.setErr(c.kind, "x")
+		out := buf.String()
+		if got := strings.Contains(out, "level=WARN"); got != c.warn || !strings.Contains(out, "log shipping: x") {
+			t.Errorf("quiet=%v kind=%s: %q", c.quiet, c.kind, out)
+		}
+	}
+}

@@ -43,6 +43,9 @@ type Config struct {
 	// Quiet is the least time between two of the shipper's own warnings of
 	// one kind (default 60 s), so its errors cannot flood the ring.
 	Quiet time.Duration
+	// QuietErrors logs every send error at DEBUG instead of WARN: Potluck's
+	// own sender, whose target is a log store that may be away.
+	QuietErrors bool
 	// Target, when set, is the whole address a batch of key k is posted to,
 	// used as it is: no source or launch_id argument and no agent_start_id
 	// header are added. Potluck's own sender (internal/selflog) posts
@@ -365,6 +368,10 @@ func (s *Shipper) Figures() *agentproto.LogShipping {
 	return f
 }
 
+// reasonStoreUnavailable is Potluck's reason when the log store did not take
+// a batch (logrelay.ReasonStoreUnavailable, agent contract 11.3 item 7).
+const reasonStoreUnavailable = "store_unavailable"
+
 func (s *Shipper) setErr(kind, text string) {
 	var loud bool
 	func() {
@@ -378,9 +385,17 @@ func (s *Shipper) setErr(kind, text string) {
 			s.warned[kind] = now
 		}
 	}()
-	if loud {
-		s.log.Load().Warn("log shipping: "+text, "next_warning_in_s", s.cfg.Quiet.Seconds())
+	if !loud {
+		return
 	}
+	// The log store being away (a 503 store_unavailable from Potluck) is not
+	// the agent's trouble or Potluck's: DEBUG, like every error of a sender
+	// with QuietErrors.
+	if s.cfg.QuietErrors || kind == "store" {
+		s.log.Load().Debug("log shipping: "+text, "next_debug_in_s", s.cfg.Quiet.Seconds())
+		return
+	}
+	s.log.Load().Warn("log shipping: "+text, "next_warning_in_s", s.cfg.Quiet.Seconds())
 }
 
 // Run runs the sender and the fetcher until ctx ends.
@@ -756,6 +771,9 @@ func (s *Shipper) post(ctx context.Context, c *conf, k Key, body []byte, gz bool
 	switch {
 	case st >= 200 && st < 300:
 		return resOK, 0
+	case st == http.StatusServiceUnavailable && reason == reasonStoreUnavailable:
+		s.setErr("store", text)
+		return resRetry, retryAfter(resp.Header.Get("Retry-After"))
 	case st == http.StatusTooManyRequests || st == http.StatusServiceUnavailable:
 		s.setErr("busy", text)
 		return resRetry, retryAfter(resp.Header.Get("Retry-After"))
