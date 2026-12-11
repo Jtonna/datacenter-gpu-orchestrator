@@ -89,6 +89,24 @@ func LogLookups(get func() *pool.Pool) (node func(id string) (logrelay.Node, boo
 	return node, launch
 }
 
+// LogRoleLookups are the relay's role lookups (logrelay.Options Role and
+// LaunchRole), read from the pool's log snapshot without a lock.
+func LogRoleLookups(get func() *pool.Pool) (role func(nodeID string) string, launchRole func(launchID, nodeID string) string) {
+	role = func(nodeID string) string {
+		if p := get(); p != nil {
+			return p.LogSnapshot().Role(nodeID)
+		}
+		return ""
+	}
+	launchRole = func(launchID, nodeID string) string {
+		if p := get(); p != nil {
+			return p.LogSnapshot().LaunchRole(launchID, nodeID)
+		}
+		return ""
+	}
+	return role, launchRole
+}
+
 // LogTraceLookups are the relay's trace lookups (logrelay.Options LaunchKey
 // and Current), read from the pool's log snapshot without a lock.
 func LogTraceLookups(get func() *pool.Pool) (launchKey func(launchID, nodeID string) string, current func(nodeID string) (string, string, string, bool)) {
@@ -126,6 +144,7 @@ func (s *Server) logFacts(facts []pool.NodeFacts) {
 			c.Refused = map[string]int64{}
 		}
 		facts[i].Logs.AcceptedBytes, facts[i].Logs.AcceptedRequests, facts[i].Logs.Refused = c.AcceptedBytes, c.AcceptedRequests, c.Refused
+		facts[i].Logs.Rules = rl.RuleCounts(facts[i].ID)
 	}
 }
 

@@ -165,3 +165,62 @@ func TestFastLaunchIsNeverBlocked(t *testing.T) {
 	}
 	t.Logf("64 MB written in %v; %d lines kept", took, len(lines))
 }
+
+// Agent 0.1.13: llama's sampler block and chat-template example are shipped
+// as one record each, with "lines"; a line with llama's prefix starts a new one.
+func TestLaunchTailJoins(t *testing.T) {
+	r := newRig(t, 0)
+	r.register(testObj(1))
+	lf := &launch.LogFile{Path: filepath.Join(t.TempDir(), "ln-2.log")}
+	cur := &current{}
+	cur.set("ln-2", lf)
+	tail := &LaunchTail{Ship: r.ship, Current: cur.get, Every: 10 * time.Millisecond}
+	tail.Begin()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { tail.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	appendFile(t, lf.Path, "0.00.100.000 I srv  init: chat template, example_format: '<|im_start|>system\nYou are helpful<|im_end|>\n'\n"+
+		"31.04.100.000 I slot launch_slot_: sampling params:\n\ttop_k = 40\n31.04.200.000 I srv  update_slots: all slots are idle\n")
+	eventually(t, 5*time.Second, "records", func() bool { return len(r.sink.msgs(nil)) == 3 })
+	m := r.sink.msgs(nil)
+	if m[0]["lines"] != "3" || !strings.HasSuffix(msgOf(m[0]), "<|im_end|>\n'") || m[1]["lines"] != "2" || m[2]["lines"] != nil {
+		t.Fatalf("%v", m)
+	}
+}
+
+// The last line of a launch, without its newline (a crash message), is
+// shipped under that launch when the next one starts, and never joined into
+// the next launch's first line.
+func TestLaunchTailLastLineKeepsItsLaunch(t *testing.T) {
+	r := newRig(t, 0)
+	r.register(testObj(1))
+	dir := t.TempDir()
+	a := &launch.LogFile{Path: filepath.Join(dir, "ln-a.log")}
+	cur := &current{}
+	cur.set("ln-a", a)
+	tail := &LaunchTail{Ship: r.ship, Current: cur.get, Every: 10 * time.Millisecond}
+	tail.Begin()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { tail.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	appendFile(t, a.Path, "0.00.100.000 I loading\nGGML_ASSERT(x) failed")
+	eventually(t, 5*time.Second, "first line", func() bool { return len(r.sink.msgs(nil)) == 1 })
+	b := &launch.LogFile{Path: filepath.Join(dir, "ln-b.log")}
+	cur.set("ln-b", b)
+	appendFile(t, b.Path, "  indented first line of b\n")
+	eventually(t, 5*time.Second, "three records", func() bool { return len(r.sink.msgs(nil)) == 3 })
+	byLaunch := map[string][]string{}
+	for _, q := range r.sink.requests() {
+		for _, l := range q.lines {
+			byLaunch[q.query] = append(byLaunch[q.query], msgOf(l))
+		}
+	}
+	if a := byLaunch["launch_id=ln-a&source=launch"]; len(a) != 2 || a[1] != "GGML_ASSERT(x) failed" {
+		t.Fatalf("launch a: %q (all %q)", a, byLaunch)
+	}
+	if b := byLaunch["launch_id=ln-b&source=launch"]; len(b) != 1 || b[0] != "  indented first line of b" {
+		t.Fatalf("launch b: %q", b)
+	}
+}

@@ -291,7 +291,7 @@ The scheduler serves one release, the one it was built as (`programs.release` in
 Make the `SHA256SUMS` of a folder inside that folder:
 
 ```sh
-cd /srv/potluck/programs/0.1.12/linux-amd64-cuda && sha256sum llama-server rpc-server node_exporter nvidia_gpu_exporter > SHA256SUMS
+cd /srv/potluck/programs/0.1.13/linux-amd64-cuda && sha256sum llama-server rpc-server node_exporter nvidia_gpu_exporter > SHA256SUMS
 ```
 
 Check after a start: `curl -s $H/api/system | jq .programs`. `served: false` comes with `programs.error`, naming the missing or wrong file. `host_build_error` means the scheduler's own `llama-server-rpc` is not the release's llama build: every load is refused until it is.
@@ -743,7 +743,9 @@ Each `llama-server` writes its full output to `POTLUCK_ROOT/child-logs/<UTC time
 
 Potluck, its `llama-server` children, every agent, each launch and each node's journal send log lines to `potluck-logs`. The files above stay; the store is a copy that may drop lines when it is slow.
 
-- **Read**: the UI's "Logs" entry, or `http://<host>:3122/logs/`. Scripts: `curl -s "$H/api/logs/query?query=source:=host+_time:15m&limit=50"`. MCP: `query_logs`. Only reads pass; at most 8 at once.
+- **Read**: the UI's "Logs" entry, or `http://<host>:3122/logs/`. Grouped by machine with the standard columns: `http://<host>:3122/logs/select/vmui/?groupBy=host&displayFields=host,service,level,_msg`. Scripts: `curl -s "$H/api/logs/query?query=source:=child+_time:15m&limit=50"`. MCP: `query_logs`. Only reads pass; at most 8 at once.
+- **What a record has** (the logging standard, agent contract 11.3 item 20): `host`, `service`, `level` (`debug info notice warn error critical alert emergency`) and `level_from` on every line; `role`; stream fields `host,service,source`. `source:=child` is Potluck's own `llama-server` output (`source:=host` before the standard). Examples: `host:=node-1 level:in(warn,error,critical) _time:1h`; `service:=sudo`; `service:="ssh.service" level:=warn` (failed logins).
+- **Noise policy**: the relay drops, samples or counts routine lines (agent contract 11.3 item 20). What it did, per node and rule: `curl -s $H/api/nodes | jq '.[] | {name, rules: .logs.rules}'`. A count record stands for `repeat` lines: count lines with `| stats count() if (repeat:="") lines, sum(repeat) folded` (lines plus folded). Turn a rule off: `curl -s -X PATCH $H/api/config/settings -d '{"logs_rules_off":["kernel-thermal"]}'`. Never ship a unit at all (also at the agent): `{"logs_deny_services":["motd-news.service"]}`; the services that carry security lines (ssh, sudo, kernel, logind, sessions) are never dropped at the agents, and their keep-list lines never at all. ssh logins: the first login of a (user, address, key) on a machine in 7 days is kept at `notice` (`rule:=ssh-login -repeat:*`), repeats are one count record an hour (`rule:=ssh-login repeat:*`); root's and password logins are kept each (`ssh-root-login`, `ssh-login-other`), failed ones on the keep list. New logins on a machine: `service:=ssh.service rule:in(ssh-login,ssh-root-login,ssh-login-other) -repeat:*`. Count records are written every 15 s, so the last minute's counts appear a little after the lines.
 - **Check**: `curl -s $H/api/status | jq .logs` shows `enabled` and `store`, and warnings.
 - **Off for a while**: `curl -s -X PATCH $H/api/config/settings -d '{"logs_enabled":false}'`. Agents stop shipping within one heartbeat; `/logs/` answers 404.
 - **Off for good**: remove the `LLM_SCHEDULER_LOGS_STORE_URL` line from the compose file, `docker compose up -d potluck`, then `docker compose stop potluck-logs`.
@@ -759,7 +761,7 @@ Every record has the standard base fields (`internal/logschema`, the logging sta
 
 - **`source:=event`**: every history event as it is recorded (including `placementChosen`, written when an instance is created on a placement, before any launch: its nodes, `need_mib`, the host choice and the requests it is started for, so a load that fails before its child starts still has its decision and cause on record): `type`, `level` (severity), `summary` as `_msg`, `profile`, `session_id`, `instance_key`, `nodes` (names) and `node_ids` (MACs), and `data.<key>` for each data field (a nested value is a JSON string; read it with `unpack_json`). A load started for waiting requests also has `cause_request_id`.
 - **`source:=request`**: one record per finished `/v1` or `/upstream` request: `request_id` (the request log's id, as in `/api/requests/<id>`), `status`, `reason`, `profile`, `short_name`, `ctx`, `tokens_in`, `tokens_reused`, `tokens_out`, `ttft_ms` (start to first token), `wait_ms`, `duration_ms`, `prefill_tps`, `decode_tps`, `client`, `caller`, `instance_key`, `session_id`, `nodes`, `node_ids`, `node_roles`. `node_id` is the host machine. No prompt or completion text, and no header.
-- **`source:=stats`**: one record per machine every 10 s, from the agents' heartbeats (2 s): `phase` (`idle`, `loading`, `serving`, `loaded_idle`, `cooldown` within 15 min after a load, `down`, `off`), `since_load_end_s`, `zone_state`, `group`, `role`, `agent_role` (the agent's own word), `launch_id`, `profile`, `instance_key`; `gpu0_*`/`gpu1_*`: `temp_c` and the window's `temp_c_max`, `clock_mhz` and the window's `clock_mhz_min`, `power_w`/`power_w_max`, `util_pct` (window average), `fan_pct`, `mem_used_bytes`; `cpu_temp_c`/`cpu_temp_c_max`, `headline_temp_c`/`_max`, `temp_<sensor label>_c`, `fan<n>_duty_pct`/`_rpm`, `cpu_util_pct`, `load1`, `mem_available_bytes`, `net_rx_mbps`/`net_tx_mbps` (primary link), `stats_age_ms`.
+- **`source:=stats`**: one record per machine every 10 s, from the agents' heartbeats (2 s): `phase` (`idle`, `loading`, `serving`, `loaded_idle`, `cooldown` within 15 min after a load, `down`, `off`), `since_load_end_s`, `zone_state`, `group`, `role` (the agent's `host` or `worker`; before the agent reports one, as at a load's start, the part the placement gave the machine; else `off` when down or off, else `idle`), `agent_role` (the agent's own word), `launch_id`, `profile`, `instance_key`; `gpu0_*`/`gpu1_*`: `temp_c` and the window's `temp_c_max`, `clock_mhz` and the window's `clock_mhz_min`, `power_w`/`power_w_max`, `util_pct` (window average), `fan_pct`, `mem_used_bytes`; `cpu_temp_c`/`cpu_temp_c_max`, `headline_temp_c`/`_max`, `temp_<sensor label>_c`, `fan<n>_duty_pct`/`_rpm`, `cpu_util_pct`, `load1`, `mem_available_bytes`, `net_rx_mbps`/`net_tx_mbps` (primary link), `stats_age_ms`.
 
 The stream fields are `host`, `service` and `source`. The ids are plain fields, cheap to match exactly:
 
@@ -770,7 +772,7 @@ The stream fields are `host`, `service` and `source`. The ids are plain fields, 
 | `session_id` (`ld-...`) | one load attempt of the instance | events, requests |
 | `launch_id` (`ln-...`) | one node's part of a load | launch, journal and agent lines, stats |
 
-The scheduler's own `llama-server` output (`source:=host`) carries `instance_id` (the instance id inside the key) and `profile`.
+The scheduler's own `llama-server` output (`source:=child`; `source:=host` before the logging standard) carries `instance_id` (the instance id inside the key) and `profile`.
 
 **Journal and agent lines carry no launch of their own.** The relay stamps `launch_id`, `profile` and `instance_key` from the one launch the node holds when the batch arrives, which is right only for a fresh batch: the agent pushes at most every 2 s, and keeps lines and sends them late after any failed push. So the stamp is left off: for 2 min after Potluck starts and after any push of that node was refused or not taken by the store; for a body over 16 KiB (a sender catching up); and until the node's launch has been seen for 10 s at its pushes (lines from before it, or from the launch before, may still arrive). A node with no launch or with several gets none. Lines are never stamped with a wrong launch by a backlog the relay can see; one it cannot see (a network failure that never reached Potluck) can still mislabel lines, so for per-load counts use time ranges (the last query below), not `instance_key` on journal lines.
 
@@ -795,9 +797,12 @@ Q 'source:=stats phase:=cooldown _time:7d | math round(since_load_end_s/60) as m
 # its events (placementChosen to its unload), then count on those machines in
 # that range. The kernel rate-limits these lines: a "ps5_gpufreq_thermal: K
 # callbacks suppressed" line follows a burst, so the number of events is the
-# printed lines plus the K values (read them from _msg)
+# printed lines plus the K values (read them from _msg). The noise policy
+# (rule kernel-thermal) keeps the first line of each minute and writes one count
+# record for the rest, so add up repeat, not lines (count() before the
+# logging standard)
 Q 'source:=event instance_key:="in-1796918533432-56" | stats min(_time) from, max(_time) to, uniq_values(node_ids) machines'
-Q 'source:=journal node_id:in("<id1>","<id2>") ("limiting the clock" OR "ps5_gpufreq_thermal" "callbacks suppressed") _time:[<from>, <to>] | stats by (node_name) count() lines'
+Q 'source:=journal node_id:in("<id1>","<id2>") ("limiting the clock" OR "ps5_gpufreq_thermal" "callbacks suppressed") _time:[<from>, <to>] | stats by (host) count() if (repeat:="") lines, sum(repeat) folded'
 ```
 
 The stats records do not show the PS5 clock limiter itself: it pulls the GPU clock down for 0.1 to 0.3 s at a time (from 2230 to about 2150-2200 MHz), and the agent scrapes every 2 s or more, so `gpu0_clock_mhz_min` misses almost all of it. The journal lines above are the limiter's record; `gpu0_temp_c_max` near the module's `temp_limit` (85 C) shows when it is likely.

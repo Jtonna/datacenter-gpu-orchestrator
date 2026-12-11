@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -11,10 +12,10 @@ func TestLogsSettingsDefaultsAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Logs != (Logs{Enabled: true, RetentionDays: 14, MaxDiskGiB: 20, ClientIntake: true}) {
+	if !reflect.DeepEqual(c.Logs, Logs{Enabled: true, RetentionDays: 14, MaxDiskGiB: 20, ClientIntake: true}) {
 		t.Fatalf("defaults = %+v", c.Logs)
 	}
-	if y := mustParse(t, "profiles: {}\n"); y.Logs != DefaultLogs() {
+	if y := mustParse(t, "profiles: {}\n"); !reflect.DeepEqual(y.Logs, DefaultLogs()) {
 		t.Fatalf("a YAML configuration has %+v", y.Logs)
 	}
 	want := map[string]any{"logs_enabled": true, "logs_retention_days": 14.0, "logs_max_disk_gib": 20.0, "logs_push_url": "", "logs_client_intake": true}
@@ -34,7 +35,7 @@ func TestLogsSettingsApplyAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Logs != (Logs{Enabled: false, RetentionDays: 30, MaxDiskGiB: 5, PushURL: "https://logs.example:8443/push"}) {
+	if !reflect.DeepEqual(c.Logs, Logs{Enabled: false, RetentionDays: 30, MaxDiskGiB: 5, PushURL: "https://logs.example:8443/push"}) {
 		t.Fatalf("%+v", c.Logs)
 	}
 	for key, bad := range map[string]any{"logs_retention_days": 0.0, "logs_max_disk_gib": 0.0, "logs_push_url": "logs.example:9428",

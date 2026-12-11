@@ -58,7 +58,7 @@ type useKey struct {
 // sideData collects measurements grouped by use and by key for one side.
 type sideData struct {
 	// use -> (profile, benchmarkID, nodeCount)
-	uses      map[string]*CompareUse
+	uses map[string]*CompareUse
 	// composite useKey -> CompareUse (for shared-use matching)
 	useByKey map[useKey]*CompareUse
 	// set of composite useKeys seen
@@ -69,13 +69,13 @@ type sideData struct {
 
 // keyAgg is an internal grouping key for measurements.
 type keyAgg struct {
-	use         string
-	profile     string
-	nodeCount   int
-	phaseIdx    int
-	phaseName   string
-	metric      string
-	node        string
+	use       string
+	profile   string
+	nodeCount int
+	phaseIdx  int
+	phaseName string
+	metric    string
+	node      string
 }
 
 // agg holds the aggregated value and counts for one key on one side.

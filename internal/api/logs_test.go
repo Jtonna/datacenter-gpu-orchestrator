@@ -103,7 +103,8 @@ func logsEnv(t *testing.T, mod ...func(*logrelay.Options)) (*env, *pool.Pool, *l
 		p atomic.Pointer[pool.Pool]
 	)
 	node, launch := LogLookups(p.Load)
-	lo := logrelay.Options{StoreURL: store.srv.URL, Node: node, Launch: launch,
+	role, launchRole := LogRoleLookups(p.Load)
+	lo := logrelay.Options{StoreURL: store.srv.URL, Node: node, Launch: launch, Role: role, LaunchRole: launchRole,
 		Config: func() config.Logs { return e.sched.Config().Logs }}
 	for _, m := range mod {
 		m(&lo)
@@ -223,9 +224,12 @@ func TestLogsThroughTheAPI(t *testing.T) {
 		t.Fatalf("push: %d %s", st, b)
 	}
 	got := store.stored()
-	if len(got) != 1 || got[0].path != "/insert/jsonline" || got[0].body != logLines ||
-		got[0].query["extra_fields"] != "node_id="+id+",node_name=console-1,platform=linux-amd64-vulkan,release=0.1.0,source=agent" ||
-		got[0].query["_stream_fields"] != "source,node_id,unit" || got[0].query["ignore_fields"] != "launch_id,profile,actor,client_addr,instance_key" {
+	// The logging standard: the machine's name and role are trusted fields,
+	// the line gets its service and the source of its level.
+	wantBody := `{"_msg":"registered","level":"info","level_from":"priority","service":"potluck-agent","unit":"potluck-agent.service"}` + "\n"
+	if len(got) != 1 || got[0].path != "/insert/jsonline" || got[0].body != wantBody ||
+		got[0].query["extra_fields"] != "host=console-1,node_id="+id+",node_name=console-1,platform=linux-amd64-vulkan,release=0.1.0,source=agent,role=idle" ||
+		got[0].query["_stream_fields"] != "host,service,source" || got[0].query["ignore_fields"] != "launch_id,profile,actor,client_addr,instance_key" {
 		t.Fatalf("store got %+v", got)
 	}
 	// Identified like the heartbeat.
@@ -243,7 +247,7 @@ func TestLogsThroughTheAPI(t *testing.T) {
 		t.Fatalf("client push: %d %s", st, b)
 	}
 	if g := store.stored()[1]; g.query["extra_fields"] != "source=client,client_addr=127.0.0.1,actor=build-bot" ||
-		g.query["ignore_fields"] != "node_id,node_name,platform,release,launch_id,profile,instance_key" {
+		g.query["ignore_fields"] != "host,role,node_id,node_name,platform,release,launch_id,profile,instance_key" {
 		t.Fatalf("store got %+v", g)
 	}
 	if st, b, _ := e.ldo("GET", "/api/logs/config", ""); st != 200 || !strings.Contains(b, `"url":"/api/logs"`) {
@@ -386,7 +390,18 @@ func TestLogFloodDoesNotSlowHeartbeatsOrRequests(t *testing.T) {
 			var sent, accepted, refused, unavailable, other atomic.Int64
 			client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 64}, Timeout: 20 * time.Second}
 			defer client.CloseIdleConnections()
-			batch := strings.Repeat(logLines, 40) // about 2.7 KiB
+			// About 2.7 KiB of lines that differ from batch to batch, so the
+			// noise policy's repeat guard does not fold them away before the
+			// store (a batch it empties is answered at once).
+			var seq atomic.Int64
+			batchOf := func() string {
+				n, word := seq.Add(1), ""
+				for ; n > 0; n /= 26 {
+					word += string(rune('a' + n%26))
+				}
+				line := `{"_msg":"registered ` + word + `","level":"info","unit":"potluck-agent.service"}` + "\n"
+				return strings.Repeat(line, 40)
+			}
 			flood := func(path string, hdr ...string) {
 				defer wg.Done()
 				for {
@@ -395,7 +410,7 @@ func TestLogFloodDoesNotSlowHeartbeatsOrRequests(t *testing.T) {
 						return
 					default:
 					}
-					req, _ := http.NewRequest("POST", e.front.URL+path, strings.NewReader(batch))
+					req, _ := http.NewRequest("POST", e.front.URL+path, strings.NewReader(batchOf()))
 					for i := 0; i+1 < len(hdr); i += 2 {
 						req.Header.Set(hdr[i], hdr[i+1])
 					}

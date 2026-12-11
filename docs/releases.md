@@ -2,6 +2,21 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.13 (v115) — the logging standard
+
+Not live yet. A release bump: a new agent, the same llama build and programs as the served 0.1.12 (v114), no table change.
+
+- **Every node line is a standard record.** The relay gives each journal, agent and launch line `service`, `level`, `level_from` and the trusted `host` and `role`; the stream is `host,service,source`, so a machine's journal is a few dozen streams, not one per unit instance. Agent contract 11.3 item 20.
+- **Noise policy at the relay.** A keep list first (authentication failures, refused sudo, kernel faults, sudo by anyone but `admin`, every failed ssh login), then rules that drop, sample or count routine lines; count records carry `rule` and `repeat`. A successful key login is kept at `notice` the first time its (user, address, key) is seen on a machine in 7 days, then counted hourly; root's and password logins are kept each. On a replay of 24 h of live lines: 238,976 lines become 26,189 records and 5,665 streams become 79.
+- **Agent 0.1.13.** The journal reader sends `user_unit`, `subject_unit`, `ident`, `pid` and `transport`, and joins a program's multi-line stdout of one priority into one record; the launch reader joins llama's continuation lines (`lines` = how many). `deny_units` never carries a service with security lines.
+- **Settings.** `logs_rules_off`, `logs_deny_services` (Settings, Logs).
+
+### What changes without any setting
+
+- Every agent must be 0.1.13: 0.1.12 agents are refused with `agent_too_old`; bare agents download 0.1.13 from Potluck, a Docker agent needs `deploy/scripts/release/docker-agent-update.sh` with `FROM_RELEASE=0.1.12`.
+- A 0.1.13 agent under a 0.1.12 Potluck is refused with `potluck_too_old` and waits. Agents never downgrade: going back means putting the 0.1.12 agent back on every machine.
+- Stored needs stay trusted: same llama build.
+
 ## Scheduler v113 — observability records and transaction ids
 
 The release stays 0.1.12: scheduler only. The agent, the programs, the wire, the settings and the tables do not change (the agent rebuilt bit-identical, bb67eb56).

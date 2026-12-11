@@ -489,19 +489,21 @@ func (r rawRecovery) value() Recovery {
 
 // rawLogs is the logs block of the YAML file: the logs_* settings.
 type rawLogs struct {
-	Enabled       bool   `yaml:"enabled" json:"enabled,omitempty"`
-	RetentionDays int    `yaml:"retention_days" json:"retention_days,omitempty"`
-	MaxDiskGiB    int    `yaml:"max_disk_gib" json:"max_disk_gib,omitempty"`
-	PushURL       string `yaml:"push_url" json:"push_url,omitempty"`
-	ClientIntake  bool   `yaml:"client_intake" json:"client_intake,omitempty"`
+	Enabled       bool     `yaml:"enabled" json:"enabled,omitempty"`
+	RetentionDays int      `yaml:"retention_days" json:"retention_days,omitempty"`
+	MaxDiskGiB    int      `yaml:"max_disk_gib" json:"max_disk_gib,omitempty"`
+	PushURL       string   `yaml:"push_url" json:"push_url,omitempty"`
+	ClientIntake  bool     `yaml:"client_intake" json:"client_intake,omitempty"`
+	DenyServices  []string `yaml:"deny_services" json:"deny_services,omitempty"`
+	RulesOff      []string `yaml:"rules_off" json:"rules_off,omitempty"`
 }
 
 func rawLogsFrom(l Logs) rawLogs {
-	return rawLogs{l.Enabled, l.RetentionDays, l.MaxDiskGiB, l.PushURL, l.ClientIntake}
+	return rawLogs{l.Enabled, l.RetentionDays, l.MaxDiskGiB, l.PushURL, l.ClientIntake, l.DenyServices, l.RulesOff}
 }
 
 func (r rawLogs) value() Logs {
-	return Logs{r.Enabled, r.RetentionDays, r.MaxDiskGiB, strings.TrimSpace(r.PushURL), r.ClientIntake}
+	return Logs{r.Enabled, r.RetentionDays, r.MaxDiskGiB, strings.TrimSpace(r.PushURL), r.ClientIntake, r.DenyServices, r.RulesOff}
 }
 
 type rawBench struct {

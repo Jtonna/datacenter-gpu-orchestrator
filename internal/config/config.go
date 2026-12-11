@@ -126,6 +126,13 @@ type Logs struct {
 	PushURL string
 	// ClientIntake false: POST /api/logs and GET /api/logs/config answer 404.
 	ClientIntake bool
+	// DenyServices are services (logschema) whose lines are dropped whatever
+	// their level (the keep list still holds); older agents also get them as
+	// deny_units and drop them before sending.
+	DenyServices []string
+	// RulesOff names built-in noise rules (logschema.RuleNames) that are not
+	// applied.
+	RulesOff []string
 }
 
 // DefaultLogs returns the built-in logging settings.

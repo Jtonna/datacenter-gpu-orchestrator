@@ -2,6 +2,7 @@ package logship
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -153,5 +154,57 @@ func TestJournalMissing(t *testing.T) {
 	}
 	if n.Load() != 1 {
 		t.Fatal(n.Load())
+	}
+}
+
+// Agent 0.1.13: the extra journal fields are shipped, and one program's
+// stdout lines that arrive together (same pid, within 5 ms) that continue
+// each other are joined into one record with "lines".
+func TestJournalJoinsAndExtraFields(t *testing.T) {
+	r := newRig(t, 0)
+	entry := func(msg, pid, transport string, monoUS int) string {
+		m, _ := json.Marshal(msg)
+		return `{"MESSAGE":` + string(m) + `,"PRIORITY":"6","_SYSTEMD_UNIT":"user@1000.service","_SYSTEMD_USER_UNIT":"ubuntu-insights-collect.service",` +
+			`"SYSLOG_IDENTIFIER":"ubuntu-insights","_PID":"` + pid + `","_TRANSPORT":"` + transport + `","_BOOT_ID":"b1","__MONOTONIC_TIMESTAMP":"` + fmt.Sprint(monoUS) + `"}`
+	}
+	text := strings.Join([]string{
+		entry("{", "77", "stdout", 99000000),
+		entry(`  "insightsVersion": "0.9.3ubuntu0.1",`, "77", "stdout", 99000001),
+		entry(`  "systemInfo": {}`, "77", "stdout", 99000002),
+		entry("}", "77", "stdout", 99000003),
+		entry("2026/12/10 10:31:58 WARN Consent file not found", "77", "stdout", 99000004),
+		`{"MESSAGE":"{","PRIORITY":"6","_SYSTEMD_UNIT":"x.service","_PID":"88","_TRANSPORT":"stdout","_BOOT_ID":"b1","__MONOTONIC_TIMESTAMP":"99000004"}`,
+		`{"MESSAGE":"fatal: disk gone","PRIORITY":"3","_SYSTEMD_UNIT":"x.service","_PID":"88","_TRANSPORT":"stdout","_BOOT_ID":"b1","__MONOTONIC_TIMESTAMP":"99000004"}`,
+		`{"MESSAGE":"Starting x.service","PRIORITY":"6","_SYSTEMD_UNIT":"init.scope","UNIT":"x.service","_PID":"1","_TRANSPORT":"journal","_BOOT_ID":"b1","__MONOTONIC_TIMESTAMP":"99000005"}`,
+	}, "\n") + "\n"
+	start, _ := startOnce(text)
+	j := &Journal{Ship: r.ship, Start: start, BootID: "b1", Retry: time.Hour, Check: 10 * time.Millisecond,
+		Monotonic: func() (time.Duration, error) { return 100 * time.Second, nil }}
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); j.Run(ctx) }()
+	defer func() { cancel(); wg.Wait() }()
+	r.register(testObj(1))
+	eventually(t, 5*time.Second, "journal lines", func() bool { return len(r.sink.msgs(nil)) >= 5 })
+	lines := r.sink.msgs(nil)
+	if len(lines) != 5 {
+		t.Fatalf("%d lines: %v", len(lines), lines)
+	}
+	doc := lines[0]
+	if msgOf(doc) != "{\n  \"insightsVersion\": \"0.9.3ubuntu0.1\",\n  \"systemInfo\": {}\n}" || doc["lines"] != "4" ||
+		doc["user_unit"] != "ubuntu-insights-collect.service" || doc["pid"] != "77" || doc["transport"] != "stdout" || doc["ident"] != "ubuntu-insights" {
+		t.Fatalf("joined record: %v", doc)
+	}
+	if msgOf(lines[1]) != "2026/12/10 10:31:58 WARN Consent file not found" || lines[1]["lines"] != nil {
+		t.Fatalf("next record: %v", lines[1])
+	}
+	// An entry of another priority is never joined into an open record
+	// (review F9): the error stays its own line, at error.
+	if msgOf(lines[2]) != "{" || msgOf(lines[3]) != "fatal: disk gone" || lines[3]["level"] != "error" {
+		t.Fatalf("priority change: %v %v", lines[2], lines[3])
+	}
+	if lines[4]["subject_unit"] != "x.service" || lines[4]["transport"] != "journal" {
+		t.Fatalf("systemd line: %v", lines[4])
 	}
 }

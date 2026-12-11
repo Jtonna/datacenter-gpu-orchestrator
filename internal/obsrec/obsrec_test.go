@@ -306,9 +306,14 @@ func TestRecordsCarryTheStandardBaseFields(t *testing.T) {
 			t.Fatalf("%s: %v", st, r)
 		}
 	}
-	for _, c := range []struct{ agent, phase, want string }{{"host", PhaseServing, "host"}, {"worker", PhaseServing, "worker"}, {"idle", PhaseIdle, "idle"}, {"", PhaseOff, "off"}, {"", PhaseDown, "off"}} {
-		if got := statsRole(c.agent, c.phase); got != c.want {
-			t.Fatalf("statsRole(%q,%q) = %q, want %q", c.agent, c.phase, got, c.want)
+	for _, c := range []struct{ agent, placed, phase, want string }{{"host", "", PhaseServing, "host"}, {"worker", "", PhaseServing, "worker"},
+		{"idle", "", PhaseIdle, "idle"}, {"", "", PhaseOff, "off"}, {"", "", PhaseDown, "off"},
+		// A load's first records: the agent has not reported its role yet.
+		{"", "worker", PhaseLoading, "worker"}, {"idle", "host", PhaseLoading, "host"}, {"", "worker", PhaseDown, "off"},
+		// The agent's own word wins when it has one.
+		{"worker", "host", PhaseServing, "worker"}} {
+		if got := statsRole(c.agent, c.placed, c.phase); got != c.want {
+			t.Fatalf("statsRole(%q,%q,%q) = %q, want %q", c.agent, c.placed, c.phase, got, c.want)
 		}
 	}
 }

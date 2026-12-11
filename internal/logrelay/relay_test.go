@@ -307,13 +307,17 @@ func TestNodePassThroughAddsTrustedFieldsAndKeepsTheBody(t *testing.T) {
 		t.Fatalf("store got %d requests", len(got))
 	}
 	s := got[0]
-	want := map[string]string{"node_id": node1, "node_name": "console-1", "platform": "linux-amd64-vulkan", "release": "0.1.0", "source": "agent"}
-	if s.path != "/insert/jsonline" || fmt.Sprint(s.extra) != fmt.Sprint(want) || s.stream != "source,node_id,unit" ||
-		strings.Join(s.ignore, ",") != "launch_id,profile,actor,client_addr,instance_key" || string(s.body) != lines || s.enc != "" {
+	want := map[string]string{"host": "console-1", "node_id": node1, "node_name": "console-1", "platform": "linux-amd64-vulkan", "release": "0.1.0", "source": "agent"}
+	// The lines are put through the logging standard: service and level_from
+	// are added, the rest of each line is kept.
+	wantBody := `{"_msg":"registered","level":"info","level_from":"priority","service":"potluck-agent","stream":"stderr","unit":"potluck-agent.service"}` + "\n" +
+		`{"_msg":"heartbeat sent","level":"debug","level_from":"priority","service":"potluck-agent","stream":"stderr","unit":"potluck-agent.service"}` + "\n"
+	if s.path != "/insert/jsonline" || fmt.Sprint(s.extra) != fmt.Sprint(want) || s.stream != "host,service,source" ||
+		strings.Join(s.ignore, ",") != "role,launch_id,profile,actor,client_addr,instance_key" || string(s.body) != wantBody || s.enc != "" {
 		t.Fatalf("store got %+v body %q", s, s.body)
 	}
 
-	// A gzip body goes through byte for byte, with its Content-Encoding.
+	// A gzip body is unpacked, put through the standard and sent plain.
 	var zb bytes.Buffer
 	zw := gzip.NewWriter(&zb)
 	zw.Write([]byte(lines))
@@ -323,8 +327,8 @@ func TestNodePassThroughAddsTrustedFieldsAndKeepsTheBody(t *testing.T) {
 		t.Fatalf("gzip: %d %s", a.status, a.body)
 	}
 	s = g.stored()[1]
-	if s.enc != "gzip" || !bytes.Equal(s.body, raw) || s.extra["source"] != "journal" {
-		t.Fatalf("gzip at the store: enc %q, %d bytes (sent %d), %v", s.enc, len(s.body), len(raw), s.extra)
+	if s.enc != "" || !bytes.Contains(s.body, []byte(`"service":"potluck-agent.service"`)) || s.extra["source"] != "journal" {
+		t.Fatalf("gzip at the store: enc %q, body %q, %v", s.enc, s.body, s.extra)
 	}
 
 	// A launch: the profile is looked up from the launch id.
@@ -332,7 +336,7 @@ func TestNodePassThroughAddsTrustedFieldsAndKeepsTheBody(t *testing.T) {
 		t.Fatalf("launch: %d %s", a.status, a.body)
 	}
 	s = g.stored()[2]
-	if s.extra["source"] != "launch" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" || strings.Join(s.ignore, ",") != "actor,client_addr,instance_key" {
+	if s.extra["source"] != "launch" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" || strings.Join(s.ignore, ",") != "role,actor,client_addr,instance_key" {
 		t.Fatalf("launch at the store: %v ignore %v", s.extra, s.ignore)
 	}
 	// A launch Potluck does not hold, or holds for another node: no profile,
@@ -347,7 +351,7 @@ func TestNodePassThroughAddsTrustedFieldsAndKeepsTheBody(t *testing.T) {
 		}
 		got := g.stored()
 		s := got[len(got)-1]
-		if _, has := s.extra["profile"]; has || s.extra["node_id"] != id || strings.Join(s.ignore, ",") != "profile,actor,client_addr,instance_key" {
+		if _, has := s.extra["profile"]; has || s.extra["node_id"] != id || strings.Join(s.ignore, ",") != "role,profile,actor,client_addr,instance_key" {
 			t.Fatalf("%s at the store: %v ignore %v", q, s.extra, s.ignore)
 		}
 	}
@@ -373,7 +377,8 @@ func TestHostileNodeNameCannotSetAnotherField(t *testing.T) {
 		t.Fatalf("%d %s", a.status, a.body)
 	}
 	s := g.stored()[0]
-	if s.extra["node_id"] != node1 || s.extra["source"] != "agent" || s.extra["node_name"] != "x%2Cnode_id="+node2+"%2Csource=scheduler" || len(s.extra) != 5 {
+	if s.extra["node_id"] != node1 || s.extra["source"] != "agent" || s.extra["node_name"] != "x%2Cnode_id="+node2+"%2Csource=scheduler" ||
+		s.extra["host"] != s.extra["node_name"] || len(s.extra) != 6 {
 		t.Fatalf("%v", s.extra)
 	}
 }
@@ -649,12 +654,12 @@ func TestClientIntake(t *testing.T) {
 	// What the line claims is not Potluck's business (the body is not read),
 	// but the store is told: source is client, and no node field may be set.
 	if len(s.extra) != 3 || s.extra["source"] != "client" || s.extra["client_addr"] != "127.0.0.1" || s.extra["actor"] != "build-bot%2C source=agent" ||
-		strings.Join(s.ignore, ",") != "node_id,node_name,platform,release,launch_id,profile,instance_key" || string(s.body) != body {
+		strings.Join(s.ignore, ",") != "host,role,node_id,node_name,platform,release,launch_id,profile,instance_key" || string(s.body) != body {
 		t.Fatalf("store got %v ignore %v", s.extra, s.ignore)
 	}
 	// Without X-Actor the field is not set and cannot be set by a line.
 	g.send("POST", "/api/logs", strings.NewReader(body))
-	if s := g.stored()[1]; len(s.extra) != 2 || strings.Join(s.ignore, ",") != "node_id,node_name,platform,release,launch_id,profile,actor,instance_key" {
+	if s := g.stored()[1]; len(s.extra) != 2 || strings.Join(s.ignore, ",") != "host,role,node_id,node_name,platform,release,launch_id,profile,actor,instance_key" {
 		t.Fatalf("store got %v ignore %v", s.extra, s.ignore)
 	}
 	if st := g.relay.Status(); st.Clients.AcceptedRequests != 2 || st.Clients.AcceptedBytes != int64(2*len(body)) || !st.ClientIntake {
@@ -810,9 +815,11 @@ func TestTrace_RelayStampsInstanceKey(t *testing.T) {
 			return "", "", "", false
 		}
 	})
-	lines := `{"_msg":"x"}` + "\n"
+	n := 0
 	push := func(node, sid, q string) stored {
 		t.Helper()
+		n++ // a different line each time: the noise policy folds a message repeated in the journal
+		lines := fmt.Sprintf(`{"_msg":"line %c"}`, 'a'+n) + "\n"
 		if a := g.push(node, sid, q, lines); a.status != http.StatusNoContent {
 			t.Fatalf("%s push %d %s", q, a.status, a.body)
 		}

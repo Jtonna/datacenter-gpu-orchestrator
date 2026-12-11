@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 	"math"
 	"strings"
 	"time"
@@ -135,6 +136,8 @@ func buildSettingFields() []Field {
 		i("logs_max_disk_gib", "logs", "Most disk space the log store uses; the oldest lines go first. Passed to the store when it starts.", "GiB", func(c *Config) *int { return &c.Logs.MaxDiskGiB }, num(1), num(MaxLogsMaxDiskGiB)),
 		s("logs_push_url", "logs", "Empty: senders push logs to Potluck's own route. Set (http:// or https://): senders are told this address instead.", func(c *Config) *string { return &c.Logs.PushURL }),
 		b("logs_client_intake", "logs", "Let clients push log lines to POST /api/logs. Off: that route and GET /api/logs/config answer 404.", func(c *Config) *bool { return &c.Logs.ClientIntake }),
+		{Key: "logs_deny_services", Scope: S, Section: "logs", Type: "list", Description: "Services whose log lines are not stored, whatever their level (for example motd-news.service). Security lines (auth failures, refused sudo, kernel faults) are stored all the same. Agents also get the list as deny_units and drop those units before sending, less the services that carry security lines (ssh, sudo, kernel, logind, sessions), which only Potluck filters. Empty by default.", ptr: func(c *Config) any { return &c.Logs.DenyServices }},
+		{Key: "logs_rules_off", Scope: S, Section: "logs", Type: "list", Enum: logschema.RuleNames(), Description: "Built-in noise rules that are not applied (the log store keeps those lines as they are): insights, sudo-command, ssh-root-login, ssh-login, ssh-login-other, session-churn, snapd, kernel-thermal, wifi-scan, snap-mounts, routine-ok, dbus-activation, llama-idle, llama-progress, rpc-conn, rpc-banner, empty, steady-repeat, repeat-guard. Empty by default: every rule is on.", ptr: func(c *Config) any { return &c.Logs.RulesOff }},
 		i("ws_max_clients", "api", "Most concurrent live (WebSocket) clients.", "clients", func(c *Config) *int { return &c.WSMaxClients }, num(1), num(MaxWSMaxClients)),
 		b("requests_live_timings", "api", "Ask llama-server for timings on every streamed event (\"timings_per_token\": true) for /v1 chat and completion streams that do not set it themselves, so a running request shows tokens in and the prefill rate live. Benchmark requests are left as sent. Adds a \"timings\" key to each event the client receives.", func(c *Config) *bool { return &c.RequestsLiveTimings }),
 		i("loop_step_warn_ms", "health", "A step of the scheduler's core loop that takes longer than this is recorded (loopSlowStep, at most once a minute) and turns the Scheduler row of the health summary amber. Requests and status reads wait while a step runs.", "ms", func(c *Config) *int { return &c.LoopStepWarnMs }, num(10), num(MaxLoopStepWarnMs)),

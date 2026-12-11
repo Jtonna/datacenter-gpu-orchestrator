@@ -10,6 +10,7 @@
 package logrelay
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -88,8 +89,13 @@ type Options struct {
 	// fields (observability plan, section e).
 	LaunchKey func(launchID, nodeID string) string
 	Current   func(nodeID string) (launchID, profile, key string, ok bool)
-	Logger    *slog.Logger
-	Now       func() time.Time
+	// Role returns the part a node plays now (logschema: host, worker,
+	// idle) and LaunchRole that of one launch (host or worker; "" when not
+	// known). Both optional, both must not block.
+	Role       func(nodeID string) string
+	LaunchRole func(launchID, nodeID string) string
+	Logger     *slog.Logger
+	Now        func() time.Time
 	// Transport replaces the relay's own transport to the store (tests).
 	Transport http.RoundTripper
 	// ForwardTimeout replaces ForwardTimeout (tests).
@@ -172,6 +178,7 @@ type Relay struct {
 	lastWarn       time.Time
 	started        time.Time
 	records        atomic.Pointer[func() any] // SetRecordFigures
+	pol            policy                     // the noise policy (normalize.go)
 }
 
 // New builds a relay. A StoreURL that is not an http or https address is an
@@ -275,6 +282,9 @@ func (r *Relay) Revision() int64 {
 	h := fnv.New32a()
 	fmt.Fprintf(h, "v1|%t|%d|%d|%q|%t|%t|%d|%d|%d|%d", c.Enabled, c.RetentionDays, c.MaxDiskGiB, c.PushURL, c.ClientIntake, r.insert != "",
 		MaxBodyBytes, agentproto.LogsMaxLineBytes, NodeBytesPerS, agentproto.LogsEveryS)
+	if d := denyUnits(c); len(d) > 0 { // a new deny list makes the senders read the object again
+		fmt.Fprintf(h, "|deny%q", d)
+	}
 	rev := int64(h.Sum32() & 0x7fffffff)
 	if rev == 0 {
 		rev = 1
@@ -295,7 +305,7 @@ func (r *Relay) Object(nodeID string) *agentproto.Logs {
 	return &agentproto.Logs{Revision: rev, URL: u, Format: agentproto.LogsFormatJSONLine,
 		Limits: agentproto.LogsLimits{MaxBatchBytes: MaxBodyBytes, MaxLineBytes: agentproto.LogsMaxLineBytes,
 			MaxBytesPerS: NodeBytesPerS, EveryS: agentproto.LogsEveryS},
-		DenyUnits: []string{}}
+		DenyUnits: denyUnits(r.o.Config())}
 }
 
 // ClientObject is the logs object of a client, nil while logging or the
@@ -403,7 +413,12 @@ func (r *Relay) ServeNode(w http.ResponseWriter, req *http.Request, id string) {
 	}
 	q := req.URL.Query()
 	source := q.Get("source")
-	fields := []Field{{FieldNodeID, id}, {FieldNodeName, n.Name}, {FieldPlatform, n.Platform}, {FieldRelease, n.Release}, {FieldSource, source}}
+	fields := []Field{{FieldHost, n.Name}, {FieldNodeID, id}, {FieldNodeName, n.Name}, {FieldPlatform, n.Platform}, {FieldRelease, n.Release}, {FieldSource, source}}
+	nb := &batch{nodeID: id, source: source}
+	role := ""
+	if r.o.Role != nil {
+		role = r.o.Role(id)
+	}
 	switch source {
 	case agentproto.LogSourceAgent, agentproto.LogSourceJournal:
 		// Lines of a node that holds one launch belong to that load, when
@@ -424,17 +439,25 @@ func (r *Relay) ServeNode(w http.ResponseWriter, req *http.Request, id string) {
 			return
 		}
 		fields = append(fields, Field{FieldLaunchID, lid})
+		nb.launchID = lid
 		if prof, ok := r.o.Launch(lid, id); ok {
 			fields = append(fields, Field{FieldProfile, prof})
 		}
 		if r.o.LaunchKey != nil {
 			fields = append(fields, Field{FieldInstanceKey, r.o.LaunchKey(lid, id)})
 		}
+		if r.o.LaunchRole != nil {
+			if lr := r.o.LaunchRole(lid, id); lr != "" {
+				role, nb.launchRole = lr, lr
+			}
+		}
 	default:
 		r.refuseNode(w, req, id, http.StatusBadRequest, ReasonBadRequest, "source must be agent, launch or journal", 0)
 		return
 	}
-	r.pass(w, req, id, false, fields)
+	fields = append(fields, Field{FieldRole, role})
+	nb.fields = fields
+	r.pass(w, req, id, false, fields, nb)
 }
 
 // ServeClient is POST /api/logs.
@@ -447,7 +470,7 @@ func (r *Relay) ServeClient(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		addr = req.RemoteAddr
 	}
-	r.pass(w, req, addr, true, []Field{{FieldSource, agentproto.LogSourceClient}, {FieldClientAddr, addr}, {FieldActor, req.Header.Get("X-Actor")}})
+	r.pass(w, req, addr, true, []Field{{FieldSource, agentproto.LogSourceClient}, {FieldClientAddr, addr}, {FieldActor, req.Header.Get("X-Actor")}}, nil)
 }
 
 func validLaunchID(v string) bool {
@@ -674,9 +697,11 @@ func (b *limitBody) Read(p []byte) (int, error) {
 // Close does nothing: the incoming body belongs to the server.
 func (b *limitBody) Close() error { return nil }
 
-// pass checks the limits and forwards the request. The body is streamed to
-// the store as it is: never decoded, re-encoded or held in memory.
-func (r *Relay) pass(w http.ResponseWriter, req *http.Request, key string, client bool, fields []Field) {
+// pass checks the limits and forwards the request. A client's body is
+// streamed to the store as it is: never decoded, re-encoded or held in
+// memory. A node's body (nb set) is read whole and put through the logging
+// standard first (normalize.go).
+func (r *Relay) pass(w http.ResponseWriter, req *http.Request, key string, client bool, fields []Field, nb *batch) {
 	enc := strings.ToLower(strings.TrimSpace(req.Header.Get("Content-Encoding")))
 	if enc == "identity" {
 		enc = ""
@@ -707,7 +732,13 @@ func (r *Relay) pass(w http.ResponseWriter, req *http.Request, key string, clien
 		return
 	}
 	body := &limitBody{src: req.Body, max: MaxBodyBytes}
-	status, reason, msg := r.forward(w, req, body, enc, fields)
+	var status int
+	var reason, msg string
+	if nb != nil {
+		status, reason, msg = r.forwardNormalized(w, req, body, enc, fields, nb)
+	} else {
+		status, reason, msg = r.forward(w, req, body, enc, fields)
+	}
 	r.release(key, client, req.ContentLength, body.n.Load(), reason)
 	if reason == "" {
 		if !body.eof.Load() {
@@ -778,6 +809,63 @@ func (r *Relay) forward(w http.ResponseWriter, req *http.Request, body *limitBod
 		// would not help. Every other answer is taken as the store's fault,
 		// so that a store behind a wrong address does not make senders drop
 		// their lines.
+		r.log.Debug("log store refused a batch", "status", resp.StatusCode, "answer", string(note[:n]))
+		return http.StatusBadRequest, ReasonStoreRejected, "the log store refused the batch (400)"
+	}
+	r.storeDown("status", resp.StatusCode, "answer", string(note[:n]))
+	return http.StatusServiceUnavailable, ReasonStoreUnavailable, fmt.Sprintf("the log store answered %d", resp.StatusCode)
+}
+
+// forwardNormalized reads a node's whole body within ForwardTimeout, puts it
+// through the logging standard and sends what is left to the store.
+func (r *Relay) forwardNormalized(w http.ResponseWriter, req *http.Request, body *limitBody, enc string, fields []Field, nb *batch) (status int, reason, msg string) {
+	limit := r.o.ForwardTimeout
+	rc := http.NewResponseController(w)
+	if rc.SetReadDeadline(time.Now().Add(limit-limit/10)) == nil {
+		body.onEOF = func() { rc.SetReadDeadline(time.Time{}) }
+	}
+	plain, err := unpack(body, enc)
+	switch {
+	case body.tooLarge.Load() || errors.Is(err, errPlainTooLarge):
+		return http.StatusRequestEntityTooLarge, ReasonTooLarge, fmt.Sprintf("the body is larger than %d bytes", MaxBodyBytes)
+	case body.failed.Load():
+		return http.StatusBadRequest, ReasonBodyRead, fmt.Sprintf("the body could not be read within %v", limit)
+	case err != nil:
+		return http.StatusBadRequest, ReasonBadRequest, "the body is not readable gzip"
+	}
+	out, kept, tx := r.normalize(plain, *nb)
+	if kept == 0 {
+		tx.Commit()
+		return http.StatusNoContent, "", "" // every line was dropped by the noise policy
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), limit)
+	defer cancel()
+	sreq, err := http.NewRequestWithContext(ctx, http.MethodPost, r.insert+"?"+storeQuery(fields), bytes.NewReader(out))
+	if err != nil {
+		return http.StatusServiceUnavailable, ReasonStoreUnavailable, "the log store address is not usable"
+	}
+	sreq.Header.Set("Content-Type", "application/stream+json")
+	resp, err := r.client.Do(sreq)
+	if err != nil {
+		r.storeDown("err", err)
+		return http.StatusServiceUnavailable, ReasonStoreUnavailable, "the log store did not answer"
+	}
+	status, reason, msg = r.storeAnswer(resp)
+	if status == http.StatusNoContent {
+		tx.Commit() // only now: a batch the store did not take is decided again when resent
+	}
+	return status, reason, msg
+}
+
+// storeAnswer reads the store's answer to a forward of a whole body.
+func (r *Relay) storeAnswer(resp *http.Response) (status int, reason, msg string) {
+	defer resp.Body.Close()
+	var note [512]byte
+	n, _ := io.ReadFull(resp.Body, note[:])
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return http.StatusNoContent, "", ""
+	case resp.StatusCode == http.StatusBadRequest:
 		r.log.Debug("log store refused a batch", "status", resp.StatusCode, "answer", string(note[:n]))
 		return http.StatusBadRequest, ReasonStoreRejected, "the log store refused the batch (400)"
 	}

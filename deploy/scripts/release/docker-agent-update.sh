@@ -10,7 +10,10 @@
 # The node must have ~/potluck-agent-run-<release>.sh, the `docker run` of its
 # agent with the image potluck-agent:<release> (as potluck-agent-setup --docker
 # runs it). Refuses when the container runs anything besides the agent and its
-# exporters (a launch or a hand-started program).
+# exporters (a launch or a hand-started program). For a new release number set
+# FROM_RELEASE to the node's current one: its ~/potluck-agent-run-<from>.sh is
+# the model. Use the release as the image tag then, so the next update finds
+# ~/potluck-agent-run-<release>.sh.
 #
 # Going back on the node: docker rm -f potluck-agent;
 #   docker rename potluck-agent-pre-<image tag> potluck-agent;
@@ -18,6 +21,7 @@
 set -u
 T=${1:?ssh target}; BIN=${2:?agent binary}; NEWTAG=${3:?image tag}
 REL=$("$BIN" version | head -1); SUM=$(sha256sum "$BIN" | cut -c1-64)
+REL=${FROM_RELEASE:-$REL}
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=10 $T"
 date -u +"start %FT%TZ $T release $REL sha256 $SUM"
 $SSH "test -f ~/potluck-agent-run-$REL.sh" || { echo "no ~/potluck-agent-run-$REL.sh on $T: stop"; exit 1; }

@@ -224,7 +224,7 @@ func TestNeedsDeviceOverheadNoWhy(t *testing.T) {
 	b, _ := json.Marshal(deviceOverheadJSON(scheduler.HostOverheadRow{Shape: "s", Node: "b", NodeName: "ps5-b", Devices: 2, MiB: 420, LogHostMiB: 310,
 		MeasuredBy: "q", Cause: "load", Profiles: []string{"q"},
 		Readings: []needstore.HostReading{{MiB: 420, At: time.Date(2026, 11, 24, 6, 0, 0, 0, time.UTC), Cause: "load"}},
-		Used:       true, Why: ""}))
+		Used:     true, Why: ""}))
 	var m map[string]any
 	json.Unmarshal(b, &m)
 	if _, ok := m["why"]; ok {

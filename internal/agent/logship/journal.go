@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 )
 
 // JournalKey is the ring key of the machine's system log.
@@ -37,7 +38,7 @@ func ExecJournal(ctx context.Context, dir string) (io.ReadCloser, error) {
 		return nil, ErrNoJournal
 	}
 	args := []string{"--follow", "--lines=0", "--output=json", "--quiet",
-		"--output-fields=MESSAGE,PRIORITY,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER"}
+		"--output-fields=MESSAGE,PRIORITY,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,UNIT,USER_UNIT,SYSLOG_IDENTIFIER,_PID,_TRANSPORT"}
 	if dir != "" {
 		args = append(args, "--directory="+dir)
 	}
@@ -91,12 +92,43 @@ type journalEntry struct {
 	Message   json.RawMessage `json:"MESSAGE"`
 	Priority  string          `json:"PRIORITY"`
 	Unit      string          `json:"_SYSTEMD_UNIT"`
+	UserUnit  string          `json:"_SYSTEMD_USER_UNIT"`
+	Subject   string          `json:"UNIT"`      // the unit a line of systemd is about
+	UserSubj  string          `json:"USER_UNIT"` // the same, from a user manager
 	Ident     string          `json:"SYSLOG_IDENTIFIER"`
+	PID       string          `json:"_PID"`
+	Transport string          `json:"_TRANSPORT"`
 	BootID    string          `json:"_BOOT_ID"`
 	Monotonic string          `json:"__MONOTONIC_TIMESTAMP"`
 }
 
-var priorities = []string{"emerg", "alert", "crit", "error", "warn", "notice", "info", "debug"}
+// joinGap is the longest gap between two entries of one program's stdout
+// that are still joined into one record (logschema.Joiner). Entries of
+// another priority are never joined: an error line is never hidden inside an
+// info record.
+const joinGap = 5 * time.Millisecond
+
+// pending is the record being joined: the line so far, the process it comes
+// from, and the time of its last entry.
+type pending struct {
+	line Line
+	key  string // pid and unit; "" when it may not be joined
+	last time.Duration
+	j    logschema.Joiner
+}
+
+func (p *pending) flush(j *Journal) {
+	if p.j.Len() == 0 {
+		return
+	}
+	p.line.Msg = p.j.Text()
+	if n := p.j.Len(); n > 1 {
+		p.line.Extra = append(p.line.Extra, KV{logschema.FieldLines, strconv.Itoa(n)})
+	}
+	j.Ship.Add(JournalKey, p.line)
+	p.j.Reset()
+	p.key = ""
+}
 
 // Run follows the journal until ctx ends: started when shipping goes on,
 // stopped when it goes off.
@@ -190,8 +222,14 @@ func (j *Journal) read(ctx context.Context, rc io.Reader) int {
 	br := bufio.NewReaderSize(rc, maxRead)
 	var tokens float64
 	var last time.Time
+	var pend pending
+	defer pend.flush(j)
 	n := 0
 	for {
+		if br.Buffered() == 0 {
+			// Nothing more has arrived with it: the record is complete.
+			pend.flush(j)
+		}
 		raw, err := br.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) {
 			// Too long: drop it unread, up to its end.
@@ -227,21 +265,31 @@ func (j *Journal) read(ctx context.Context, rc io.Reader) int {
 			continue
 		}
 		tokens -= float64(len(raw))
-		j.entry(raw, deny)
+		if l, key, ok := j.entry(raw, deny); ok {
+			if key != "" && key == pend.key && l.Level == pend.line.Level && l.Mono-pend.last <= joinGap && pend.j.Join(l.Msg) {
+				pend.last = l.Mono
+			} else {
+				pend.flush(j)
+				pend.line, pend.key, pend.last = l, key, l.Mono
+				pend.j.Start(l.Msg)
+			}
+		}
 		if err != nil {
 			return n
 		}
 	}
 }
 
-func (j *Journal) entry(raw []byte, deny []string) {
+// entry reads one journal entry. key names the process whose stdout it is
+// ("" for any other entry: those are never joined).
+func (j *Journal) entry(raw []byte, deny []string) (Line, string, bool) {
 	var e journalEntry
 	if json.Unmarshal(raw, &e) != nil {
-		return
+		return Line{}, "", false
 	}
 	msg, ok := message(e.Message)
 	if !ok {
-		return
+		return Line{}, "", false
 	}
 	unit := e.Unit
 	if unit == "" {
@@ -251,12 +299,22 @@ func (j *Journal) entry(raw []byte, deny []string) {
 	if own == "" {
 		own = agentproto.AgentUnitName
 	}
-	if e.Unit == own || denied(unit, deny) {
-		return
+	subject := e.Subject
+	if subject == "" {
+		subject = e.UserSubj
+	}
+	if e.Unit == own || denied(unit, deny) || denied(e.UserUnit, deny) || denied(subject, deny) {
+		return Line{}, "", false
 	}
 	l := Line{Msg: msg, Unit: unit}
-	if p, err := strconv.Atoi(e.Priority); err == nil && p >= 0 && p < len(priorities) {
-		l.Level = priorities[p]
+	if p, err := strconv.Atoi(e.Priority); err == nil {
+		l.Level, _ = logschema.PriorityLevel(p)
+	}
+	for _, kv := range []KV{{logschema.FieldUserUnit, e.UserUnit}, {logschema.FieldSubject, subject}, {logschema.FieldIdent, e.Ident},
+		{logschema.FieldPID, e.PID}, {logschema.FieldTransport, e.Transport}} {
+		if kv.Value != "" {
+			l.Extra = append(l.Extra, kv)
+		}
 	}
 	l.Mono = j.Ship.Now()
 	// The entry's own time: its CLOCK_MONOTONIC stamp, through the same
@@ -272,7 +330,11 @@ func (j *Journal) entry(raw []byte, deny []string) {
 	} else {
 		l.TimeSource = TimeSourceArrival
 	}
-	j.Ship.Add(JournalKey, l)
+	key := ""
+	if e.Transport == "stdout" && e.PID != "" && l.TimeSource == "" {
+		key = e.PID + "|" + unit + "|" + e.UserUnit
+	}
+	return l, key, true
 }
 
 // message reads MESSAGE: a string, or an array of bytes for a message that
@@ -297,6 +359,9 @@ func message(raw json.RawMessage) (string, bool) {
 }
 
 func denied(unit string, deny []string) bool {
+	if unit == "" {
+		return false
+	}
 	for _, d := range deny {
 		if d == unit || d+".service" == unit {
 			return true

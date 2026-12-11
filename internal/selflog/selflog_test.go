@@ -209,17 +209,18 @@ func TestOwnLinesReachTheStore(t *testing.T) {
 	if p.path != "/logs/insert/jsonline" {
 		t.Errorf("path %q", p.path)
 	}
-	want := map[string]string{"node_id": "host-a", "node_name": "host-a", "platform": "linux-amd64", "release": "0.1.6", "source": "scheduler"}
+	want := map[string]string{"host": "host-a", "role": "scheduler", "node_id": "host-a", "node_name": "host-a", "platform": "linux-amd64", "release": "0.1.6", "source": "scheduler"}
 	for k, v := range want {
 		if p.extra[k] != v {
 			t.Errorf("extra_fields %s = %q, want %q (%v)", k, p.extra[k], v, p.extra)
 		}
 	}
-	if !strings.Contains(p.query["ignore_fields"], "profile") || p.query["_stream_fields"] != "source,node_id,unit" {
+	if !strings.Contains(p.query["ignore_fields"], "profile") || p.query["_stream_fields"] != "host,service,source" {
 		t.Errorf("store arguments: %v", p.query)
 	}
 	l := allLines(s.store.posts())
-	if !strings.Contains(l[0], `"_msg":"llm-scheduler started listen=0.0.0.0:8080"`) || !strings.Contains(l[0], `"level":"info"`) || !strings.Contains(l[1], `"level":"warn"`) {
+	if !strings.Contains(l[0], `"_msg":"llm-scheduler started listen=0.0.0.0:8080"`) || !strings.Contains(l[0], `"level":"info"`) || !strings.Contains(l[1], `"level":"warn"`) ||
+		!strings.Contains(l[0], `"service":"potluck"`) || !strings.Contains(l[0], `"level_from":"priority"`) {
 		t.Errorf("lines: %q", l)
 	}
 	i := strings.Index(l[0], `"_time":"`)
@@ -235,25 +236,27 @@ func TestOwnLinesReachTheStore(t *testing.T) {
 	}
 }
 
-// A child's output reaches the store with source host, the profile and the
-// instance id, and its stream.
+// A child's output reaches the store with source child, role host, the
+// profile and the instance id, its stream, service llama-server and the level
+// of llama's prefix.
 func TestChildOutputReachesTheStore(t *testing.T) {
 	s := newSetup(t)
 	s.run(t)
 	waitFor(t, "shipping on", s.ship.ship.On)
 	tap := s.ship.ChildTap("gemma-4-12b:48k", 7)
-	tap.Line("stderr", "load_tensors: loading model")
+	tap.Line("stderr", "0.00.485.600 W load_tensors: loading model")
 	tap.Line("stdout", "server is listening")
 	tap.Close()
 	waitFor(t, "two child lines", func() bool { return len(allLines(s.store.posts())) >= 2 })
 	p := s.store.posts()[0]
-	for k, v := range map[string]string{"source": "host", "profile": "gemma-4-12b:48k", "instance_id": "7", "node_id": "host-a"} {
+	for k, v := range map[string]string{"source": "child", "role": "host", "host": "host-a", "profile": "gemma-4-12b:48k", "instance_id": "7", "node_id": "host-a"} {
 		if p.extra[k] != v {
 			t.Errorf("extra_fields %s = %q, want %q", k, p.extra[k], v)
 		}
 	}
 	l := allLines(s.store.posts())
-	if !strings.Contains(l[0], `"stream":"stderr"`) || !strings.Contains(l[1], `"stream":"stdout"`) {
+	if !strings.Contains(l[0], `"stream":"stderr"`) || !strings.Contains(l[1], `"stream":"stdout"`) || !strings.Contains(l[0], `"level":"warn"`) ||
+		!strings.Contains(l[0], `"level_from":"text"`) || !strings.Contains(l[1], `"level":"info"`) || !strings.Contains(l[1], `"service":"llama-server"`) {
 		t.Errorf("lines: %q", l)
 	}
 }

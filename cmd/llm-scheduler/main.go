@@ -55,7 +55,7 @@ import (
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
-var version = "0.1.12"
+var version = "0.1.13"
 
 // potluckRelease is the program release Potluck serves to agents and
 // requires of them (agent contract 5.1), separate from version. Set it at
@@ -316,6 +316,8 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	go supervise.Once("selflog", func() { self.Run(bg) }, nil) // its loops are supervised inside
 	if logRelay != nil {                                       // warns when the store's retention or disk cap differ from the settings
 		supervise.Go(bg, supervise.Spec{Name: "logrelay.watch_store", Policy: supervise.Restart}, logRelay.WatchStore)
+		// the noise policy's count records of windows no later line closed
+		supervise.Go(bg, supervise.Spec{Name: "logrelay.rules", Policy: supervise.Restart}, logRelay.RunRules)
 	}
 	launcher := &instance.ProcessLauncher{Ports: ports, LogDir: cfg.ChildLogDir, LogKeep: cfg.ChildLogKeep, Logger: log,
 		Tap: func(profile string, id uint64) instance.ChildTap { return self.ChildTap(profile, id) }}

@@ -9,7 +9,8 @@
 #   e.g.   switch.sh llm-scheduler:v109.4-0c6cfe2 llm-scheduler:v110-abc1234 ~/potluck-build-v110-abc1234.out/programs/0.1.12 v110
 #
 # Going back (nothing loaded or queued): stop potluck, move <release> aside
-# and <release>-pre-<tag> back, restore the .pre-<tag> override, start.
+# and <release>-pre-<tag> back (none when <release> is new), restore the
+# .pre-<tag> override, start.
 #
 # env: POTLUCK_ROOT (default /srv/potluck), LIVE (default http://127.0.0.1:3122).
 set -u
@@ -31,7 +32,8 @@ for d in "$P/$REL.next"/*/; do (cd "$d" && sha256sum -c --quiet SHA256SUMS) || {
 cp docker-compose.override.yml "docker-compose.override.yml.pre-$TAG"
 date -u +"stop %FT%TZ"; docker compose stop potluck </dev/null
 cp -a "$ROOT/data" "$ROOT/data.bak-pre-$TAG" && du -sh "$ROOT/data.bak-pre-$TAG"
-mv "$P/$REL" "$P/$REL-pre-$TAG" && mv "$P/$REL.next" "$P/$REL"
+if [ -e "$P/$REL" ]; then mv "$P/$REL" "$P/$REL-pre-$TAG" || exit 1; fi
+mv "$P/$REL.next" "$P/$REL" || exit 1
 sed -i "s#image: $OLD#image: $NEW#" docker-compose.override.yml; grep -n "image: llm-scheduler" docker-compose.override.yml
 docker compose up -d potluck </dev/null
 date -u +"SWITCH %FT%TZ"

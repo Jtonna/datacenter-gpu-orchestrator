@@ -808,7 +808,7 @@ func (s *Server) unload(w http.ResponseWriter, r *http.Request, model string, fo
 			map[string]any{"msg": "withdrawn", "model": model,
 				"withdrawn_queued_loads":    wd.Loads,
 				"cancelled_queued_requests": wd.Requests,
-				"still_queued":             wd.Left})
+				"still_queued":              wd.Left})
 	case err == nil:
 		s.auditRuntime(r, audit.ActionUnload, model, map[string]any{"force": force})
 		writeJSON(w, http.StatusOK, map[string]any{"msg": "ok", "model": model})

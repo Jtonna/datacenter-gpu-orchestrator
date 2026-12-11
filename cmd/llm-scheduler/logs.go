@@ -8,6 +8,7 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/api"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logrelay"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/selflog"
 )
@@ -26,8 +27,9 @@ const envLogsStoreURL = "LLM_SCHEDULER_LOGS_STORE_URL"
 func newLogRelay(conf func() *config.Config, getPool func() *pool.Pool, log *slog.Logger) *logrelay.Relay {
 	node, launch := api.LogLookups(getPool)
 	launchKey, current := api.LogTraceLookups(getPool)
+	role, launchRole := api.LogRoleLookups(getPool)
 	o := logrelay.Options{StoreURL: strings.TrimSpace(os.Getenv(envLogsStoreURL)), Logger: log, Node: node, Launch: launch,
-		LaunchKey: launchKey, Current: current,
+		LaunchKey: launchKey, Current: current, Role: role, LaunchRole: launchRole,
 		Config: func() config.Logs { return conf().Logs }}
 	r, err := logrelay.New(o)
 	if err != nil {
@@ -70,5 +72,11 @@ func newSelfLog(relay func() *logrelay.Relay, conf func() *config.Config) *selfl
 			return "local", "local"
 		},
 		Release: potluckRelease,
+		Rules: func(k logschema.Key, l logschema.Line, tag any) logschema.Decision {
+			if r := relay(); r != nil {
+				return r.DecideOwn(k, l, tag)
+			}
+			return logschema.Decision{Store: true, Level: l.Level}
+		},
 	})
 }

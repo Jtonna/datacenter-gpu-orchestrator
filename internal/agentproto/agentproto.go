@@ -58,8 +58,12 @@ package agentproto
 // or wire changes. 0.1.12 is a programs release with a newer llama build
 // (potluck-llama-v0.3.0: 81fc5e87f, llama RPC protocol 11.0.0): correct output
 // for inkling2_loop models on Vulkan workers; no agent or wire changes, and
-// release numbers compare by number: 0.1.11 < 0.1.12.
-const Release = "0.1.12"
+// release numbers compare by number: 0.1.11 < 0.1.12. 0.1.13 is the logging
+// standard: the agent's journal and launch readers join a program's
+// multi-line output into one record and send the journal's user unit, the
+// unit a systemd line is about, the identifier, pid and transport; same
+// llama build as 0.1.12, no wire change besides those optional line fields.
+const Release = "0.1.13"
 
 // Ports, all fixed (agent contract section 3).
 const (
@@ -232,11 +236,13 @@ const (
 	LogsFormatJSONLine = "jsonline"
 
 	LogSourceScheduler = "scheduler"
-	LogSourceHost      = "host"
-	LogSourceAgent     = "agent"
-	LogSourceLaunch    = "launch"
-	LogSourceJournal   = "journal"
-	LogSourceClient    = "client"
+	// LogSourceChild is Potluck's own child programs' output (its llama-server).
+	// It was "host" before the logging standard (logschema.SourceChild).
+	LogSourceChild   = "child"
+	LogSourceAgent   = "agent"
+	LogSourceLaunch  = "launch"
+	LogSourceJournal = "journal"
+	LogSourceClient  = "client"
 
 	LogsMaxBatchBytes = 1 << 20   // one request body
 	LogsMaxLineBytes  = 8 << 10   // the sender cuts its lines to this

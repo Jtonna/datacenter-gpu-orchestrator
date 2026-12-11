@@ -111,10 +111,10 @@ type fakeAPI struct {
 	stuck        map[string]int
 	// ProfileMaker: the zones the node feed lists, and the profiles the
 	// runner made from a recipe's inputs (id to its last settings).
-	zones []Zone
-	made     map[string]map[string]any
-	madeN    int // EnsureProfile calls
-	makeErr  error
+	zones   []Zone
+	made    map[string]map[string]any
+	madeN   int // EnsureProfile calls
+	makeErr error
 	// context_fill: the plan's ctx and shape_shared_with (nil: not said).
 	planCtx       int
 	shapeShared   *[]SharedProfile

@@ -52,6 +52,10 @@ type launch struct {
 	// feed, set for a host launch (hostlaunch.go), takes the launch log's
 	// new bytes as they are copied: the remote child reads its output there.
 	feed func([]byte)
+	// host is true for a host launch (a llama-server), false for a worker
+	// (an rpc-server); set when the launch is created, never changed, so the
+	// log routes can read it under p.mu (feed is set later, without it).
+	host bool
 
 	mu       sync.Mutex
 	st       agentproto.LaunchState

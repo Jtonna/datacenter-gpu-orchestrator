@@ -49,12 +49,23 @@ type Line struct {
 	Stream     string
 	Truncated  bool
 	TimeSource string // "arrival" when the line's own time could not be used
+	// Extra are further fields of the line, written as JSON strings after
+	// the ones above (logging standard: service, level_from, user_unit,
+	// subject_unit, ident, transport, pid, lines, repeat, rule).
+	Extra []KV
 
 	seq uint64
 }
 
+// KV is one extra field of a line.
+type KV struct{ Name, Value string }
+
 func (l *Line) size() int {
-	return lineOverhead + len(l.Msg) + len(l.Level) + len(l.Unit) + len(l.Stream) + len(l.TimeSource)
+	n := lineOverhead + len(l.Msg) + len(l.Level) + len(l.Unit) + len(l.Stream) + len(l.TimeSource)
+	for _, kv := range l.Extra {
+		n += len(kv.Name) + len(kv.Value) + 6
+	}
+	return n
 }
 
 type queue struct {
