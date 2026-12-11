@@ -181,7 +181,7 @@ echo "== same $same, different $diff"
 # a smaller one was not ("fewer stages not possible")
 echo "== host choice and nodes (copy)"
 for p in $PROFILES $EXTRA; do
-  curl -s -X POST "$C/api/plan" -d "{\"model\":\"$p\"}" | jq -r --arg p "$p" '"-- \($p): \(.host_choice // "")", (.memory.nodes[]? | "   \(.node): takes \(.will_take_mib) of \(.available_mib) (weights \(.weights_mib), context \(.context_mib), fill \(.fill_reserve_mib), margin \(.margin_mib)), remains \(.remains_mib)")'
+  curl -s -X POST "$C/api/plan" -d "{\"model\":\"$p\"}" | jq -r --arg p "$p" '"-- \($p): \(.host_choice // "")", (.memory.nodes[]? | "   \(.node): takes \(.will_take_mib) of \(.available_mib) (weights \(.weights_mib), context \(.context_mib), fill \(.fill_reserve_mib), margin \(.margin_mib)), remains \(.remains_mib)", "     llama.cpp projects: model \(.projected_model_mib // "-"), context \(.projected_context_mib // "-"), compute \(.projected_compute_mib // "-"), output \(.projected_output_mib // "-"), host \(.projected_host_mib // "-"), runtime \(.runtime_mib // "-"); host overhead \(.host_overhead_mib // 0), free now \(.free_now_mib), headroom \(.headroom_mib)")'
 done
 echo "-- ERROR lines: $(docker logs "$NAME" 2>&1 | grep -c "level=ERROR")"; docker logs "$NAME" 2>&1 | grep -E "level=(ERROR|WARN)" | cut -c1-260 | head -15
 cleanup
