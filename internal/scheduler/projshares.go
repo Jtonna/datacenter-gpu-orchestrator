@@ -144,7 +144,7 @@ func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info Nee
 		}
 		if i == in.hostedAt {
 			if n, ok := c.node(pl.Nodes[j].ID); ok && n.SharedMemory {
-				s.host = c.projectedHostMiB(p, row.Doc)
+				s.host = c.projectedHostMiBOn(p, row.Doc, true)
 			}
 		}
 		s.ckpt = ckpts[i]

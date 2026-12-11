@@ -157,3 +157,33 @@ func TestFewestStages_NoExtraHostWhileSettling(t *testing.T) {
 		t.Fatalf("why = %q, want pc's reason", ch.why)
 	}
 }
+
+// Rule B at the same stage count: a set hosted on one of its own
+// shared-memory nodes is weighed against an outside discrete host beside one
+// worker fewer, and the latter wins on fewer shared-memory nodes (11 Dec
+// canary: three shared-memory nodes, one of them the host, were kept where
+// the discrete host beside two of them fit).
+func TestFewestStages_FewerSharedNodesAtTheSameCount(t *testing.T) {
+	h, p, pl := fewestHarness(t, 26000, 7600)
+	v := h.c.view.(hostGateView)
+	delete(v.no, "w3") // w3 can host
+	h.c.view = v
+	ch := c3(h, p, pl)
+	if ch.node != "pc" || len(ch.pl.Nodes) != 3 || c3shared(h, ch) != 2 {
+		t.Fatalf("host %q on %v: want pc beside two workers (%s)", ch.node, nodeIDsOf(ch.pl), ch.why)
+	}
+	if !strings.Contains(ch.why, "as many stages as the placed set (3 nodes) with fewer shared-memory nodes (2 instead of 3)") {
+		t.Fatalf("why = %q", ch.why)
+	}
+}
+
+// c3 is the choice for pl as hosted on its own node w3 (3 stages), passed
+// through the rule.
+func c3(h *harness, p *core.Profile, pl core.Placement) hostChoice {
+	q := pl
+	q.Host = "w3"
+	q.Nodes = []core.PlacedNode{pl.Nodes[2], pl.Nodes[0], pl.Nodes[1]}
+	return h.c.fewerStages(p, pl, hostChoice{prof: p, pl: q, node: "w3", why: "hosted on w3"}, false)
+}
+
+func c3shared(h *harness, ch hostChoice) int { return h.c.sharedNodes(ch.pl) }

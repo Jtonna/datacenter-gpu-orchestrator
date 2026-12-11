@@ -372,7 +372,9 @@ type Defaults struct {
 	// input-layer tensor that llama.cpp reads on demand from the mapped
 	// model file instead of loading it (per_layer_token_embd over 4 GiB,
 	// the fork's lazy read): the part of it that stays resident. Measured
-	// at 0.2 to 1.1 GB; default 1280. Not used with host_no_mmap or when
+	// at 0.2 to 1.1 GB; default 1280. Only for a host with system RAM beside
+	// a discrete device: a host on a shared-memory node is charged the
+	// tensor in full until its peak there is measured. Not used with host_no_mmap or when
 	// the profile turns lazy reading or mapping off: then the tensor is
 	// charged in full.
 	HostLazyResidentMiB int

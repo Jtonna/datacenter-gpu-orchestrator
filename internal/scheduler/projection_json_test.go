@@ -161,6 +161,14 @@ func TestLazySplitHostCharge(t *testing.T) {
 	if got := h.c.projectedHostMiB(p, split); got != 328+1024 || ls.calls != 0 {
 		t.Fatalf("split: %d (GGUF read %d times)", got, ls.calls)
 	}
+	// a shared-memory host is charged the lazy tensors whole (11 Dec canary)
+	if got := h.c.projectedHostMiBOn(p, split, true); got != 328+10987 {
+		t.Fatalf("shared-memory host: %d", got)
+	}
+	text0 := needstore.ProjectionDoc{Host: needstore.ProjectionFigures{ModelMiB: 11260, ComputeMiB: 55}}
+	if got := h.c.projectedHostMiBOn(p, text0, true); got != 11260+55 || ls.calls != 0 {
+		t.Fatalf("shared-memory host, text form: %d (GGUF read %d times)", got, ls.calls)
+	}
 	h.cfg.Defaults.HostLazyResidentMiB = 20000 // at most the lazy tensors
 	if got := h.c.projectedHostMiB(p, split); got != 328+10987 {
 		t.Fatalf("allowance over the tensors: %d", got)

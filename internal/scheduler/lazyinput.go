@@ -135,7 +135,23 @@ func (c *schedCore) lazyAllowance(p *core.Profile, hostModelMiB int) (lazy, allo
 // compute with the lazy tensors found in the GGUF tensor list
 // (lazyAllowance).
 func (c *schedCore) projectedHostMiB(p *core.Profile, d needstore.ProjectionDoc) int {
+	return c.projectedHostMiBOn(p, d, false)
+}
+
+// projectedHostMiBOn is projectedHostMiB for a host on a shared-memory node
+// when shared is set: there the lazily read tensors are charged whole, as
+// before the allowance. A shared-memory host loading qwen4 ran its node
+// 2.3 GB below the allowance's figure (11 Dec canary: 761 MiB left where
+// the plan kept 767 after the charge), so the allowance waits for a measured
+// peak on such a node; a discrete host reads them from its system RAM.
+func (c *schedCore) projectedHostMiBOn(p *core.Profile, d needstore.ProjectionDoc, shared bool) int {
 	h := d.Host
+	if shared {
+		if d.LazySplit {
+			return hostSelfMiB(h) + max(h.LazyMiB, 0) + h.ScratchMiB + draftScratch(h.Draft)
+		}
+		return h.ModelMiB + h.ContextMiB + h.ComputeMiB
+	}
 	if d.LazySplit {
 		lazy := max(h.LazyMiB, 0)
 		if lazyReads(p, c.cfg.Defaults.HostNoMmap) {

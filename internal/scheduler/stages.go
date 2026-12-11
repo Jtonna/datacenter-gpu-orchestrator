@@ -88,9 +88,17 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 			delete(c.stageWait, k) // long decided: a later wait starts afresh
 		}
 	}
+	// rule B at the same stage count: when ch hosts on one of its own
+	// shared-memory nodes, an outside host beside stages-1 workers is as many
+	// stages, and is taken when it has fewer shared-memory nodes (11 Dec: a
+	// 3-node set hosted on one of its own shared-memory nodes was never
+	// weighed against a discrete host beside two of them)
+	chShared := c.sharedNodes(ch.pl)
+	equal := inPl[ch.node] && chShared > 0
 	var notes []string // why each smaller set was not taken, shown in the host choice
 	sum := 0
-	for w := 1; w+1 < stages && w <= len(workers); w++ {
+	for w := 1; (w+1 < stages || (equal && w+1 == stages)) && w <= len(workers); w++ {
+		same := w+1 == stages
 		sum += budget(workers[w-1])
 		hostMax := outside // a node outside pl, or a placed node left out
 		if w < len(workers) {
@@ -139,6 +147,19 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 			continue
 		}
 		slices.SortStableFunc(cands, c.stageCmp)
+		if same {
+			kept := cands[:0:0]
+			for _, k := range cands {
+				if c.sharedNodes(k.pl) < chShared {
+					kept = append(kept, k)
+				}
+			}
+			if len(kept) == 0 {
+				notes = append(notes, fmt.Sprintf("%d workers beside another host: no host with fewer than %d shared-memory nodes fits", w, chShared))
+				continue
+			}
+			cands = kept
+		}
 		best := cands[0]
 		var others []string
 		for _, k := range cands[1:] {
@@ -152,6 +173,10 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 		}
 		why := fmt.Sprintf("hosted on %s with %d workers: the fewest stages that fit (%d nodes instead of %d), %d of them shared-memory; its share is %d MiB and it keeps %d MiB",
 			c.nodeName(best.id), w, w+1, stages, c.sharedNodes(best.pl), best.share, best.room)
+		if same {
+			why = fmt.Sprintf("hosted on %s with %d workers: as many stages as the placed set (%d nodes) with fewer shared-memory nodes (%d instead of %d); its share is %d MiB and it keeps %d MiB",
+				c.nodeName(best.id), w, w+1, c.sharedNodes(best.pl), chShared, best.share, best.room)
+		}
 		if len(others) > 0 {
 			why += "; other hosts that fit: " + strings.Join(others, ", ")
 		}
