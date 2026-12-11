@@ -37,8 +37,8 @@ func agentBenchCluster(t *testing.T, readyAfter func(agentproto.LaunchRequest) t
 		defaults: "  membership: agents\n",
 		topLevel: top,
 		// llama.cpp's projection sizes the profiles (needs_mib is not read
-		// for them): wide takes 10000 + 100 + 600 MiB of each console, so
-		// split (2000 + 100 + 600) cannot load beside it
+		// for them): wide takes 10000 + 100 + 128 MiB of each console, so
+		// split (2000 + 100 + 128) cannot load beside it
 		fit:  map[string]string{"split.gguf": "context=4000", "wide.gguf": "context=20000", "second.gguf": "context=2000"},
 		args: []string{"--programs-dir", programs},
 		env: envWith(env, map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),

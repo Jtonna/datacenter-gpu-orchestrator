@@ -106,10 +106,10 @@ func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
 		}
 	}
 	// the projection alone decides a llama load (needs_mib 4000 is ignored):
-	// model + context + compute + runtime (device_overhead_mib 600, no
+	// model + context + compute + runtime (device_overhead_mib 128, no
 	// measured residual yet) + host terms (the Host line is 0 0 0):
-	// a = 10 + 100 + 50 + 600 = 760, b = 10 + 2000 + 400 + 600 = 3010
-	want := map[string]int64{"ps5-a": 760, "ps5-b": 3010}
+	// a = 10 + 100 + 50 + 128 = 288, b = 10 + 2000 + 400 + 128 = 2538
+	want := map[string]int64{"ps5-a": 288, "ps5-b": 2538}
 	for _, a := range agents {
 		ls := a.Launches()
 		if len(ls) != 2 {

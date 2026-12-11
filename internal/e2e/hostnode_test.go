@@ -146,7 +146,7 @@ func TestAgentAutoHostOnNode(t *testing.T) {
 		ggufModels: true,
 		// the projection makes it too large for one console: 20000 MiB of
 		// context in all (needs_mib no longer sizes a llama profile), so
-		// 10000 + 100 + 600 MiB on each of two consoles; a console with the
+		// 10000 + 100 + 128 MiB on each of two consoles; a console with the
 		// scheduler's 8 GB card would take about 12000 of it and not fit
 		fit:      map[string]string{"split.gguf": "context=20000"},
 		defaults: "  membership: agents\n  auto_host: true\n",

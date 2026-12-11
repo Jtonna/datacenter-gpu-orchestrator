@@ -357,8 +357,8 @@ func TestBenchLoadPhaseRefusedAfterAccept(t *testing.T) {
 	}
 	st := detail["steps"].([]any)[0].(map[string]any)
 	reason, _ := st["reason"].(string)
-	if st["outcome"] != "refused" || st["http_status"].(float64) != 503 || !strings.Contains(reason, "forced nodes do not fit") || !strings.Contains(reason, "would take 40700 MiB") {
-		// the projected share: context 40000 + compute 100 + runtime 600 (device_overhead_mib)
+	if st["outcome"] != "refused" || st["http_status"].(float64) != 503 || !strings.Contains(reason, "forced nodes do not fit") || !strings.Contains(reason, "would take 40228 MiB") {
+		// the projected share: context 40000 + compute 100 + runtime 128 (device_overhead_mib)
 		t.Fatalf("step: %v", st)
 	}
 	if st["expect"].(map[string]any)["pass"] != true {
