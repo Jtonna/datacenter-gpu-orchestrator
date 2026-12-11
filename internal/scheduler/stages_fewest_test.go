@@ -121,3 +121,24 @@ func hasID(ids []core.NodeID, id core.NodeID) bool {
 	}
 	return false
 }
+
+// A need measured on a larger node count is above what a smaller set takes
+// (it holds every device's fixed costs): the bound uses what llama.cpp
+// projects for the set, so a smaller set is still tried. (11 Dec, live: a
+// 4-node learned need of 34,561 MiB skipped the 2-worker set by 31 MiB.)
+func TestFewestStages_BoundUsesTheProjectionNotAnOldNeed(t *testing.T) {
+	h, p, pl := fewestHarness(t, 40000, 7600)
+	h.c.proj.oracle = func(p *core.Profile, q core.Placement, in projInput) *projRow {
+		row := needOracle(h.c, p, q, in)
+		if row != nil {
+			for i := range row.Doc.Devices {
+				row.Doc.Devices[i].ModelMiB = row.Doc.Devices[i].ModelMiB * 26 / 40
+			}
+		}
+		return row
+	}
+	ch := h.c.chooseHost(p, pl, false)
+	if ch.node != "pc" || len(ch.pl.Nodes) != 3 || !strings.Contains(ch.why, "fewest stages") {
+		t.Fatalf("host %q on %v: want pc beside two workers (%s)", ch.node, nodeIDsOf(ch.pl), ch.why)
+	}
+}

@@ -60,6 +60,19 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 	if info, err := c.need(p); err == nil {
 		need = info.Need.MiB
 	}
+	// A need measured on another node count holds that count's per-device
+	// costs (a 4-node load's figure is above what 3 nodes take), so what
+	// llama.cpp projects for ch's own set bounds it: the model's buffers and
+	// context there, without fill or margin.
+	if rows, ok := c.memoryRows(ch.prof, ch.pl, map[string]bool{p.Name: true}); ok {
+		proj := 0
+		for _, r := range rows {
+			proj += r.WeightsMiB + r.ContextMiB
+		}
+		if proj > 0 && (need == 0 || proj < need) {
+			need = proj
+		}
+	}
 	inPl := make(map[core.NodeID]bool, len(pl.Nodes))
 	for _, pn := range pl.Nodes {
 		inPl[pn.ID] = true
