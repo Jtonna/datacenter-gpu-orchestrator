@@ -15,7 +15,9 @@
 # env: POTLUCK_ROOT (default /srv/potluck), LIVE (default http://127.0.0.1:3122),
 #      WIPE=1: delete every learned figure in the copy before it starts
 #        (learned needs, peaks, runtime residuals, host overheads; projections stay),
-#      PROFILES: profiles to plan (default: live's stage=production llama profiles),
+#      PROFILES: profiles to plan (default: live's stage=production llama profiles);
+#        when given, every other llama profile is removed from the copy first,
+#        so the copy's own pre-warm projects only these,
 #      EXTRA_PROFILES: a file holding a JSON array of profiles ({"id": ..., spec})
 #        created on the copy and planned after the others,
 #      COPY_SETTINGS: JSON PATCHed to the copy's settings before the plans,
@@ -53,9 +55,13 @@ if [ -n "${LLAMA_BUILD_AS:-}" ]; then
 fi
 
 # today: live's plans, before the copy exists
+ONLY=${PROFILES:+1} # PROFILES given: the copy keeps only those (and EXTRA_PROFILES)
 if [ -z "${PROFILES:-}" ]; then
   PROFILES=$(curl -s "$LIVE/api/config" | jq -r '.profiles | to_entries[] | select(.value.stage == "production" and (.value.command // "") == "") | .key' | tr '\n' ' ')
 fi
+other_profiles() { # url " kept ids " -> the copy's llama profile ids not kept
+  curl -s "$1/api/config" | jq -r --arg keep "$2" '.profiles | to_entries[] | select((.value.command // "") == "") | .key | . as $id | select(($keep | index(" " + $id + " ")) == null)'
+}
 plan_line() { # url profile -> action|host|host_node|sorted placement ids|reason
   curl -s -X POST "$1/api/plan" -d "{\"model\":\"$2\"}" | jq -r '[.action // ("error: " + (.error.message // .error // "?" | tostring)), .host // "", .host_node // "", ([.placement[]?.id] | sort | join(",")), ((.reason // "") | gsub("[|\n]"; " ") | .[0:240]), (.memory.projection.state // "")] | join("|")'
 }
@@ -103,6 +109,17 @@ sleep 45
 echo "-- /api/system"; curl -s "$C/api/system" | jq -c '{version, fit: .programs.fit_params}'
 echo "-- nodes active: $(curl -s "$C/api/nodes" | jq '[.nodes[] | select(.state == "active")] | length')"
 rec "copy $NAME of $IMG up (WIPE=${WIPE:-0})"
+
+# PROFILES given: every other llama profile leaves the copy, so its own
+# pre-warm (every production profile) does not hold the nodes before the
+# profiles asked for are projected (runs k and l waited 5-35 min for it)
+if [ -n "$ONLY" ]; then
+  keep=" $PROFILES "
+  for id in $(other_profiles "$C" "$keep"); do
+    curl -s -X DELETE -H "X-Comment: project-accept: only $PROFILES" "$C/api/config/profiles/$id" >/dev/null
+  done
+  rec "copy keeps only:$keep(others removed: $(other_profiles "$C" "$keep" | wc -w) left)"
+fi
 
 EXTRA=""
 if [ -n "${EXTRA_PROFILES:-}" ]; then
