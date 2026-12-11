@@ -159,7 +159,7 @@ Today `deviceCostOn` (`deviceoverhead.go`) = per-device overhead + `NeedInfo.Dev
 With a projection, the compute buffer is in `P_i`, so `DeviceMiB` is **not** added. What is left is the device runtime: the driver's own use, 188 MiB in the owner's run (11,442 real against 11,254 projected). Two sources:
 
 - **Measured residual** (new): on a ready, cold load that had a projection (`coldLoad`, after one `free_average_window`, the same guards as `deviceReadings`): `R_i = baseFree_i - avgFree_i - P_i`, at least `(log figure on node i) - P_i`. Keyed by **(node, llama build)**, keep-the-higher (`needstore.HostOverhead.Add` semantics), table `needs_projection_residual`. Keyed per node, not per shape: the driver's share does not depend on the model (not verified), and that way an ordinary model's load teaches the figure a looped model needs.
-- **Until measured:** `device_overhead_mib` (default 600). This over-counts by the fixed compute part, which is the safe side.
+- **Until measured:** `device_overhead_mib` (default 128 since the placer rewrite; was 600: every PS5 residual measured 0 MiB, and the worker flash-attention dequant and backend scratch are now charged apart). This over-counts by the fixed compute part, which is the safe side.
 
 The existing per-shape device reading `D` (#5) is not taken from a load that had a projection. That load gives `R` instead, so `D` is never computed from a wrong fraction.
 

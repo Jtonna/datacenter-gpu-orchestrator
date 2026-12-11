@@ -24,7 +24,7 @@ func DefaultDefaults() Defaults {
 		TTL: 300 * time.Second, MinHold: 30 * time.Second, MaxHold: 900 * time.Second,
 		DrainAfter: 60 * time.Second, QueueTimeout: 600 * time.Second,
 		StallTimeout: 300 * time.Second, CommandLoadTimeout: 900 * time.Second, LoadStallTimeout: 180 * time.Second,
-		ShutdownGrace: 300 * time.Second, MaxPool: 4, DeviceOverheadMiB: 600,
+		ShutdownGrace: 300 * time.Second, MaxPool: 4, DeviceOverheadMiB: 128,
 		MinShareMiB: 1024, CacheRAMMiB: 2048, ServerBin: "llama-server-rpc", LocalDevice: "CUDA0",
 		ForcedNodeGrace: 30 * time.Second, ForcedFitCheck: ForcedFitOff,
 		WorkerSilence:   30 * time.Second,
