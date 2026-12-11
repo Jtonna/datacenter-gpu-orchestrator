@@ -3,6 +3,7 @@ package scheduler
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
@@ -143,18 +144,48 @@ func TestFewestStages_BoundUsesTheProjectionNotAnOldNeed(t *testing.T) {
 	}
 }
 
-// An extra host settling after its own unload is not free: it is not offered,
-// so a load is never started on it (11 Dec, live: v116.1 panicked "placed
-// for qwen4-35b while settling" when a load came seconds after an unload).
+// An extra host settling after its own unload is not free, so no load is
+// placed on it (11 Dec, live: v116.1 panicked "placed for qwen4-35b while
+// settling" when a load came seconds after an unload). A discrete one is
+// waited for, at most settleWaitBound, rather than taking a slower host;
+// once it is free again it is taken, and past the bound it is left out.
 func TestFewestStages_NoExtraHostWhileSettling(t *testing.T) {
 	h, p, pl := fewestHarness(t, 26000, 7600)
+	// pc2: a second discrete host with less room, the slower layout a load
+	// would otherwise take (the alienware-llm of the gate)
+	pc2 := discreteGPUPC("pc2", "192.0.2.11:50052", 30000, 29000, 7500)
+	v := h.c.view.(hostGateView)
+	v.fakeView.set(append(v.fakeView.Nodes(), pc2)...)
+	h.c.raw[pc2.ID] = pc2
 	h.c.ns("pc").settle = setWaiting
+	h.c.ns("pc").heldChanged = h.c.now
 	ch := h.c.chooseHost(p, pl, false)
-	if ch.node == "pc" || hasID(nodeIDsOf(ch.pl), "pc") {
-		t.Fatalf("host %q on %v: pc is settling (%s)", ch.node, nodeIDsOf(ch.pl), ch.why)
+	if hasID(nodeIDsOf(ch.pl), "pc") && ch.refused == "" {
+		t.Fatalf("a load placed on settling pc: %v (%s)", nodeIDsOf(ch.pl), ch.why)
 	}
-	if !strings.Contains(ch.why, "pc is not free (settling)") {
-		t.Fatalf("why = %q, want pc's reason", ch.why)
+	if !strings.HasPrefix(ch.refused, hostSettlePending) {
+		t.Fatalf("refused = %q, want the settle wait (%s)", ch.refused, ch.why)
+	}
+	// free again within the bound: taken
+	h.c.now = h.c.now.Add(5 * time.Second)
+	h.c.ns("pc").settle = setNone
+	ch = h.c.chooseHost(p, pl, false)
+	if ch.refused != "" || ch.node != "pc" || len(ch.pl.Nodes) != 3 {
+		t.Fatalf("after the settle: host %q on %v, refused %q (%s)", ch.node, nodeIDsOf(ch.pl), ch.refused, ch.why)
+	}
+	// a later settle waits afresh, and past the bound pc is left out
+	h.c.ns("pc").settle = setWaiting
+	h.c.ns("pc").heldChanged = h.c.now
+	if ch = h.c.chooseHost(p, pl, false); !strings.HasPrefix(ch.refused, hostSettlePending) {
+		t.Fatalf("second settle: refused = %q, want a fresh wait", ch.refused)
+	}
+	h.c.now = h.c.now.Add(settleWaitBound)
+	ch = h.c.chooseHost(p, pl, false)
+	if strings.HasPrefix(ch.refused, hostSettlePending) || hasID(nodeIDsOf(ch.pl), "pc") && ch.refused == "" {
+		t.Fatalf("past the bound: host %q on %v, refused %q", ch.node, nodeIDsOf(ch.pl), ch.refused)
+	}
+	if !strings.Contains(ch.why+ch.refused, "pc left out: still settling after 1m0s") {
+		t.Fatalf("why = %q refused = %q, want pc's reason", ch.why, ch.refused)
 	}
 }
 
