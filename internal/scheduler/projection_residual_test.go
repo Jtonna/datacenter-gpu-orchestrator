@@ -2,12 +2,14 @@ package scheduler
 
 import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fitparams"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
 )
 
@@ -320,4 +322,35 @@ func loadOnTwo(h *harness, usedA, usedB int, sentA, sentB int64) {
 		h.view.modify(id, func(n *core.Node) { n.FreeMiB -= used; n.FreeAvgMiB, n.FreeAvgKnown = n.FreeMiB, true })
 	}
 	h.viewChanged()
+}
+
+// A worker node a load left just before this one started gives no reading
+// (its base may still show that load), and it is said: a history record
+// with the figure in force, not silence (place-diag's unsettled-base miss).
+func TestProjectionResidual_UnsettledBaseIsSaid(t *testing.T) {
+	h := projectedDevHarnessWith(t, true)
+	w := h.request("e")
+	h.step(evWorkersLaunched{iid: h.lastLaunch().spec.IID, res: WorkerResult{LaunchIDs: map[core.NodeID]string{}}})
+	in := h.inst("e")
+	in.baseUnsettled["a"] = true
+	in.peerSent, in.sentBytes = map[string]int64{}, 0
+	h.healthy("e")
+	h.release(h.granted(w))
+	for _, id := range []core.NodeID{"a", "b"} {
+		h.view.modify(id, func(n *core.Node) { n.FreeAvgMiB, n.FreeAvgKnown = n.FreeMiB, true })
+	}
+	availDrops(h, map[core.NodeID]int{"a": 4390, "b": 4300})
+	h.advance(h.cfg.Defaults.FreeAverageWindow + time.Second)
+	if h.c.proj.residuals[residKey{"a", "aaaaaaa1"}] != nil || h.c.proj.residuals[residKey{"b", "aaaaaaa1"}] == nil {
+		t.Fatalf("residuals %+v", h.c.proj.residuals)
+	}
+	said := false
+	for _, ev := range h.histTypes(history.TLearnedNeed) {
+		if strings.Contains(ev.Summary, "No device runtime reading on") && strings.Contains(ev.Summary, "free_average_window") {
+			said = true
+		}
+	}
+	if !said {
+		t.Fatalf("no record of the skipped reading: %+v", h.histTypes(history.TLearnedNeed))
+	}
 }
