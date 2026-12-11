@@ -192,4 +192,3 @@ func parseBytes(v string) (float64, bool) {
 	}
 	return n * mult, true
 }
-
