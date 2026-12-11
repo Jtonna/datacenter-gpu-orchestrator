@@ -421,7 +421,7 @@ func TestStoreSettingsRead(t *testing.T) {
 	if st.ReadError != "" || st.RetentionDays == nil || *st.RetentionDays != 14 || st.MaxDiskGiB == nil || *st.MaxDiskGiB != 20 {
 		t.Fatalf("read: %+v", st)
 	}
-	if s := g.relay.Status(); s.StoreSettings == nil {
+	if s := g.relay.Status(); s.StoreSettings == nil || s.StoreState != StoreOK {
 		t.Errorf("status: %+v", s)
 	}
 	// a store without the flags set runs with its defaults
@@ -435,7 +435,8 @@ func TestStoreSettingsRead(t *testing.T) {
 	// a store that cannot be read: said in the status, nothing else
 	g.store.srv.Close()
 	st = g.relay.ReadStoreFlags(context.Background())
-	if s := g.relay.Status(); st.ReadError == "" || s.StoreSettings == nil || s.StoreSettings.ReadError == "" {
+	// the flags read is also the check that the store answers
+	if s := g.relay.Status(); st.ReadError == "" || s.StoreSettings == nil || s.StoreSettings.ReadError == "" || s.StoreState != StoreUnreachable {
 		t.Errorf("unreadable: %+v", st)
 	}
 }
