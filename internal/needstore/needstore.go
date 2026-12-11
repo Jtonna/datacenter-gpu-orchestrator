@@ -162,12 +162,14 @@ func (r *Record) UnmarshalJSON(b []byte) error {
 // record are only used for the same node set and split.
 //
 // --ctx-checkpoints and --cache-ram (llamaflags) are left out: they size the
-// host process's memory, not the devices'.
+// host process's memory, not the devices'. The checkpoint cost flags
+// (llamaflags.StripCheckpointCost) are left out too, so a profile that sets
+// one keeps its measurements.
 func ShapeKey(kind, model string, ctx, parallel int, kvQuant string, flashAttn bool, extraArgs []string) string {
 	if kvQuant == "" {
 		kvQuant = "f16"
 	}
-	extraArgs = llamaflags.Strip(extraArgs)
+	extraArgs = llamaflags.StripCheckpointCost(llamaflags.Strip(extraArgs))
 	if extraArgs == nil {
 		extraArgs = []string{}
 	}

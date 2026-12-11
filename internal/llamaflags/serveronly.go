@@ -19,6 +19,7 @@ var serverOnly = map[string]bool{
 	"-lv": true, "--verbosity": true, "--log-verbosity": true,
 	"-ctxcp": true, "--ctx-checkpoints": true, "--swa-checkpoints": true,
 	"-cram": true, "--cache-ram": true,
+	CheckpointNearMinStep: true, CtxCheckpointsDevice: true,
 	"--chat-template": true, "--chat-template-file": true, "--chat-template-kwargs": true,
 	"--reasoning-format": true, "--reasoning-budget": true,
 	"-a": true, "--alias": true,
@@ -31,6 +32,41 @@ var serverOnly = map[string]bool{
 	"--slot-save-path": true, "--cache-reuse": true,
 	"-sps": true, "--slot-prompt-similarity": true,
 	"--log-file": true,
+}
+
+// The checkpoint cost flags of llama build potluck-llama-v0.4.4 and later
+// (settings checkpoint_near_min_step and ctx_checkpoints_device). They have
+// one spelling each. They change when the server makes a checkpoint and
+// where it is kept, not what a load takes at load time, so they are not
+// part of a measurement's shape (StripCheckpointCost) and the projection
+// tool is not given them (serverOnly).
+const (
+	CheckpointNearMinStep = "--checkpoint-near-min-step"
+	CtxCheckpointsDevice  = "--ctx-checkpoints-device"
+)
+
+// HasFlag reports whether args carry flag (one of the two constants above).
+func HasFlag(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag {
+			return true
+		}
+	}
+	return false
+}
+
+// StripCheckpointCost is args without the two checkpoint cost flags and
+// their values.
+func StripCheckpointCost(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == CheckpointNearMinStep || args[i] == CtxCheckpointsDevice {
+			i++ // its value
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
 }
 
 // otherModelFile lists the flags that load a second file beside the model

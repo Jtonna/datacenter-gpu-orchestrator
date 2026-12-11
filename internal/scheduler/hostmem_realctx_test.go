@@ -51,12 +51,12 @@ func TestHostMemory_CappedAndOverriddenLaunchLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	line = strings.Join(full, " ")
-	const tail = "--cache-ram 2048 --ctx-checkpoints 32 -lv 4 --rpc 192.0.2.12:50052 --device RPC0 --temp 0.7 --override-kv qwen35.context_length=int:8192"
+	const tail = "--cache-ram 2048 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 --ctx-checkpoints-device 2 --rpc 192.0.2.12:50052 --device RPC0 --temp 0.7 --override-kv qwen35.context_length=int:8192"
 	if !strings.Contains(line, "--ctx-size 8192") || !strings.Contains(line, tail) {
 		t.Fatalf("ctx_above_trained: %q", line)
 	}
 	host = strings.Join(instance.HostLaunchArgs(*over, instance.HostOptionsFromConfig(cfg)), " ")
-	if !strings.Contains(host, "--cache-ram 0 --ctx-checkpoints 32 -lv 4 --temp 0.7 --override-kv qwen35.context_length=int:8192") {
+	if !strings.Contains(host, "--cache-ram 0 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 --ctx-checkpoints-device 2 --temp 0.7 --override-kv qwen35.context_length=int:8192") {
 		t.Fatalf("ctx_above_trained, host: %q", host)
 	}
 }

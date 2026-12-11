@@ -376,6 +376,19 @@ type Defaults struct {
 	// the profile turns lazy reading or mapping off: then the tensor is
 	// charged in full.
 	HostLazyResidentMiB int
+
+	// Context checkpoint cost (llama build potluck-llama-v0.4.4 and later),
+	// passed on both launch paths for every profile. CheckpointNearMinStep
+	// is --checkpoint-near-min-step (default 2048): a request that appends
+	// fewer tokens than this to a cached prompt makes one checkpoint instead
+	// of three. CtxCheckpointsDevice is --ctx-checkpoints-device (default 2):
+	// the newest N checkpoints of a slot stay on the devices that hold the
+	// state instead of being copied to the host over the network; each
+	// device then holds N x its share of the family's cell, which the placer
+	// does not count yet. 0 leaves either flag off the command line. A
+	// profile's own flag in its extra_args is passed instead.
+	CheckpointNearMinStep int
+	CtxCheckpointsDevice  int
 }
 
 // Values of defaults.membership. MembershipAgents is the built-in default

@@ -2,6 +2,17 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 scheduler image and programs refresh (v115) — llama potluck-llama-v0.4.4, context checkpoints kept on the devices
+
+The release stays 0.1.12: no agent, wire, table or migration change. The llama programs and the scheduler image's own `llama-server` move together to `db83191c464620aed2b464bf838f928da4ecfa02` (the potluck-llama-v0.4.4 candidate). The scheduler gains two settings and passes two new flags.
+
+- **What it is for.** Time to first token on a conversation that continues. For a recurrent model the server copied the conversation's state from the devices to the host three times per short request, about half a second each over the network on a 35B model. Now it makes one copy per request and keeps the newest two on the devices that hold the state. The fork's A/B on a 15.7k-token cached conversation: a short follow-up answers in 0.60 s instead of 2.25 s on qwen4-35b (three consoles and desktop-llm), and in 0.39 s instead of 1.78 s on qwen3.6 hosted on a console. Text identical.
+- **New settings**, capacity section, fleet-wide, passed for every profile on both launch paths: `checkpoint_near_min_step` (2048, `--checkpoint-near-min-step`) and `ctx_checkpoints_device` (2, `--ctx-checkpoints-device`). 0 leaves a flag off the command line. A profile's own flag in its `extra_args` is passed instead of the setting, and does not change the key of its measurements.
+- **Memory the placement does not count yet.** Each device holds `ctx_checkpoints_device` x its share of the model's checkpoint per slot, allocated at the first checkpoint and kept until unload: about 38 MiB on a console for the 35B models, about 100 MiB for qwen3.8-27b. Before the switch every production profile that plans a start was checked: its tightest node keeps more than that. The profiles where it does not (listed in the outcome below) carry `--ctx-checkpoints-device 0` in their `extra_args` until the placement counts the term.
+- **Also in the llama build.** Fork changes 14 to 17: run-time scratch reported per backend and estimated by `llama-fit-params` (not used by this scheduler yet), a second round of fused Vulkan ops for Qwen4 decode (18.34 to 18.13 ms per token in the fork's A/B), and the two checkpoint changes. No RPC protocol change: workers of v0.4.3 already serve the device copies.
+- **Known, unchanged.** A worker process keeps about 65 MB after its first load and unload, with or without this release.
+- **Going back.** `llm-scheduler:v114-d731af2` together with `programs/0.1.12-pre-v115`. The older scheduler does not pass the new flags.
+
 ## 0.1.12 programs refresh (v114) — llama potluck-llama-v0.4.3, fused Vulkan ops for Qwen4 decode
 
 The release stays 0.1.12: no agent, wire, setting, table or migration change. The llama programs and the scheduler image's own `llama-server` move together to `a335cea85e9c8ca24b07a5b8cc321db6f5c201a3` (the potluck-llama-v0.4.3 candidate). The scheduler code is v113's.

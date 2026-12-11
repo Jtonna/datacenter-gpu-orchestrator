@@ -66,12 +66,14 @@ func TestHostMemoryArgs_GoldenDefaults(t *testing.T) {
 	}
 	wantServer := []string{"llama-server-rpc", "--host", "127.0.0.1", "--port", "9000", "--model", "/models/m.gguf", "--n-gpu-layers", "999",
 		"--fit", "off", "--ctx-size", "7936", "--parallel", "1", "--jinja", "--cache-ram", "2048", "--ctx-checkpoints", "32", "-lv", "4",
+		"--checkpoint-near-min-step", "2048", "--ctx-checkpoints-device", "2",
 		"--rpc", "192.0.2.12:50052", "--device", "RPC0"}
 	if !slices.Equal(server, wantServer) {
 		t.Errorf("host on the scheduler's machine:\n got %v\nwant %v", server, wantServer)
 	}
 	node := HostLaunchArgs(p, HostOptionsFromConfig(cfg))
-	wantNode := []string{"--n-gpu-layers", "999", "--fit", "off", "--jinja", "--cache-ram", "0", "--ctx-checkpoints", "32", "-lv", "4"}
+	wantNode := []string{"--n-gpu-layers", "999", "--fit", "off", "--jinja", "--cache-ram", "0", "--ctx-checkpoints", "32", "-lv", "4",
+		"--checkpoint-near-min-step", "2048", "--ctx-checkpoints-device", "2"}
 	if !slices.Equal(node, wantNode) {
 		t.Errorf("host on a node:\n got %v\nwant %v", node, wantNode)
 	}
