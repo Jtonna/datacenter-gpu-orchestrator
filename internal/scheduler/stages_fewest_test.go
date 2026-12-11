@@ -142,3 +142,18 @@ func TestFewestStages_BoundUsesTheProjectionNotAnOldNeed(t *testing.T) {
 		t.Fatalf("host %q on %v: want pc beside two workers (%s)", ch.node, nodeIDsOf(ch.pl), ch.why)
 	}
 }
+
+// An extra host settling after its own unload is not free: it is not offered,
+// so a load is never started on it (11 Dec, live: v116.1 panicked "placed
+// for qwen4-35b while settling" when a load came seconds after an unload).
+func TestFewestStages_NoExtraHostWhileSettling(t *testing.T) {
+	h, p, pl := fewestHarness(t, 26000, 7600)
+	h.c.ns("pc").settle = setWaiting
+	ch := h.c.chooseHost(p, pl, false)
+	if ch.node == "pc" || hasID(nodeIDsOf(ch.pl), "pc") {
+		t.Fatalf("host %q on %v: pc is settling (%s)", ch.node, nodeIDsOf(ch.pl), ch.why)
+	}
+	if !strings.Contains(ch.why, "pc is not free (settling)") {
+		t.Fatalf("why = %q, want pc's reason", ch.why)
+	}
+}

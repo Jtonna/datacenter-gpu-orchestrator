@@ -363,6 +363,20 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 			reasons = append(reasons, fmt.Sprintf("%s is busy with another instance", c.nodeName(n.ID)))
 			continue
 		}
+		// Idle is not free: a node settling after its last unload, claimed by
+		// a waiting entry or running a projection pass takes no load
+		// (startInstance refuses it).
+		if ns := c.nodes[n.ID]; ns != nil && (ns.settle != setNone || ns.claim != "" || ns.projecting != 0) {
+			why := "projecting"
+			switch {
+			case ns.settle != setNone:
+				why = ns.settle.String()
+			case ns.claim != "":
+				why = "claimed by " + ns.claim
+			}
+			reasons = append(reasons, fmt.Sprintf("%s is not free (%s)", c.nodeName(n.ID), why))
+			continue
+		}
 		if g, ok := c.view.(HostGate); ok {
 			if ok, why := g.CanHost(n.ID); !ok {
 				reasons = append(reasons, fmt.Sprintf("%s cannot host (%s)", c.nodeName(n.ID), why))
