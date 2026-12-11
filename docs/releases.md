@@ -2,6 +2,38 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 scheduler, agent and programs (v116.2) — the placer on llama.cpp's projection, llama potluck-llama-v0.4.5
+
+The release stays 0.1.12, and no table or migration changes. The scheduler, the node agent (sha256 `ba0a1ef5…`) and the llama programs (`0796ad66b4eb4f7b7558b79d0ad931e46def153b`, potluck-llama-v0.4.5, with `llama-fit-params` in the image) move together.
+
+- **What it is for.** Qwen 4 on fewer, better stages. Each node's share is now decided on `llama-fit-params`' projection of the layout itself (model, context, compute, output and host buffers per device), not on an estimate spread over the split. With that:
+  - a discrete-GPU host beside fewer workers is tried before more shared-memory nodes (the fewest-stages rule);
+  - among the hosts that fit, the set with fewer shared-memory nodes wins, at a smaller stage count and at the same count;
+  - a hosted layout's split is balanced for equal room after all charges, at layer granularity;
+  - qwen4-35b runs on desktop-llm + two consoles instead of desktop-llm + three.
+- **Prodbench through Potluck, qwen4-35b, 4 loads** (v115 in brackets). On desktop-llm + two consoles: decode 55.3-57.4 tok/s on 1.1k prompts (50.8) and 50.2-52.0 at 27.6k (45.1); prefill 363-378 (286) and 358 at 27.6k (264); time to first token at 27.6k 77-80 s (105). Tool calls parse on all four.
+  - A load that arrives while desktop-llm is still settling from the previous unload takes alienware-llm + two consoles instead: 51.3 and 44.1 tok/s decode, 346 and 341 prefill.
+- **Back-test** (v115 in brackets):
+  - qwen3.6-35b:128k-q8: decode 72.1 / 57.7 (70.8 / 57.3), prefill 521 / 447 (521 / 433).
+  - qwen3.8-27b:32k-3n: unchanged, 18.2 / 15.6.
+  - qwen3-coder-next:64k: 58.1 / 50.3 (56.4 / 49.7), prefill 240 / 299 (225 / 284).
+  - qwen3.5-122b:32k now starts and serves on six consoles: 35.1 / 30.3, prefill 153 / 133. On v115 it could only queue.
+  - gemma-4-12b now runs on one console instead of desktop-llm + one console. Decode 38.7 / 35.9 (37.9 / 35.3), but prefill 353 / 260 (422 / 311, about -16 %). This is the decode-first trade, and it is kept.
+- **Plans.** With the fleet's learned figures wiped, the 36 production profiles go from 23 start / 12 queue / 1 rejected to 35 start / 1 queue. The one that still queues is qwen3.8-27b:64k-2n: its forced two-node set allows no extra host.
+- **Settings.**
+  - `device_overhead_mib` is set to 128 on live; unset it is 600. It is now only the fixed part per device beside the projected buffers.
+  - New: `host_lazy_resident_mib` (default 1280). It is what a host with system RAM beside a discrete GPU is charged for the per-layer token table llama.cpp reads lazily (qwen4's is 10,987 MiB).
+  - A host on a shared-memory node is charged that table in full. The fork's `-lm auto` becomes load mode none on a console's Vulkan iGPU (no mmap support), so the table is read into RAM there. A console host is therefore not offered for qwen4.
+- **v116 and v116.1 did not hold.**
+  - v116 (14:49 UTC) planned qwen4 on four consoles: a need learned on v115's four-node load stopped the fewest-stages check. Fixed in v116.1.
+  - v116.1 (15:04): its canary's first load was cancelled at 761 MiB on a console host, because the lazy table was under-charged. Gate load 4 then stopped the scheduler: `node … placed for qwen4-35b while settling`, an extra host offered while still settling. Potluck restarted on its own in 2 s. It was switched back to v115 at 15:36.
+  - v116.2 fixes both, and also weighs the discrete host at the same stage count.
+- **Known.**
+  - The agent's projection probe (`rpc-server` on :50053, new in this agent) never starts: the probe is not given the node's address. Passes wait for a free node as before. Turning the probe on needs :50053 open to Potluck, a firewall decision that is pending.
+  - The placer still sizes its first set on the learned need, which holds the fixed costs of the device count it was measured on (a follow-up).
+- **Live.** Image `llm-scheduler:v116.2-052c3bb` (base `potluck-base:llama-0796ad6-fit`) with the staged `programs/0.1.12`, live since 2026-12-11 17:42 UTC, on the fleet after kho=off. The desktop-llm and alienware-llm Docker agents run `potluck-agent:0.1.12-052c3bb`.
+- **Going back.** `llm-scheduler:v115-1f5932c` together with `programs/0.1.12-pre-v116.2`, `data.bak-pre-v116.2` (it holds `device_overhead_mib` unset), and the Docker agents' kept `potluck-agent-pre-0.1.12-052c3bb` containers.
+
 ## 0.1.12 scheduler image and programs refresh (v115) — llama potluck-llama-v0.4.4, context checkpoints kept on the devices
 
 The release stays 0.1.12: no agent, wire, table or migration change. The llama programs and the scheduler image's own `llama-server` move together to `db83191c464620aed2b464bf838f928da4ecfa02` (the potluck-llama-v0.4.4 candidate). The scheduler gains two settings and passes two new flags.
