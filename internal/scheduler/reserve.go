@@ -223,7 +223,7 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 		return nil, info
 	}
 	peaks, havePeak := c.peakFor(p, pl)
-	fill := c.fillReserveMiB(p)
+	fills := fillShares(c.fillReserveMiB(p), proj)
 	host := hostOf(p, pl)
 	out := make([]reservedShare, len(pl.Nodes))
 	for i, pn := range pl.Nodes {
@@ -237,8 +237,8 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 			extra := c.hostExtraBesideDevice(pn.ID) + c.hostTermOn(p, pl, pn.ID)
 			r.Host, share = proj[i].host+extra, share+extra
 		}
-		r.Fill = fill
-		if havePeak && peaks[i] > share+fill {
+		r.Fill = fills[i]
+		if havePeak && peaks[i] > share+r.Fill {
 			// a stored peak above the projected share + fill reserve counts whole
 			share, r.Fill, r.Basis = peaks[i], 0, BasisPeak
 		}
@@ -253,6 +253,44 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 		out[i] = r
 	}
 	return out, info
+}
+
+// fillShares spreads the fill reserve of a load (fillReserveMiB: the
+// growth while the conversation fills the context) over its devices by
+// their part of llama.cpp's projected context buffers: the growth comes
+// with the context, so a device holding half of the attention layers grows
+// by half. By the model buffers where no device has a context buffer; whole
+// on a load of one device. Rounded up.
+func fillShares(fill int, proj []projShare) []int {
+	out := make([]int, len(proj))
+	if fill <= 0 || len(proj) == 0 {
+		return out
+	}
+	if len(proj) == 1 {
+		out[0] = fill
+		return out
+	}
+	weight := func(s projShare) int { return max(s.context, 0) }
+	sum := 0
+	for _, s := range proj {
+		sum += weight(s)
+	}
+	if sum == 0 {
+		weight = func(s projShare) int { return max(s.model, 0) }
+		for _, s := range proj {
+			sum += weight(s)
+		}
+	}
+	if sum == 0 {
+		for i := range out {
+			out[i] = (fill + len(out) - 1) / len(out)
+		}
+		return out
+	}
+	for i, s := range proj {
+		out[i] = (fill*weight(s) + sum - 1) / sum
+	}
+	return out
 }
 
 // ---- peaks ----

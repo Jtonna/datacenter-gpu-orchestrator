@@ -124,12 +124,14 @@ prewarm() {
     done
     echo "-- projection $p: $res"
   done
-  # the last pass's nodes settle (about 30 s) before the plans are read
-  for i in $(seq 1 30); do
+  # the copy's own pre-warm (every production profile, also those PROFILES
+  # leaves out) holds nodes while it runs: wait until its queue is empty
+  # (up to 30 min), then for the last pass to end and its nodes to settle
+  for i in $(seq 1 600); do
     [ "$(curl -s "$C/api/status" | jq '[.instances[]?] | length')" = 0 ] && [ -z "$(curl -s "$C/api/needs" | jq -r '.projection.prewarm.pending[]?')" ] && break
     sleep 3
   done
-  sleep 35
+  sleep 120
 }
 prewarm $PROFILES $EXTRA
 # a plan on the settled nodes may ask for a layout the pre-warm's placement
@@ -158,6 +160,12 @@ for p in $PROFILES $EXTRA; do
   echo "$p | $t | $c | $s"
 done
 echo "== same $same, different $diff"
+# the copy's host choice and per-node figures: why a set was taken, and why
+# a smaller one was not ("fewer stages not possible")
+echo "== host choice and nodes (copy)"
+for p in $PROFILES $EXTRA; do
+  curl -s -X POST "$C/api/plan" -d "{\"model\":\"$p\"}" | jq -r --arg p "$p" '"-- \($p): \(.host_choice // "")", (.memory.nodes[]? | "   \(.node): takes \(.will_take_mib) of \(.available_mib) (weights \(.weights_mib), context \(.context_mib), fill \(.fill_reserve_mib), margin \(.margin_mib)), remains \(.remains_mib)")'
+done
 echo "-- ERROR lines: $(docker logs "$NAME" 2>&1 | grep -c "level=ERROR")"; docker logs "$NAME" 2>&1 | grep -E "level=(ERROR|WARN)" | cut -c1-260 | head -15
 cleanup
 docker inspect potluck --format "LIVE restarts={{.RestartCount}} image={{.Config.Image}}"; date -u +%FT%TZ

@@ -703,11 +703,17 @@ func checkGeneralRule(t *testing.T, need, cBudget, avgDrop, fill, margin int, us
 	if len(tightRows) != len(defRows) {
 		t.Fatalf("%s: rows %d and %d", name(), len(tightRows), len(defRows))
 	}
+	// the fill reserve is spread over the devices by their projected
+	// context (fillShares): each row carries its part, and the parts of the
+	// rows not on a stored peak add up to at least the whole
+	fillSum, allFill := 0, true
 	for i := range tightRows {
 		tr, dr := tightRows[i], defRows[i]
-		if f := h.c.fillReserveMiB(p); tr.WillTakeMiB < dr.WillTakeMiB+f {
-			t.Errorf("%s: node %s will take %d with tight settings, below the default %d + fill reserve %d", name(), tr.Node, tr.WillTakeMiB, dr.WillTakeMiB, f)
+		if tr.WillTakeMiB < dr.WillTakeMiB+tr.FillReserveMiB {
+			t.Errorf("%s: node %s will take %d with tight settings, below the default %d + its fill reserve %d", name(), tr.Node, tr.WillTakeMiB, dr.WillTakeMiB, tr.FillReserveMiB)
 		}
+		fillSum += tr.FillReserveMiB
+		allFill = allFill && tr.Basis != BasisPeak
 		if tr.AvailableMiB > dr.AvailableMiB {
 			t.Errorf("%s: node %s available %d with tight settings, %d by default", name(), tr.Node, tr.AvailableMiB, dr.AvailableMiB)
 		}
@@ -715,6 +721,9 @@ func checkGeneralRule(t *testing.T, need, cBudget, avgDrop, fill, margin int, us
 			t.Errorf("%s: admitted, but node %s's default check fails beyond the margin difference: %d + %d > %d",
 				name(), tr.Node, dr.WillTakeMiB, tr.MarginMiB, dr.AvailableMiB)
 		}
+	}
+	if f := h.c.fillReserveMiB(p); allFill && len(tightRows) > 0 && fillSum < f {
+		t.Errorf("%s: the rows keep %d MiB of fill reserve, below the load's %d", name(), fillSum, f)
 	}
 	beforeRule(t, h, p, r, before, name)
 	// what a request does (every launch also checks the gate: checkGated)
