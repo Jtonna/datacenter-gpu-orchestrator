@@ -83,7 +83,8 @@ func TestFewestStages_KeepsTheSetWhenNoSmallerFits(t *testing.T) {
 	if ch.node != "pc" || len(ch.pl.Nodes) != 4 {
 		t.Fatalf("host %q on %v, want pc beside all three workers (%s)", ch.node, nodeIDsOf(ch.pl), ch.why)
 	}
-	if strings.Contains(ch.why, "fewest stages") {
+	if strings.Contains(ch.why, "fewest stages") || !strings.Contains(ch.why, "fewer stages not possible: 1 workers") ||
+		!strings.Contains(ch.why, "2 workers (w3, w2): no host fits") {
 		t.Fatalf("why = %q", ch.why)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 )
@@ -59,6 +60,7 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 			outside = max(outside, c.liveBudget(n.ID, n))
 		}
 	}
+	var notes []string // why each smaller set was not taken, shown in the host choice
 	sum := 0
 	for w := 1; w+1 < stages && w <= len(workers); w++ {
 		sum += budget(workers[w-1])
@@ -67,6 +69,7 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 			hostMax = max(hostMax, budget(workers[w]))
 		}
 		if sum+hostMax < need {
+			notes = append(notes, fmt.Sprintf("%d workers: budgets %d MiB with the largest host's %d are below the need %d", w, sum, hostMax, need))
 			continue
 		}
 		q := pl
@@ -76,8 +79,12 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 		for _, pn := range q.Nodes {
 			placed[pn.ID] = true
 		}
-		cands, _ := c.extraHostCands(p, q, placed, nil, gate)
+		cands, reasons := c.extraHostCands(p, q, placed, nil, gate)
 		if len(cands) == 0 {
+			if len(reasons) > stageReasons {
+				reasons = append(reasons[:stageReasons:stageReasons], fmt.Sprintf("and %d more", len(reasons)-stageReasons))
+			}
+			notes = append(notes, fmt.Sprintf("%d workers (%s): no host fits: %s", w, strings.Join(nodeNames(c, q), ", "), strings.Join(reasons, "; ")))
 			continue
 		}
 		slices.SortStableFunc(cands, hostRoomCmp) // the host order extraHosts uses
@@ -92,7 +99,22 @@ func (c *schedCore) fewerStages(p *core.Profile, pl core.Placement, ch hostChoic
 	if gate {
 		c.reserveGate(ch.prof, ch.pl, nil) // the mark is ch's again
 	}
+	if len(notes) > 0 {
+		ch.why += "; fewer stages not possible: " + strings.Join(notes, "; ")
+	}
 	return ch
+}
+
+// stageReasons bounds the host reasons fewerStages shows per set.
+const stageReasons = 4
+
+// nodeNames is the names of pl's nodes, in order.
+func nodeNames(c *schedCore, pl core.Placement) []string {
+	out := make([]string, 0, len(pl.Nodes))
+	for _, n := range pl.Nodes {
+		out = append(out, c.nodeName(n.ID))
+	}
+	return out
 }
 
 // hostRoomCmp orders host candidates by room, the most first: for two
