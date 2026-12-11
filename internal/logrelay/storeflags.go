@@ -48,24 +48,26 @@ const (
 	flagCheck   = time.Minute
 )
 
-// WatchStore reads the store's flags now and then and logs a warning when
-// they differ from the settings, until ctx ends. Without a store it returns
-// at once. It never blocks anything else: it is its own goroutine with its own
-// short requests.
+// WatchStore reads the store's flags now and then for the status, until ctx
+// ends. While there is no store address it reads nothing (the address may be
+// set later). It never blocks anything else: it is its own goroutine with its
+// own short requests.
 func (r *Relay) WatchStore(ctx context.Context) {
-	if r.store().base == "" {
-		return
-	}
 	var last time.Time
+	lastBase := ""
 	t := time.NewTicker(flagCheck)
 	defer t.Stop()
 	for {
+		base := r.store().base
 		cur := r.flags.cur.Load()
-		if last.IsZero() || cur == nil || cur.ReadError != "" || time.Since(last) >= flagRefresh {
+		switch {
+		case base == "":
+			r.flags.cur.Store(nil)
+			last, lastBase = time.Time{}, ""
+		case base != lastBase || last.IsZero() || cur == nil || cur.ReadError != "" || time.Since(last) >= flagRefresh:
 			r.ReadStoreFlags(ctx)
-			last = time.Now()
+			last, lastBase = time.Now(), base
 		}
-		r.warnSettings()
 		select {
 		case <-ctx.Done():
 			return
@@ -191,6 +193,3 @@ func parseBytes(v string) (float64, bool) {
 	return n * mult, true
 }
 
-// warnSettings is kept for WatchStore: the log store is a service of its own
-// and keeps its own retention, so nothing is compared any more.
-func (r *Relay) warnSettings() {}
