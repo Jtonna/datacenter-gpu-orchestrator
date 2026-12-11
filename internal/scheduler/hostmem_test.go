@@ -55,6 +55,9 @@ func TestHostMemory_DarkSettingLeavesEveryPlanUnchanged(t *testing.T) {
 	mk := func() *harness {
 		h := hostHarness(t)
 		h.cfg.Defaults.CountHostMemory = false
+		// device-held checkpoints (devckpt.go) are a device charge the sizer
+		// feeds whatever this setting: off here, the test is the host term
+		h.cfg.Defaults.CtxCheckpointsDevice = 0
 		h.llama("s", 4000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
 		h.viewChanged()
 		return h

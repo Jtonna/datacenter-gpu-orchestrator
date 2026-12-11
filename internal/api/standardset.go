@@ -469,18 +469,16 @@ func hostMemorySentence(hm *scheduler.HostMemory) string {
 	return s + fmt.Sprintf(" (restore points %s MiB, prompt cache %s MiB)", commas(hm.CheckpointsMiB), commas(hm.PromptCacheMiB))
 }
 
-// needSource names where a plan's need comes from. A derived need is
-// placer.Measured too (needcount.go at), so derived is asked first: the
-// own slope (DerivedSlope) or the formula step from another context
-// (DerivedFromCtx).
+// needSource names where a plan's need comes from: llama.cpp's
+// projection of the shape (or a written needs_mib), else the model file.
 func needSource(r scheduler.PlanReport) string {
 	switch {
 	case r.NeedMiB <= 0:
 		return "unknown"
-	case r.DerivedFromCtx > 0 || r.DerivedSlope != nil:
-		return "derived"
+	case r.Measured && strings.HasPrefix(r.NeedBasis, string(scheduler.NeedFileSize)):
+		return fileSizeSource
 	case r.Measured:
-		return "measured for this shape"
+		return "projected for this shape"
 	}
 	return "estimate"
 }
@@ -490,22 +488,28 @@ func zonesSource(cp scheduler.CandidatePlan) string {
 	switch {
 	case !cp.ZonesNeedKnown:
 		return "unknown"
-	case scheduler.DerivedSource(cp.ZonesNeedSource):
-		return "derived"
+	case cp.ZonesNeedSource == scheduler.NeedConfigured:
+		return "needs_mib"
 	case scheduler.MeasuredSource(cp.ZonesNeedSource):
-		return "measured for this shape"
+		return "projected for this shape"
 	}
-	return "estimate"
+	return fileSizeSource
 }
 
 // sourceWords is a need source in the row's words.
-var sourceWords = map[string]string{"measured for this shape": "measured need", "derived": "need derived from other contexts of this model", "estimate": "file estimate"}
+var sourceWords = map[string]string{"projected for this shape": "projected need", "needs_mib": "written needs_mib",
+	fileSizeSource: "model file's size", "estimate": "file estimate"}
+
+// fileSizeSource is a need that is the model file's size: no projection of
+// the shape has run yet. Its rows are the unprojected states
+// (fits-by-estimate, estimate-does-not-fit).
+const fileSizeSource = "model file size, not projected yet"
 
 // zonesNeedNote names the two figures of a row whose plan figure (on the
 // count of the latest measurement) is not the one the fit was decided on.
 func zonesNeedNote(r scheduler.PlanReport, cp scheduler.CandidatePlan, kept bool) string {
 	plan := fmt.Sprintf("/api/plan shows %s MiB, the need on the count of devices its figure rests on (%s)", commas(r.NeedMiB), r.NeedBasis)
-	src := map[string]string{"measured for this shape": "measured", "derived": "derived", "estimate": "the file estimate"}[zonesSource(cp)]
+	src := map[string]string{"projected for this shape": "projected", "needs_mib": "needs_mib", fileSizeSource: "the model file's size", "estimate": "the file estimate"}[zonesSource(cp)]
 	if kept {
 		return fmt.Sprintf("%s; on the %s it would use, its need is %s MiB (%s): the figure the fit was decided on", plan, plural(cp.ZonesCount, "zone", "zones"), commas(cp.ZonesNeedMiB), src)
 	}
@@ -660,11 +664,11 @@ func (s *Server) buildStandardSet(ctx context.Context, file, asked string) (*sta
 		switch zs := row.ZonesNeedSource; {
 		case row.NeedSource == "unknown" || zs == "unknown":
 			row.State, row.Kept, row.Reason = stdNeedUnknown, false, r.Reason // "memory need unknown: ...": nothing was placed
-		case zs == "estimate" && row.Kept:
+		case (zs == "estimate" || zs == fileSizeSource) && row.Kept:
 			row.State = stdFitsEstimate
-		case zs == "estimate":
+		case zs == "estimate" || zs == fileSizeSource:
 			row.State = stdEstimateNoFit
-			row.Reason = "not measured: by the file estimate it does not fit even with nothing loaded" + on + says
+			row.Reason = "not projected: by the " + sourceWords[zs] + " it does not fit even with nothing loaded" + on + says
 		case row.Kept && zs == "derived":
 			row.State = stdFitsDerived
 		case row.Kept:
@@ -703,7 +707,7 @@ func (s *Server) buildStandardSet(ctx context.Context, file, asked string) (*sta
 				row.NeedNote = fmt.Sprintf("the fit uses %s MiB: the estimate with its 5%% margin", commas(f))
 			}
 		}
-		if row.NeedSource == "estimate" || row.ZonesNeedSource == "estimate" {
+		if row.NeedSource == fileSizeSource || row.ZonesNeedSource == fileSizeSource {
 			row.ShapeNote = shapeNote(known, ctxs[i])
 		}
 		if row.Kept && len(row.Zones) > 0 && len(row.Zones) >= cp.MayUse {

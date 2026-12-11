@@ -117,6 +117,12 @@ func toFront[T any](s []T, i int) []T {
 // gate: also run the reservation gate on the chosen placement (a real start;
 // a plan passes false, so it never moves the gate's mark).
 func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) hostChoice {
+	return c.fewerStages(p, pl, c.chooseHostAs(p, pl, gate), gate) // stages.go
+}
+
+// chooseHostAs is chooseHost on pl's own nodes: a placed node hosts, or a
+// node outside pl is added as the host, or the scheduler's machine hosts.
+func (c *schedCore) chooseHostAs(p *core.Profile, pl core.Placement, gate bool) hostChoice {
 	out := hostChoice{prof: p, pl: pl}
 	if !c.autoHost(p) {
 		return out
@@ -129,10 +135,9 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 		if c.serverOff() {
 			return refuse("server is off and cannot host: " + why)
 		}
+		// pl.Host stays "": the scheduler's machine runs its own host child;
+		// a host launch goes to a node's agent only (hostOf, hostPlacementError)
 		out.why = "hosted on " + c.serverName() + ": " + why
-		if id, ok := c.localNode(); ok {
-			out.pl.Host = id
-		}
 		return out
 	}
 	if len(pl.Nodes) == 0 {
@@ -144,6 +149,12 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 		}
 	}
 	cands, nots, why, inputErr := c.hostCands(p, pl)
+	if why == hostProjectionPending {
+		// the hosted placement is projected first (projectionWaits runs the
+		// pass the memory rows asked for); falling back to the server now
+		// would decide the host before its figures are known
+		return refuse(why)
+	}
 	if why != "" {
 		return server(why)
 	}
@@ -152,8 +163,8 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 	// gpuRoom is the tie-break; for shared-memory nodes room is the GPU room.
 	slices.SortStableFunc(cands, func(a, b hostCand) int {
 		switch {
-		case a.ramRoom > 0 || b.ramRoom > 0:
-			// at least one discrete-GPU candidate: RAM room primary
+		case a.ramRoom > 0 && b.ramRoom > 0: // both discrete-GPU; a mixed pair compares room
+			// both discrete-GPU: RAM room primary
 			ar, br := a.ramRoom, b.ramRoom
 			if ar == br {
 				return b.gpuRoom - a.gpuRoom
@@ -193,6 +204,11 @@ func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) ho
 	return out
 }
 
+// hostProjectionPending is hostCands' why when a node that can host has no
+// projection of the placement hosted on it yet, but one can be made: the
+// load waits for that pass instead of falling back to the server.
+const hostProjectionPending = "waiting for llama.cpp's projection of the placement hosted on a node"
+
 // hostCand is one placed node that can host p, with the placement it would
 // run on (the node first) and the hosted copy's room figures.
 type hostCand struct {
@@ -201,6 +217,7 @@ type hostCand struct {
 	id               core.NodeID
 	room, overhead   int
 	ramRoom, gpuRoom int // for sorting discrete-GPU hosts: RAM room first, GPU tie-break
+	share            int // the host's share of the model file (MiB): the layers its device runs
 }
 
 // hostCands evaluates every placed node of pl as a host candidate of p.
@@ -218,15 +235,6 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 				continue
 			}
 		}
-		if w, err := c.inputHostErr(p, pn.ID); err != nil {
-			// the model's input layer cannot be read: a shared-memory node is
-			// not chosen as its host, and the server-hosted fallback names it
-			nots = append(nots, fmt.Sprintf("%s cannot host (%s)", name, w))
-			if inputErr == nil {
-				inputErr = err
-			}
-			continue
-		}
 		q := pl
 		q.Nodes = toFront(pl.Nodes, i)
 		if len(pl.TensorSplit) == len(pl.Nodes) {
@@ -242,6 +250,9 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 		}
 		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
 		if !ok {
+			if c.projectionPending(hp, q) {
+				return nil, nil, hostProjectionPending, inputErr
+			}
 			return nil, nil, "the memory need is not known, so no node's room for the host can be checked", inputErr
 		}
 		r := rows[0]
@@ -258,16 +269,10 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 		// the row's room as before.
 		n, _ := c.node(pn.ID)
 		if !n.SharedMemory {
-			// For discrete-GPU nodes, also check system RAM if we can read
-			// the input layer (a HostInputSizer is present).  When no sizer,
-			// fall back to the GPU-based room the row already reports.
-			if s, ok := c.needs.(HostInputSizer); ok {
-				in, err := s.HostInputMiB(p)
-				if err != nil {
-					c.noteInputErr(p, err)
-					nots = append(nots, fmt.Sprintf("%s cannot host (input layer unreadable: %v)", name, err))
-					continue
-				}
+			// For discrete-GPU nodes, also check system RAM against the
+			// projected host buffers. Without a projection the reservation
+			// gate waits for one.
+			if in, ok := c.hostRAMNeed(hp, q); ok {
 				memAvailable := n.MemAvailableMiB
 				if n.MemAvailableAvgKnown {
 					memAvailable = n.MemAvailableAvgMiB
@@ -279,13 +284,12 @@ func (c *schedCore) hostCands(p *core.Profile, pl core.Placement) (cands []hostC
 				ramNeed := in + hostReserveMiB
 				ramRoom := memAvailable - ramNeed
 				if ramRoom < 0 {
-					nots = append(nots, fmt.Sprintf("%s has %d MiB RAM free, needs %d MiB (input layer %d + %d reserve)", name, memAvailable, ramNeed, in, hostReserveMiB))
+					nots = append(nots, fmt.Sprintf("%s has %d MiB RAM free, needs %d MiB (projected host buffers %d + %d reserve)", name, memAvailable, ramNeed, in, hostReserveMiB))
 					continue
 				}
 				cands = append(cands, hostCand{pl: q, prof: hp, id: pn.ID, room: ramRoom, overhead: r.HostOverheadMiB, ramRoom: ramRoom, gpuRoom: r.FreeNowMiB})
 				continue
 			}
-			// No sizer: fall through to GPU room.
 		}
 		cands = append(cands, hostCand{pl: q, prof: hp, id: pn.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
 	}
@@ -301,7 +305,7 @@ func (c *schedCore) extraHosts(p *core.Profile, pl core.Placement, nots []string
 	for _, pn := range pl.Nodes {
 		placed[pn.ID] = true
 	}
-	extraCands, reasons := c.extraHostCands(p, pl, placed, nots, gate)
+	extraCands, reasons, _ := c.extraHostCands(p, pl, placed, nots, gate)
 	if extraCands == nil {
 		return nil, reasons
 	}
@@ -309,7 +313,7 @@ func (c *schedCore) extraHosts(p *core.Profile, pl core.Placement, nots []string
 	// nodes use room as before.
 	slices.SortStableFunc(extraCands, func(a, b hostCand) int {
 		switch {
-		case a.ramRoom > 0 || b.ramRoom > 0:
+		case a.ramRoom > 0 && b.ramRoom > 0: // both discrete-GPU; a mixed pair compares room
 			ar, br := a.ramRoom, b.ramRoom
 			if ar == br {
 				return b.gpuRoom - a.gpuRoom
@@ -322,10 +326,13 @@ func (c *schedCore) extraHosts(p *core.Profile, pl core.Placement, nots []string
 	return &extraCands[0], reasons
 }
 
-// extraHostCands returns the best candidate from online idle nodes outside
-// placement and its reasons. reasons includes nots (why placed nodes failed).
+// extraHostCands returns the host candidates among online idle nodes
+// outside the placement and its reasons; reasons includes nots (why placed
+// nodes failed). pending are the nodes whose hosted layout waits for its
+// projection, by projection key (its reason says so too).
 func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
-	placed map[core.NodeID]bool, nots []string, gate bool) ([]hostCand, []string) {
+	placed map[core.NodeID]bool, nots []string, gate bool) ([]hostCand, []string, map[core.NodeID]string) {
+	var pending map[core.NodeID]string
 	var cands []hostCand
 	var reasons []string
 	// Copy placed-node reasons so the refusal lists everything.
@@ -356,15 +363,25 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 			reasons = append(reasons, fmt.Sprintf("%s is busy with another instance", c.nodeName(n.ID)))
 			continue
 		}
+		// Idle is not free: a node settling after its last unload, claimed by
+		// a waiting entry or running a projection pass takes no load
+		// (startInstance refuses it).
+		if ns := c.nodes[n.ID]; ns != nil && (ns.settle != setNone || ns.claim != "" || ns.projecting != 0) {
+			why := "projecting"
+			switch {
+			case ns.settle != setNone:
+				why = ns.settle.String()
+			case ns.claim != "":
+				why = "claimed by " + ns.claim
+			}
+			reasons = append(reasons, fmt.Sprintf("%s is not free (%s)", c.nodeName(n.ID), why))
+			continue
+		}
 		if g, ok := c.view.(HostGate); ok {
 			if ok, why := g.CanHost(n.ID); !ok {
 				reasons = append(reasons, fmt.Sprintf("%s cannot host (%s)", c.nodeName(n.ID), why))
 				continue
 			}
-		}
-		if w, err := c.inputHostErr(p, n.ID); err != nil {
-			reasons = append(reasons, fmt.Sprintf("%s cannot host (%s)", c.nodeName(n.ID), w))
-			continue
 		}
 		// A profile's forced split has no weight for an added node: no
 		// extra host then. A split from the budgets is worked out again.
@@ -393,10 +410,47 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 		// the host's weight is its budget less this (instance.hostReserved),
 		// so its layers and the host process fit together
 		q.HostReserveMiB = c.hostOverhead(hp, q, n.ID) + c.outputLayerOn(hp, q, n.ID) // deviceorder.go
+		// waits: q's projection is pending and a pass can run for it now
+		// (else deciding without it beats waiting for nodes that may stay
+		// busy); the host is then noted as waiting for it
+		waits := func(q core.Placement) bool {
+			key, ok := c.pendingKey(hp, q)
+			if !ok {
+				return false
+			}
+			if _, _, can := c.passStandIn(q); !can {
+				return false
+			}
+			if pending == nil {
+				pending = map[core.NodeID]string{}
+			}
+			pending[n.ID] = key
+			reasons = append(reasons, fmt.Sprintf("%s: waiting for llama.cpp's projection of the layout it hosts", c.nodeName(n.ID)))
+			return true
+		}
 		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
 		if !ok {
-			reasons = append(reasons, fmt.Sprintf("%s: need unknown, cannot check room", c.nodeName(n.ID)))
+			switch {
+			case waits(q):
+			case c.projectionPending(hp, q):
+				reasons = append(reasons, fmt.Sprintf("%s: no free nodes to project the layout it hosts", c.nodeName(n.ID)))
+			default:
+				reasons = append(reasons, fmt.Sprintf("%s: need unknown, cannot check room", c.nodeName(n.ID)))
+			}
 			continue
+		}
+		// the split from budgets leaves the devices unequal room: the split
+		// with equal room after all charges (splitbalance.go), once projected
+		if w, ok := c.balancedSplit(hp, q, rows); ok {
+			qb := q
+			qb.TensorSplit = w
+			if rb, ok := c.memoryRows(hp, qb, map[string]bool{p.Name: true}); ok {
+				if minRemains(rb) > minRemains(rows) {
+					q, rows = qb, rb
+				}
+			} else if waits(qb) {
+				continue
+			}
 		}
 		r := rows[0]
 		if r.RemainsMiB < 0 {
@@ -413,17 +467,10 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 				continue
 			}
 		}
-		// Discrete-GPU hosts also need system RAM for the input layer and
-		// host reserve (checkpoints/prompt cache).  When no sizer, fall
-		// back to the GPU-based room the row reports.
+		// Discrete-GPU hosts also need system RAM for the projected host
+		// buffers and the host reserve (checkpoints/prompt cache).
 		if !node.SharedMemory {
-			if s, ok := c.needs.(HostInputSizer); ok {
-				in, err := s.HostInputMiB(p)
-				if err != nil {
-					c.noteInputErr(p, err)
-					reasons = append(reasons, fmt.Sprintf("%s cannot host (input layer unreadable: %v)", c.nodeName(n.ID), err))
-					continue
-				}
+			if in, ok := c.hostRAMNeed(hp, q); ok {
 				memAvailable := node.MemAvailableMiB
 				if node.MemAvailableAvgKnown {
 					memAvailable = node.MemAvailableAvgMiB
@@ -435,16 +482,16 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 				ramNeed := in + hostReserveMiB
 				ramRoom := memAvailable - ramNeed
 				if ramRoom < 0 {
-					reasons = append(reasons, fmt.Sprintf("%s has %d MiB RAM free, needs %d MiB (input layer %d + %d reserve)", c.nodeName(n.ID), memAvailable, ramNeed, in, hostReserveMiB))
+					reasons = append(reasons, fmt.Sprintf("%s has %d MiB RAM free, needs %d MiB (projected host buffers %d + %d reserve)", c.nodeName(n.ID), memAvailable, ramNeed, in, hostReserveMiB))
 					continue
 				}
-				cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: ramRoom, overhead: r.HostOverheadMiB, ramRoom: ramRoom, gpuRoom: r.FreeNowMiB})
+				cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: ramRoom, overhead: r.HostOverheadMiB, ramRoom: ramRoom, gpuRoom: r.FreeNowMiB, share: r.WeightsMiB})
 				continue
 			}
 		}
-		cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
+		cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB, share: r.WeightsMiB})
 	}
-	return cands, reasons
+	return cands, reasons, pending
 }
 
 // isIdle reports whether node id has no running instance.
@@ -479,27 +526,20 @@ func (c *schedCore) hostChoiceWhy(ch hostChoice) string {
 	return ch.why + " (input layer unreadable: " + ch.inputErr.Error() + ")"
 }
 
-// inputHostErr is why node id cannot host p because its input layer could
-// not be read, or "", nil when the question does not apply (no sizer, a
-// discrete-GPU node) or the layer is readable. The figure decides whether a
-// shared-memory node can host; a read that fails leaves no figure, and no
-// figure must not read as a free input layer (hostinput.go, the C2 canary).
-func (c *schedCore) inputHostErr(p *core.Profile, id core.NodeID) (string, error) {
-	n, ok := c.raw[id]
-	if !ok || !n.SharedMemory {
-		return "", nil
+// hostRAMNeed is what the host process of p hosted as pl takes in system
+// RAM on a discrete-GPU host: llama.cpp's projected Host line (the lazily
+// read tensors charged host_lazy_resident_mib) and host_overhead_mib. ok is
+// false when there is no projection of pl yet (reserveGate waits for it).
+func (c *schedCore) hostRAMNeed(p *core.Profile, pl core.Placement) (int, bool) {
+	info, err := c.need(p)
+	if err != nil {
+		return 0, false
 	}
-	s, ok := c.needs.(HostInputSizer)
-	if !ok {
-		return "", nil
+	row, _, why := c.projectionFor(p, pl, info.FileBytes)
+	if row == nil || why != "" {
+		return 0, false
 	}
-	// The failure is logged once per model path however many nodes and plans
-	// ask (noteInputErr dedupes it).
-	if _, err := s.HostInputMiB(p); err != nil {
-		c.noteInputErr(p, err)
-		return fmt.Sprintf("input layer unreadable: %v", err), err
-	}
-	return "", nil
+	return c.projectedHostMiB(p, row.Doc) + c.hostExtraOn(hostOf(p, pl)), true
 }
 
 // asked is the profile the load of in was asked for: the configured, scoped

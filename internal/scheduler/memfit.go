@@ -80,117 +80,53 @@ type learnedNeed struct {
 	runHigh, floor int
 }
 
-// fractionTolerance is how far a node's split fraction may differ from the
-// learned one for the per-node figure to count as the same split.
-const fractionTolerance = 0.01
-
-// shareFor is the learned MiB for node id when pl (with split fractions
-// fracs) is the node set and split the measurement was taken with.
-func (l *learnedNeed) shareFor(pl core.Placement, fracs []float64, id core.NodeID) (int, bool) {
-	if l == nil || len(l.Nodes) == 0 || len(l.Nodes) != len(pl.Nodes) || len(fracs) != len(pl.Nodes) {
-		return 0, false
-	}
-	got := 0
-	found := false
-	for i, pn := range pl.Nodes {
-		var m *learnedNode
-		for j := range l.Nodes {
-			if l.Nodes[j].ID == pn.ID {
-				m = &l.Nodes[j]
-			}
-		}
-		if m == nil || math.Abs(m.Fraction-fracs[i]) > fractionTolerance {
-			return 0, false
-		}
-		if pn.ID == id {
-			got, found = m.MiB, true
-		}
-	}
-	return got, found
-}
-
-// learnedShares is the per-node figures measured on pl's node set and split
-// (fracs) for p's shape, for a need of need MiB on that many devices. It is
-// nil when there are none, or when the measurement is not trusted (a
-// restored figure of another llama build says nothing per node). When they
-// add up to less than need (the need comes from another row: a smaller
-// count scaled up, or a higher total) they are scaled up to it, the
-// measured skew kept. It is the one source of stored per-node figures:
-// expect_mib and the cache prediction (expectShares), the forced check
-// (sharedShortfalls) and the reserved figures (reservedShares); fourth
-// review, FS1.
-func (c *schedCore) learnedShares(p *core.Profile, pl core.Placement, fracs []float64, need int) []int {
-	l := c.planLearnedAt(p, len(pl.Nodes))
-	if l == nil || !c.trusted(l) || len(pl.Nodes) == 0 || l.deviceOrder != c.deviceOrderOf(p, pl) {
-		return nil
-	}
-	out := make([]int, len(pl.Nodes))
-	sum := 0
-	for i, pn := range pl.Nodes {
-		m, ok := l.shareFor(pl, fracs, pn.ID)
-		if !ok {
-			return nil
-		}
-		out[i], sum = m, sum+m
-	}
-	if sum > 0 && sum < need {
-		for i, m := range out {
-			out[i] = int(math.Ceil(float64(m)*float64(need)/float64(sum) - 1e-6))
-		}
-	}
-	return out
-}
-
-// effectiveNeed applies the estimate margin and the learned measurement to a
-// provider's need.
-//
-//   - needs_mib (measured by the operator) is used as is;
-//   - an estimate is raised by defaults.estimate_margin;
-//   - a measurement learned this run, or restored at start, replaces an
-//     estimate, and replaces a configured needs_mib only when it is higher (a
-//     learned figure never lowers a configured one).
+// effectiveNeed is the need every placement decision sizes with: a
+// command profile's needs_mib; for a llama profile the largest total of a
+// projection of its shape (any node kinds and llama build: it only sizes),
+// else the model file's size. The fit itself is decided per node on the
+// placement's own projection (reserve.go reservedShares).
 func (c *schedCore) effectiveNeed(p *core.Profile, base NeedInfo) NeedInfo {
 	info := base
 	info.BaseMiB = base.Need.MiB
-	if base.Need.Measured {
+	if p.Kind != core.KindLlama {
 		info.Source = NeedConfigured
-	} else {
-		info.Need = placer.EstimatedMargin(base.Need.MiB, permille(c.cfg.Defaults.EstimateMargin))
-		info.Source = NeedEstimated
+		return info
 	}
-	return c.withLearned(p, info, base) // needcount.go: by device count
+	if info.Source == "" {
+		info.Source = NeedFileSize
+	}
+	if tot, at := c.projectedTotal(shapeOf(p)); tot > 0 {
+		info.Need, info.Source, info.MeasuredAt = placer.Measured(tot), NeedProjected, at
+	}
+	return info
+}
+
+// projectedTotal is the largest sum of device buffers (model + context +
+// compute) over shape's projections, and when that one was taken.
+func (c *schedCore) projectedTotal(shape string) (int, time.Time) {
+	best, at := 0, time.Time{}
+	for _, r := range c.proj.rows {
+		if r.Shape != shape {
+			continue
+		}
+		sum := 0
+		for i, d := range r.Doc.Devices {
+			if l, ok := selfChecked(r, i); ok { // a load's log disagreed (selfcheck.go)
+				d.ProjectionFigures = l
+			}
+			sum += d.ModelMiB + d.ContextMiB + d.ComputeMiB
+		}
+		if sum > best {
+			best, at = sum, r.Doc.MeasuredAt
+		}
+	}
+	return best, at
 }
 
 // needBasis is the plain-words basis of a need for messages and plans.
 func (c *schedCore) needBasis(info NeedInfo) string {
-	if info.FromServer && (info.Source == NeedLearned || info.Source == NeedRestored) {
-		info.FromServer = false
-		return c.needBasis(info) + fmt.Sprintf("; hosted on the scheduler's machine (no measurement hosted on a node yet), plus %d MiB host overhead on the host node",
-			max(c.cfg.Defaults.HostOverheadMiB, 0))
-	}
-	switch info.Source {
-	case NeedDerived:
-		if info.derive != nil {
-			return c.derivedWords(info)
-		}
-	case NeedOwnSlope:
-		if info.Slope != nil {
-			return c.slopeWords(info)
-		}
-	case NeedEstimated:
-		return fmt.Sprintf("estimated, +%s%% margin; the estimate is %d MiB",
-			strconv.FormatFloat(c.cfg.Defaults.EstimateMargin*100, 'f', -1, 64), info.BaseMiB)
-	case NeedLearned:
-		if info.BaseMiB > 0 {
-			return fmt.Sprintf("%s; %d MiB before", NeedLearned, info.BaseMiB) + info.countWords()
-		}
-		return string(info.Source) + info.countWords()
-	case NeedRestored:
-		s := fmt.Sprintf("measured on %s, restored at start", dateOf(info.MeasuredAt))
-		if info.BaseMiB > 0 {
-			s += fmt.Sprintf("; %d MiB before", info.BaseMiB)
-		}
-		return s + info.countWords()
+	if info.Source == NeedProjected && !info.MeasuredAt.IsZero() {
+		return fmt.Sprintf("%s on %s", NeedProjected, dateOf(info.MeasuredAt))
 	}
 	return string(info.Source)
 }
@@ -206,6 +142,17 @@ func dateOf(t time.Time) string {
 // loadByNode is what load reports on each node of in's placement (device
 // order), and whether the node had a device in the report.
 func (c *schedCore) loadByNode(in *inst, load instance.LoadStats) ([]float64, []bool) {
+	parts, seen := c.loadPartsByNode(in, load)
+	mib := make([]float64, len(parts))
+	for i, d := range parts {
+		mib[i] = d.TotalMiB()
+	}
+	return mib, seen
+}
+
+// loadPartsByNode is loadByNode by buffer kind: the model, KV and compute
+// buffers the load log put on each node of in's placement.
+func (c *schedCore) loadPartsByNode(in *inst, load instance.LoadStats) ([]instance.DeviceMem, []bool) {
 	byKey := map[string]int{}
 	for i, pn := range in.placement.Nodes {
 		switch {
@@ -217,8 +164,8 @@ func (c *schedCore) loadByNode(in *inst, load instance.LoadStats) ([]float64, []
 			byKey[pn.Addr] = i
 		}
 	}
-	mib := make([]float64, len(in.placement.Nodes))
-	seen := make([]bool, len(mib))
+	parts := make([]instance.DeviceMem, len(in.placement.Nodes))
+	seen := make([]bool, len(parts))
 	for _, d := range load.Devices {
 		if d.Host {
 			continue
@@ -233,11 +180,13 @@ func (c *schedCore) loadByNode(in *inst, load instance.LoadStats) ([]float64, []
 			}
 		}
 		if i, ok := byKey[key]; ok {
-			mib[i] += d.TotalMiB()
+			parts[i].ModelMiB += d.ModelMiB
+			parts[i].KVMiB += d.KVMiB
+			parts[i].ComputeMiB += d.ComputeMiB
 			seen[i] = true
 		}
 	}
-	return mib, seen
+	return parts, seen
 }
 
 // reportedOn is what in's own load log reported on node id (MiB, rounded
@@ -450,88 +399,13 @@ func (s nodeShort) text() string {
 	return fmt.Sprintf("node %s: expected share %d MiB (%s) but usable %d MiB (%s)", s.label, s.share, s.fitText, s.usable, s.how)
 }
 
-// sharedShortfalls checks, for a placement of two or more nodes, every
-// shared-memory node's expected share against its own usable memory:
-//
-//	share = need x fraction x (1 + split_skew_margin) + device cost
-//
-// the device cost (deviceCostOn) being what every device holds beyond its share
-// of an estimated need, as in the placer's rule; 0 for a measured need.
-// where fraction is the node's share of the split the child gets
-// (instance.SplitFractions). A node whose share was measured by a load this
-// run with the same node set and split uses that figure and no margin. A
-// single-node placement takes no margin and is not checked here.
-//
-// With empty the usable figure is the one with nothing of ours loaded on the
-// node (fitUsable); ok is false when that cannot be told.
-func (c *schedCore) sharedShortfalls(p *core.Profile, info NeedInfo, pl core.Placement, empty bool) (out []nodeShort, ok bool) {
-	if c.newRules() {
-		return c.reservedShortfalls(p, pl, empty)
-	}
-	if len(pl.Nodes) < 2 {
-		return nil, true
-	}
-	fracs := instance.SplitFractions(*p, pl)
-	if len(fracs) != len(pl.Nodes) {
-		return nil, true
-	}
-	skew := c.cfg.Defaults.SplitSkewMargin
-	need := info.Need.WithMargin()
-	devs := make([]int, len(pl.Nodes)) // deviceoverhead.go: each node's own per-device cost
-	for i, pn := range pl.Nodes {
-		devs[i] = c.deviceCostOn(p, info, pn.ID, len(pl.Nodes))
-	}
-	learned := c.learnedShares(p, pl, fracs, need)
-	var proj []projShare
-	var projRow *projRow
-	if learned == nil {
-		proj, projRow = c.projectedShares(p, pl, info, need, info.Need.Measured) // projshares.go
-	}
-	for i, pn := range pl.Nodes {
-		n, ok := c.node(pn.ID)
-		if !ok || !n.SharedMemory {
-			continue
-		}
-		usable, how, ok := c.fitUsable(pn.ID, n, empty)
-		if !ok {
-			return nil, false
-		}
-		var share int
-		var fit string
-		if learned != nil {
-			l := c.planLearnedAt(p, len(pl.Nodes))
-			share, fit = learned[i], "measured this run for this node set and split"
-			if l.restored {
-				fit = fmt.Sprintf("measured on %s for this node set and split", dateOf(l.at))
-			}
-			if m, _ := l.shareFor(pl, fracs, pn.ID); share > m {
-				fit += fmt.Sprintf(", %d MiB raised to the need on %d devices", m, len(pl.Nodes))
-			}
-		}
-		if fit == "" && proj != nil {
-			// the skew is what the projection knows: no split skew margin
-			share, fit = proj[i].share, c.projectedText(projRow, proj[i])+"; no split margin"
-		}
-		if fit == "" {
-			share = int(math.Ceil(float64(need)*fracs[i]*(1+skew)-1e-6)) + devs[i]
-			fit = fmt.Sprintf("need %d MiB x %s%% of the split x %s skew margin",
-				need, strconv.FormatFloat(math.Round(fracs[i]*1000)/10, 'f', -1, 64), strconv.FormatFloat(1+skew, 'f', -1, 64))
-			if devs[i] > 0 {
-				fit += fmt.Sprintf(" + %d MiB per device", devs[i])
-			}
-			if o := c.outputLayerOn(p, pl, pn.ID); o > 0 { // deviceorder.go
-				share += o
-				fit += outputText(o)
-			}
-		}
-		if share > usable {
-			out = append(out, nodeShort{label: nodeLabel(pn.ID, n), share: share, usable: usable, fitText: fit, how: how, empty: empty})
-		}
-	}
-	return out, true
+// sharedShortfalls is every node of pl whose reserved figure (reserve.go,
+// the projection) is above what it has; ok is false when that cannot be
+// told. With empty the usable figure is the one with nothing of ours
+// loaded on the node.
+func (c *schedCore) sharedShortfalls(p *core.Profile, _ NeedInfo, pl core.Placement, empty bool) (out []nodeShort, ok bool) {
+	return c.reservedShortfalls(p, pl, empty)
 }
-
-// ---- memory watch during a load ----
 
 // memoryFloorHit is the first shared-memory node of a loading instance whose
 // fleet-reported available memory is below defaults.load_memory_floor_mib.
@@ -588,4 +462,40 @@ func (c *schedCore) cancelLowMemoryLoad(in *inst, label string, avail int) {
 	c.hist[len(c.hist)-1].Nodes = []string{label}
 	msg := fmt.Sprintf("load cancelled: %s ran low on memory during the load (available %d MiB, floor %d MiB)", label, avail, floor)
 	c.failLoadMode(in, msg, nil, false, stopKill)
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// fractionTolerance is how far a node's split fraction may differ from the
+// learned one for the per-node figure to count as the same split.
+const fractionTolerance = 0.01
+
+// shareFor is the learned MiB for node id when pl (with split fractions
+// fracs) is the node set and split the measurement was taken with.
+func (l *learnedNeed) shareFor(pl core.Placement, fracs []float64, id core.NodeID) (int, bool) {
+	if l == nil || len(l.Nodes) == 0 || len(l.Nodes) != len(pl.Nodes) || len(fracs) != len(pl.Nodes) {
+		return 0, false
+	}
+	got := 0
+	found := false
+	for i, pn := range pl.Nodes {
+		var m *learnedNode
+		for j := range l.Nodes {
+			if l.Nodes[j].ID == pn.ID {
+				m = &l.Nodes[j]
+			}
+		}
+		if m == nil || math.Abs(m.Fraction-fracs[i]) > fractionTolerance {
+			return 0, false
+		}
+		if pn.ID == id {
+			got, found = m.MiB, true
+		}
+	}
+	return got, found
 }

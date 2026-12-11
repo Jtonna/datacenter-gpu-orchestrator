@@ -81,8 +81,16 @@ func (c *schedCore) evalEntry(e *entry) {
 				c.checkTimeout(e)
 				return
 			}
+			if why := c.projectionRefused(p); why != "" {
+				c.answerEntry(e, err503(ReasonNoProjection, why, queueRetryAfter))
+				return
+			}
 			if err := c.forcedNeverFits(p); err != nil {
 				c.refuseNeverFits(p, err, "queue")
+				c.answerEntry(e, err)
+				return
+			}
+			if err := c.projectedNeverFits(p); err != nil { // request.go
 				c.answerEntry(e, err)
 				return
 			}
@@ -442,6 +450,17 @@ func (c *schedCore) startOnClaim(e *entry) bool {
 	gate := ""
 	if err == nil {
 		gate = c.reserveGate(e.prof, pl, nil)
+	}
+	if c.passOf(e.prof.Name) != nil {
+		return true // the claimed nodes' projection runs; decided on its outcome
+	}
+	if err == nil && gate != "" && c.projectionPending(e.prof, pl) {
+		// the nodes were claimed (and their victims stopped) before any
+		// projection of this placement: project it there now, keeping the claim
+		if in, why := c.projectionWanted(e.prof, pl); why == "" {
+			c.startPass(e.prof, pl, in)
+			return true
+		}
 	}
 	// The victims' release makes the claimed nodes just released: their
 	// figures may still show the victims. Keep the claim and decide on the

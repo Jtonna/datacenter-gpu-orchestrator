@@ -48,14 +48,6 @@ type Options struct {
 	// measurement.
 	NeedStore NeedStore
 	Release   string
-	// HostReadings returns the history's learnedNeed events; the host
-	// overheads copied from the release before device counts read their
-	// readings from it once (hostoverhead.go). nil: none.
-	HostReadings HostReadingEvents
-	// DeviceHistory answers event-history queries: the stored per-device
-	// rows whose load was a cached reload are found with it and dropped
-	// once at start (deviceoverhead.go). nil: none.
-	DeviceHistory DeviceHistory
 	// LlamaBuild is the llama.cpp commit the loads run on (the host
 	// program's); stored with each measurement, and a restored measurement
 	// of another build is not trusted (needcount.go). "" when not known.
@@ -93,6 +85,9 @@ type Options struct {
 	// Projector runs llama-fit-params for a projection pass (projpass.go);
 	// default ExecProjector.
 	Projector Projector
+	// ProbeDial checks that a probe's rpc address takes a connection from
+	// here before the tool runs (projpass.go); default a TCP connect.
+	ProbeDial func(ctx context.Context, addr string) error
 }
 
 // Scheduler is the scheduler core plus the one goroutine (Run) that owns
@@ -203,8 +198,6 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	s.core.buildRelease = o.Release
 	s.core.proj.bin, s.core.proj.build, s.core.proj.toolErr = o.FitParamsBin, o.FitParamsBuild, o.FitParamsErr
 	s.core.llamaBuild, s.core.releaseBuild = o.LlamaBuild, o.ReleaseBuild
-	s.core.hostEventsFn = o.HostReadings
-	s.core.devEventsFn = o.DeviceHistory
 	if o.NeedStore != nil {
 		// Read before Run, so the first request is planned with them.
 		s.core.restoreNeeds(o.NeedStore)
@@ -231,7 +224,6 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	}
 	s.startBuildReads()  // builds.go
 	s.startLocalMemory() // hostbudget.go
-	s.warmHeaders()      // derive.go
 	var stopTimer func() bool
 	var timerAt time.Time
 	ctxDone := ctx.Done()
@@ -950,11 +942,7 @@ func (s *Scheduler) LearnedRows(ctx context.Context) ([]LearnedRow, error) {
 func (s *Scheduler) Needs(ctx context.Context) (NeedsDoc, error) {
 	return askRead(s, ctx, "needs", func(c *schedCore) NeedsDoc {
 		return NeedsDoc{HostBuild: c.llamaBuild, Release: c.buildRelease, ServedBuild: c.servedBuild, Rows: c.learnedRows(),
-			DerivePairs: c.derivePairs(nil), DeriveToleranceMiB: deriveToleranceMiB,
-			HostOverheads: c.hostOverheadRows(), HostOverheadSettingMiB: max(c.cfg.Defaults.HostOverheadMiB, 0),
-			HostOverheadSettingOnly: c.cfg.Defaults.HostOverheadSettingOnly,
-			DeviceOverheads:         c.deviceOverheadRows(), DeviceOverheadSettingMiB: max(c.cfg.Defaults.DeviceOverheadMiB, 0),
-			DeviceOverheadSettingOnly: c.cfg.Defaults.DeviceOverheadSettingOnly, Projection: c.needsProjection()}
+			Projection: c.needsProjection()}
 	})
 }
 

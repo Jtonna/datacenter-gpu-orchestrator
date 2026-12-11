@@ -78,6 +78,11 @@ type options struct {
 	// layer 0 MiB) instead of junk bytes: a console host needs a readable
 	// input layer (scheduler/hostinput.go).
 	ggufModels bool
+	// fit writes a fakellama projection sidecar "<model>.fit" per model file
+	// name (say "context=16000"): its llama-fit-params figures for that model
+	// (testutil/fakellama/fitprint.go). needs_mib no longer sizes a llama
+	// profile; the projection does.
+	fit map[string]string
 }
 
 // cluster is a running llm-scheduler with its fakes.
@@ -115,6 +120,11 @@ func startCluster(t *testing.T, o options) *cluster {
 			t.Fatal(err)
 		}
 	}
+	for name, spec := range o.fit {
+		if err := os.WriteFile(filepath.Join(models, name+".fit"), []byte(spec), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	fl := fakefleet.New(t)
 	fl.SetMembers(o.members...)
 	fleetURL := fl.URL()
@@ -132,6 +142,11 @@ func startCluster(t *testing.T, o options) *cluster {
 	defaults := o.defaults
 	if !strings.Contains(defaults, "membership:") {
 		defaults = "  membership: fleet\n" + defaults
+	}
+	// Every llama placement is projected by llama-fit-params; fakellama
+	// stands in for it (its default lines hold the model file's size).
+	if !strings.Contains(defaults, "fit_params_bin:") {
+		defaults += "  fit_params_bin: \"" + slash(fake) + "\"\n"
 	}
 	cfg := fmt.Sprintf(`listen: "127.0.0.1:%d"
 fleet: {url: "%s", local_node: host-1, stale_after: 60s}
@@ -318,8 +333,21 @@ type startEntry struct {
 }
 
 // starts returns the fakellama start log: one entry per list-devices probe
-// or served child.
+// or served child. Projection runs (mode "fit-print", llama-fit-params run by
+// the scheduler before a llama load) are left out; allStarts keeps them.
 func (c *cluster) starts() []startEntry {
+	var out []startEntry
+	for _, s := range c.allStarts() {
+		if s.Mode != "fit-print" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// allStarts returns every entry of the fakellama start log, projection runs
+// included.
+func (c *cluster) allStarts() []startEntry {
 	f, err := os.Open(c.startLog)
 	if err != nil {
 		return nil
@@ -339,7 +367,7 @@ func (c *cluster) starts() []startEntry {
 
 func (c *cluster) countStarts(mode string) int {
 	n := 0
-	for _, s := range c.starts() {
+	for _, s := range c.allStarts() {
 		if s.Mode == mode {
 			n++
 		}

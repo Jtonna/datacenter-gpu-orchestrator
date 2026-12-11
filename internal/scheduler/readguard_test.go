@@ -25,7 +25,7 @@ func TestReadQueryPanicIsRecovered(t *testing.T) {
 		if boom.Load() && p.Name == "boom" {
 			panic("integer divide by zero (test)")
 		}
-		return NeedInfo{Need: placer.Measured(p.NeedsMiB)}, nil
+		return NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 30}, nil
 	})
 	if err := f.s.query(ctxT(t), func(c *schedCore) { c.needs = panicky }); err != nil { // on the core goroutine
 		t.Fatal(err)

@@ -214,6 +214,7 @@ func TestAutoHostForced_MixedNodeKinds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := forcedAutoHarness(t, []string{"pc", "a"}, []int{1, 1}, func(p *core.Profile) { p.NeedsMiB = 8000 })
 			pc := laptop("pc", tt.pcFree)
+			pc.MemAvailableMiB = tt.pcFree // a discrete-GPU host is ranked by its system RAM, which must be known
 			h.view.set(pc, ps5("a", 2, tt.aFree))
 			h.viewChanged()
 			r := h.c.dryPlan("m")
@@ -221,8 +222,10 @@ func TestAutoHostForced_MixedNodeKinds(t *testing.T) {
 				t.Fatalf("plan %+v", r)
 			}
 			for _, row := range r.Memory.Nodes {
+				// host_overhead_mib is in the host's device memory on a console
+				// (shared memory); a discrete GPU's host takes it in system RAM
 				want := 0
-				if row.ID == tt.want {
+				if row.ID == tt.want && row.Shared {
 					want = h.cfg.Defaults.HostOverheadMiB
 				}
 				if row.HostOverheadMiB != want {
@@ -235,7 +238,11 @@ func TestAutoHostForced_MixedNodeKinds(t *testing.T) {
 				t.Fatalf("%+v", in)
 			}
 			rs, _ := h.c.reservedShares(in.prof, in.placement)
-			if rs == nil || rs[0].Host != h.cfg.Defaults.HostOverheadMiB || rs[1].Host != 0 {
+			wantHost := h.cfg.Defaults.HostOverheadMiB
+			if tt.want == "pc" {
+				wantHost = 0
+			}
+			if rs == nil || rs[0].Host != wantHost || rs[1].Host != 0 {
 				t.Fatalf("reservation %+v", rs)
 			}
 			if in.hostTarget.Node != tt.want || in.hostTarget.ExpectMiB <= 0 {

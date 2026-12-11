@@ -95,7 +95,10 @@ func startScheduler(t *testing.T, agentPort, workerPort int) string {
 	sched, err := scheduler.New(cfg, scheduler.Options{View: pl, Workers: pl, LoadGate: pl.LoadGate, Prober: noProber{}, Launcher: noLauncher{},
 		Needs: scheduler.NeedFunc(func(p *core.Profile) (scheduler.NeedInfo, error) {
 			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 20}, nil
-		}), Logger: log, Release: agentproto.Release})
+		}), Logger: log, Release: agentproto.Release,
+		// the host program's build and llama-fit-params as the start check
+		// would find them: plans never run it
+		LlamaBuild: "a01665d30", FitParamsBin: "llama-fit-params", FitParamsBuild: "a01665d30"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,6 +262,47 @@ func TestAcceptLaunches(t *testing.T) {
 			t.Fatalf("the fake worker did not become ready in 60 s (launch l1 state %q, port %d): the agent dials its worker port before it marks the launch ready", last.State, last.Port)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// --accept-launches with the probe capability: a probe is taken while the
+// node's launch runs, on the probe port.
+func TestAcceptLaunchesTakesAProbe(t *testing.T) {
+	agentPort, workerPort, probePort := freeLoopbackPort(t), freeLoopbackPort(t), freeLoopbackPort(t)
+	base := startScheduler(t, agentPort, workerPort)
+	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "ps5-a", Capabilities: &[]string{agentproto.CapProbe}}}
+	fillDefaults(&nodes[0])
+	assignAddrs(nodes, "127.0.0.2")
+	f, err := Start(context.Background(), Options{Scheduler: base, Release: "auto", AgentPort: agentPort, WorkerPort: workerPort,
+		ProbePort: probePort, AcceptLaunches: true, Heartbeat: 100 * time.Millisecond}, nodes, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(f.Close)
+	at := "http://" + net.JoinHostPort("127.0.0.2", strconv.Itoa(agentPort))
+	for _, path := range []string{agentproto.PathLaunch, agentproto.PathProbe} {
+		resp, err := http.Post(at+path, "application/json",
+			strings.NewReader(`{"launch_id":"l-`+path[1:]+`","role":"worker","lease_ttl_s":30,"worker":{"model_dir":false,"extra_args":[]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("%s: %d", path, resp.StatusCode)
+		}
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	for f.Agents[0].ProbeState().State != agentproto.StateReady {
+		if time.Now().After(deadline) {
+			t.Fatalf("the probe did not become ready: %+v", f.Agents[0].ProbeState())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if st := f.Agents[0].ProbeState(); st.Port != probePort || st.LaunchID != "l-probe" {
+		t.Fatalf("probe %+v", st)
+	}
+	if st := f.Agents[0].LaunchState(); st.LaunchID != "l-launch" || st.State == agentproto.StateExited {
+		t.Fatalf("launch %+v", st)
 	}
 }
 

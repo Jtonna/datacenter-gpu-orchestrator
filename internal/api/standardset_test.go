@@ -103,10 +103,12 @@ func ssEnv(t *testing.T) (*env, *cfgsvc.Service, *cfgstore.Store) {
 	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }},
 		Apply:    func(c *config.Config) { e.sched.ApplyConfig(c) },
 		OnChange: func(ev cfgsvc.ChangeEvent) { e.api.PublishConfig(ev) }})
-	sched, err := scheduler.New(cfg, scheduler.Options{
+	so := scheduler.Options{
 		View: &consolesView{ch: make(chan struct{}, 1)}, Prober: noProber{}, Launcher: e.launcher,
 		Needs: ssNeeds{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	}
+	withTestProjector(&so, cfg) // every load is projected first
+	sched, err := scheduler.New(cfg, so)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +239,7 @@ func TestStandardSet_Read(t *testing.T) {
 	// a rejected candidate keeps its reason; the kept ones stay
 	h := ssGet(t, e, "huge.gguf")
 	if r := ssRow(t, h, 65536); r.State != "estimate-does-not-fit" || !r.Tickable || r.Selected ||
-		!strings.HasPrefix(r.Reason, "not measured: by the file estimate it does not fit even with nothing loaded (71,200 MiB on 3 zones); the plan says: placer: need 71200 MiB ") {
+		!strings.HasPrefix(r.Reason, "not projected: by the model file's size it does not fit even with nothing loaded (71,200 MiB on 3 zones); the plan says: placer: need 71200 MiB ") {
 		t.Fatalf("huge 64k reason: %q", r.Reason)
 	}
 	if r := ssRow(t, h, 65536); r.Kept || r.Action != "reject" || r.Reason == "" {

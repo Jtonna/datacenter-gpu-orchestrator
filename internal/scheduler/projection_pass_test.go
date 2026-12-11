@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fitparams"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
@@ -76,7 +75,7 @@ func TestProjectionPass_RunsBeforeTheFirstLoadThenTheLoadUsesIt(t *testing.T) {
 			t.Fatalf("pass target %+v: want no expect_mib and the floor kept", wt)
 		}
 	}
-	if ef.argv[0] != "llama-fit-params" || !strings.Contains(strings.Join(ef.argv, " "), "--fit-print on") {
+	if ef.argv[0] != "llama-fit-params" || !strings.Contains(strings.Join(ef.argv, " "), "--fit-print json") {
 		t.Fatalf("argv %q", ef.argv)
 	}
 	if h.c.isFree("a") || h.c.isFree("b") {
@@ -116,10 +115,9 @@ func TestProjectionPass_RunsBeforeTheFirstLoadThenTheLoadUsesIt(t *testing.T) {
 	}
 }
 
-// Every way a run can fail leaves today's decision: the estimate refuses
-// the reported case with the same figure as with the setting off, and the
-// run is not repeated for the key.
-func TestProjectionPass_FailuresFallBackToTheEstimate(t *testing.T) {
+// Every way a run can fail refuses the load with the reason (there is no
+// estimate to fall back to), and the run is not repeated for the key.
+func TestProjectionPass_FailuresRefuseWithTheReason(t *testing.T) {
 	for name, out := range map[string]func(h *harness, ef effProject) evProjected{
 		"tool error": func(_ *harness, ef effProject) evProjected {
 			return evProjected{job: ef.job, err: &fitparams.RunError{Reason: "exit status 1", Stderr: "boom"}}
@@ -145,12 +143,8 @@ func TestProjectionPass_FailuresFallBackToTheEstimate(t *testing.T) {
 			if len(h.c.proj.rows) != 0 {
 				t.Fatal("a failed run was kept")
 			}
-			if _, answered := h.peek(w); answered {
-				t.Fatal("decided before the view saw the pass's launches end")
-			}
-			h.passStopSeen()
-			e := h.failed(w, 503, ReasonForcedDoesNotFit)
-			if !strings.Contains(e.Message, "node b is expected to take 14376 MiB") {
+			e := h.failed(w, 503, ReasonNoProjection) // no figure is needed to refuse it
+			if !strings.Contains(e.Message, "memory projection of its placement on a, b failed") {
 				t.Fatalf("message %q", e.Message)
 			}
 			ev := h.histTypes(history.TProjection)
@@ -171,7 +165,7 @@ func TestProjectionPass_BuildChangedDuringTheRun(t *testing.T) {
 	h := loopTight(t)
 	h.request("loop")
 	ef := h.lastProject()
-	h.c.servedBuild = "bbbbbbb2"
+	h.c.llamaBuild = "bbbbbbb2"
 	h.step(evProjected{job: ef.job, res: fitparams.Result{Stdout: h.loopPrint(ef)}})
 	if len(h.c.proj.rows) != 0 {
 		t.Fatal("a run of another build was kept")
@@ -190,28 +184,21 @@ func TestProjectionPass_NeverWithANodeInUse(t *testing.T) {
 	if h.c.projectionWaits(&entry{prof: p}) {
 		t.Fatal("a pass started on a node that is not free")
 	}
-	if note := h.c.projectionHeldNote(p, pl); !strings.Contains(note, "a projection needs the nodes free") {
-		t.Fatalf("note %q", note)
-	}
-	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionOff
-	if note := h.c.projectionHeldNote(p, pl); note != "" {
-		t.Fatalf("note with the setting off %q", note)
+	if why := h.c.reserveGate(p, pl, nil); !strings.Contains(why, "waiting for llama.cpp's projection") {
+		t.Fatalf("gate %q", why)
 	}
 }
 
 // No pass when the tool is missing or of another build, loads are gated,
-// the file size is not known, or the placement is out of scope.
+// the file size is not known, or the arguments are out of scope.
 func TestProjectionPass_NotWanted(t *testing.T) {
 	for name, mod := range map[string]func(h *harness){
 		"tool missing":    func(h *harness) { h.c.proj.toolErr = "llama-fit-params: not found" },
 		"tool build":      func(h *harness) { h.c.proj.build = "bbbbbbb2" },
 		"load gate":       func(h *harness) { h.c.loadGate = func() error { return errors.New("no verified release") } },
 		"no file size":    func(h *harness) { h.needs["loop"] = NeedInfo{Need: h.needs["loop"].Need} },
-		"budget split":    func(h *harness) { h.cfg.Profiles["loop"].TensorSplit = nil },
-		"host on a node":  func(h *harness) { h.cfg.Profiles["loop"].Host = core.HostNode },
 		"projector file":  func(h *harness) { h.cfg.Profiles["loop"].ExtraArgs = []string{"--mmproj", "x.gguf"} },
 		"fit flag in use": func(h *harness) { h.cfg.Profiles["loop"].ExtraArgs = []string{"--fit", "on"} },
-		"setting off":     func(h *harness) { h.cfg.Defaults.NodeMemoryProjection = config.ProjectionOff },
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := loopTight(t)
@@ -224,19 +211,28 @@ func TestProjectionPass_NotWanted(t *testing.T) {
 	}
 }
 
-// multi_node projects an automatic placement with a fixed split; forced
-// does not.
-func TestProjectionPass_MultiNodeAutomatic(t *testing.T) {
+// Every llama placement is projected: an automatic one, a split from the
+// budgets, a host on a node.
+func TestProjectionPass_EveryPlacementIsProjected(t *testing.T) {
 	h := projHarness(t)
-	h.llama("auto", 0, func(p *core.Profile) { p.TensorSplit, p.TTL = []int{1, 1}, ptrDur(0) })
+	h.llama("auto", 0, func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.needs["auto"] = NeedInfo{Need: h.needs["loop"].Need, FileBytes: projFileBytes}
 	h.viewChanged()
-	if pl, ok := h.c.projectionPlacement(h.cfg.Profiles["auto"]); ok {
-		t.Fatalf("the forced setting projects an automatic placement: %+v", pl)
-	}
-	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionMultiNode
 	if _, ok := h.c.projectionPlacement(h.cfg.Profiles["auto"]); !ok {
-		t.Fatal("multi_node does not project an automatic placement with a fixed split")
+		t.Fatal("an automatic placement is not projected")
+	}
+	for name, mod := range map[string]func(h *harness){
+		"budget split":   func(h *harness) { h.cfg.Profiles["loop"].TensorSplit = nil },
+		"host on a node": func(h *harness) { h.cfg.Profiles["loop"].Host = core.HostNode },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := loopTight(t)
+			mod(h)
+			h.request("loop")
+			if len(h.projects) != 1 || len(h.wlaunches) != 0 {
+				t.Fatalf("passes %d launches %d", len(h.projects), len(h.wlaunches))
+			}
+		})
 	}
 }
 

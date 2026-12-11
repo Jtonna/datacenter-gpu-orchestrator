@@ -20,7 +20,7 @@ func hostWaitsHarness(t *testing.T) *harness {
 		ps5("a", 2, 15000),
 		ps5("b", 4, 15000),
 		core.Node{ID: "pc", Hostname: "pc", Online: true, Addr: "192.0.2.10:50052",
-			TotalMiB: 46000, FreeMiB: 45000, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11},
+			TotalMiB: 46000, FreeMiB: 45000, Priority: 1, HeadroomMiB: 1000, SharedMemory: false, LinkMBs: 11, MemAvailableMiB: 30000},
 	)
 	h.cfg.Defaults.Membership = config.MembershipAgents
 	h.cfg.Defaults.WorkerProbeInterval = 0
@@ -184,9 +184,13 @@ func TestHostOn_ServerHostsWhenNoPlacedCanHost(t *testing.T) {
 	if in.phase != phWorkers {
 		t.Fatalf("phase = %v, want %v", in.phase, phWorkers)
 	}
-	// The server should be the host (placement.Host is "host-1").
-	if in.placement.Host != "host-1" {
-		t.Fatalf("host = %q, want host-1", in.placement.Host)
+	// The server hosts: placement.Host stays "" (a host launch goes to a
+	// node's agent only; the scheduler's machine runs its own host child).
+	if in.placement.Host != "" {
+		t.Fatalf("host = %q, want \"\" (the server)", in.placement.Host)
+	}
+	if !strings.Contains(in.hostAuto, "hosted on") {
+		t.Fatalf("why: %q", in.hostAuto)
 	}
 }
 

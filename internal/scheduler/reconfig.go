@@ -58,9 +58,6 @@ func (c *schedCore) applyConfig(nc *config.Config) {
 	}
 	c.cfg = nc
 	c.build = instance.OptionsFromConfig(nc)
-	if old.ModelsDir != nc.ModelsDir {
-		c.derive.est, c.derive.groups = nil, nil // estimates of files in another folder
-	}
 	// Cached needs belong to the old definitions.
 	for name := range c.needs_ {
 		if np, op := nc.Profiles[name], old.Profiles[name]; np == nil || op == nil || !reflect.DeepEqual(*np, *op) {
@@ -98,6 +95,7 @@ func (c *schedCore) applyConfig(nc *config.Config) {
 		}
 		e.prof = np
 	}
+	c.prewarmConfig(old) // prewarm.go
 	c.log.Info("configuration applied", "revision", nc.Revision, "profiles", len(nc.Profiles))
 	c.changed = true
 }

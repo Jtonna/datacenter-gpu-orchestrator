@@ -119,6 +119,7 @@ func (c *schedCore) buildsKnown(host, served string) {
 		c.servedBuild = served
 	}
 	c.changed = true
+	c.queuePrewarmAll() // prewarm.go: the projections of this build
 	if !c.buildsAgree(c.llamaBuild) {
 		c.log.Warn("llama builds known, but the host program's is not the served release's: stored memory needs only raise the estimates",
 			"host_build", c.llamaBuild, "release", c.buildRelease, "release_build", c.servedBuild)

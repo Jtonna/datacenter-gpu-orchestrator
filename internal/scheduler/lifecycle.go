@@ -45,6 +45,16 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 			c.requeue(in, ws)
 			return
 		}
+		// a placed node the fewest-stages rule left out (stages.go) is
+		// not held: its claim for p goes
+		for _, n := range pl.Nodes {
+			if !slices.ContainsFunc(ch.pl.Nodes, func(m core.PlacedNode) bool { return m.ID == n.ID }) {
+				if ns := c.ns(n.ID); ns.claim == p.Name {
+					ns.claim = ""
+					c.changed = true
+				}
+			}
+		}
 		p, pl, autoWhy = ch.prof, ch.pl, c.hostChoiceWhy(ch)
 	}
 	pl.Host = hostOf(p, pl) // hostnode.go: "" unless the profile has host: node
@@ -348,6 +358,7 @@ func (c *schedCore) healthy(iid uint64, err error) {
 	in.loadDuration = c.now.Sub(in.created)
 	delete(c.backoffs, in.prof.Name) // reset when the profile next reaches ready
 	c.learnNeed(in)
+	c.selfCheck(in) // selfcheck.go
 	for _, n := range in.placement.Nodes {
 		ns := c.ns(n.ID)
 		ns.hasPF, ns.hasClaim = false, false      // forgotten when a load on the node succeeds
@@ -423,7 +434,6 @@ func (c *schedCore) removeInst(in *inst, settle bool) {
 		}
 	}
 	c.endPeakCycle(in) // reserve.go
-	c.endHostCycle(in) // hostoverhead.go
 	// workers launched or a child ran: something of ours may have held
 	// memory on the nodes even without a settling release (AS2)
 	mayHeld := in.workers || in.childRan

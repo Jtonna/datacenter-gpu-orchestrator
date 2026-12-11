@@ -19,8 +19,9 @@ func TestParseSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Devices) != 2 || p.Devices[0] != (Device{"RPC0", Figures{2684, 150, 111}}) ||
-		p.Devices[1] != (Device{"RPC1", Figures{10000, 1051, 203}}) || p.Host != (Figures{303, 0, 12}) {
+	if len(p.Devices) != 2 || p.Devices[0] != (Device{Name: "RPC0", Figures: Figures{ModelMiB: 2684, ContextMiB: 150, ComputeMiB: 111, SelfMiB: 2945}}) ||
+		p.Devices[1] != (Device{Name: "RPC1", Figures: Figures{ModelMiB: 10000, ContextMiB: 1051, ComputeMiB: 203, SelfMiB: 11254}}) ||
+		p.Host != (Host{Figures: Figures{ModelMiB: 303, ComputeMiB: 12, SelfMiB: 315}}) || p.LazySplit || p.Build != "" || p.Raw != nil {
 		t.Fatalf("got %+v", p)
 	}
 	if p.ModelMiB() != 12987 || p.Devices[1].TotalMiB() != 11254 {
@@ -56,7 +57,7 @@ func TestParseRejects(t *testing.T) {
 		{"wrong order", "RPC1 10000 1051 203\nRPC0 2684 150 111\nHost 303 0 12\n", "device line 1 is RPC1, expected RPC0"},
 		{"wrong name", "RPC0 2684 150 111\nCUDA0 10000 1051 203\nHost 303 0 12\n", "expected RPC1"},
 		{"model sum too low", "RPC0 1342 150 111\nRPC1 5000 1051 203\nHost 303 0 12\n", "sum to 6645 MiB but the model file is 13000 MiB"},
-		{"model sum too high", "RPC0 5368 150 111\nRPC1 10000 1051 203\nHost 303 0 12\n", "more than 260 MiB apart"},
+		{"model sum too high", "RPC0 5368 150 111\nRPC1 20000 1051 203\nHost 303 0 12\n", "outside -260/+3510 MiB"},
 	} {
 		_, err := Parse(c.out, devs, 13000*mib)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -85,5 +86,15 @@ func TestToleranceIsTwoPercentAtLeast128(t *testing.T) {
 	out = "CUDA0 871 10 10\nHost 0 0 0\n"
 	if _, err := Parse(out, []string{"CUDA0"}, 1000*mib); err == nil {
 		t.Fatal("129 MiB off a 1000 MiB file must fail")
+	}
+}
+
+// A tensor held twice (tied embeddings: on the host for input, on a device
+// as the output layer) puts the sum above the file: accepted up to
+// Tolerance + DuplicateSharePct. Seen on gemma-4-12b: 7317 MiB for a
+// 6792 MiB file.
+func TestParseAcceptsADuplicatedTensor(t *testing.T) {
+	if _, err := Parse("RPC0 6792 200 100\nHost 525 0 10\n", []string{"RPC0"}, 6792<<20); err != nil {
+		t.Fatal(err)
 	}
 }

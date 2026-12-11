@@ -77,7 +77,7 @@ func TestUIHostMemoryLine(t *testing.T) {
 			"page":      []string{"Conversation memory: restore points on the hosting machine; their size is not known yet: read at the first load."},
 			"notOnPage": []string{" MB each", "(0 MB)"}}},
 		{logged, map[string]any{"name": "host memory: a size read from a load's log says which file and context",
-			"page": []string{"Conversation memory: 43 MB per restore point on the hosting machine, as logged at a load at ctx 8,192 · up to 32 (1,360 MB) · not yet counted in what it needs."},
+			"page":   []string{"Conversation memory: 43 MB per restore point on the hosting machine, as logged at a load at ctx 8,192 · up to 32 (1,360 MB) · not yet counted in what it needs."},
 			"titles": []string{"at a load of gemma-x.gguf"}}},
 	} {
 		f := with(c.hm)
@@ -123,7 +123,7 @@ func TestUIHostMemorySources(t *testing.T) {
 	all["/api/models"] = mixed
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": all, "cases": []any{map[string]any{"name": "host memory: by profile",
 		"route": "#/models?model=" + mdlLoaded, "status": st,
-		"page":    []string{lead + " · default 32 (1,608 MB) · 1 profile sets its own · counted in what it needs."},
+		"page": []string{lead + " · default 32 (1,608 MB) · 1 profile sets its own · counted in what it needs."},
 		// the one line names no profile; the column says each one's number, "own" beside its own
 		"notOnPageRe": []string{"Conversation memory:[^.]*" + regexp.QuoteMeta(first)},
 		"pageHas": []string{"aside.side th.r[title^=Restore]", "aside.side tr[data-profile='" + first + "'] td[data-restore-points='3'][data-own]",

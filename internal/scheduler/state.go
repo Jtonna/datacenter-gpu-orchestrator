@@ -242,6 +242,11 @@ type inst struct {
 	// (projresidual.go); nil when it was not. Such a load gives a runtime
 	// residual reading, not a per-device overhead reading.
 	proj []projShare
+	// projRow is the projection proj comes from and projOrder its line
+	// order on the placement (projInput.order): the self-check compares
+	// the load log with them once the load is ready (selfcheck.go).
+	projRow   *projRow
+	projOrder []int
 
 	benchRun   string // the bench run whose request started this instance (history records only)
 	served     int    // requests admitted (logged when the instance stops)
@@ -394,6 +399,18 @@ type nodeState struct {
 	// projecting is the job of the projection pass that runs on the node
 	// (projpass.go); 0 when none. Such a node is not free.
 	projecting uint64
+	// probing is the job of the projection pass whose probe (agent
+	// contract 6.16) runs on the node, 0 when none; probeHold: a probe that
+	// was not confirmed ended may still run until then. Neither makes the
+	// node busy: a probe runs beside its load (projpass.go).
+	probing   uint64
+	probeHold time.Time
+	// probeCool: a probe on the node failed (refused, its port not
+	// reachable from here, or it ended before the tool ran); no probe is
+	// sent there until then, and a pass waits for a free node of its kind
+	// as without probes. probeCoolWhy says why.
+	probeCool    time.Time
+	probeCoolWhy string
 	// passEnded is when the last projection pass on the node ended
 	// (projpass.go): a busy refusal soon after is its launch still stopping.
 	passEnded time.Time
@@ -425,6 +442,9 @@ type schedCore struct {
 	avgAlways bool
 	// wantFig: the nodes last given to a FigureWatch view (neverfits.go).
 	wantFig map[core.NodeID]time.Time
+	// stageWait: when fewerStages first found a hosted layout waiting for
+	// its projection, by projection key (stages.go: the wait is bounded)
+	stageWait map[string]time.Time
 	// localSysMiB is this machine's system memory (0 when unknown) and
 	// envFileLoad the LLAMA_RPC_FILE_LOAD the host child inherits; both are
 	// read once, for the reload-from-cache figure and the load mode.
@@ -456,15 +476,7 @@ type schedCore struct {
 	scoped       map[string]*core.Profile        // scoped.go: run-scoped profiles by scoped name
 	needs_       map[string]NeedInfo             // provider results, before the estimate margin and learned figures
 	learned      map[string]map[int]*learnedNeed // by shape and device count (needcount.go)
-	derive       deriveState                     // what the derivation keeps between calls (derive.go)
 	needOps      []needOp                        // learned-need store writes, taken by the runner after each step (needs.go)
-	hostOHs      map[hostKey]*hostOH             // measured host overheads by shape, node and device count (hostoverhead.go)
-	devOHs       map[hostKey]*hostOH             // measured per-device overheads by shape, node and device count (deviceoverhead.go)
-	devEventsFn  DeviceHistory                   // loadFinished and per-device learnedNeed events, read once at start (dropCachedDevice)
-	devChecked   bool                            // dropCachedDevice ran
-	devCheckFrom time.Time                       // when dropCachedDevice first saw a node (it waits for the rows' nodes)
-	hostEventsFn HostReadingEvents               // the history's learnedNeed events, read once for the rows of the release before device counts
-	hostEvents   []history.Event                 // what hostEventsFn returned (nil: not read yet)
 	persist      bool                            // a need store is attached: learned needs are queued for it
 	restoredLast lastFileRows                    // each node's last ready model file as stored before this start (lastfile.go)
 	buildRelease string                          // this build's release, stored with each measurement
@@ -478,6 +490,7 @@ type schedCore struct {
 	localMem localMemReading // the scheduler machine's MemAvailable (hostbudget.go)
 
 	raw           map[core.NodeID]core.Node // view this step
+	kinds         map[core.NodeID]string    // the last device kind each node's view reported (projection.go kindOf)
 	fresh         bool
 	age           time.Duration
 	seenReconnect time.Time
@@ -540,6 +553,8 @@ type schedCore struct {
 
 	// proj is the node memory projections (projection.go).
 	proj projState
+	// pre is the projection pre-warm queue (prewarm.go).
+	pre prewarmState
 }
 
 func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build instance.BuildOptions, log *slog.Logger) *schedCore {
@@ -549,7 +564,7 @@ func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvide
 	if tr, ok := needs.(trainedCtxReader); ok {
 		cfg = realCtx(cfg, tr) // realctx.go: planned at the trained context
 	}
-	return &schedCore{
+	c := &schedCore{
 		cfg: cfg, clock: clock, view: view, needs: needs, build: build, log: log,
 		insts: map[string]*inst{}, entries: map[string]*entry{}, nodes: map[core.NodeID]*nodeState{},
 		backoffs: map[string]*backoff{}, waiters: map[uint64]*waiter{}, leases: map[uint64]*lease{}, runAvg: map[string]time.Duration{}, pins: map[*core.Profile][]string{}, scoped: map[string]*core.Profile{},
@@ -558,6 +573,12 @@ func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvide
 		recov: map[core.NodeID]*recoveryNode{}, memNext: map[core.NodeID]time.Time{}, refused: map[string]*refusal{}, lastRefusal: map[string]RefusalStatus{},
 		localSysMiB: localSystemMiB(), envFileLoad: os.Getenv(EnvRPCFileLoad),
 	}
+	if testProjectionOracle != nil {
+		c.proj.oracle = func(p *core.Profile, pl core.Placement, in projInput) *projRow {
+			return testProjectionOracle(c, p, pl, in)
+		}
+	}
+	return c
 }
 
 func (c *schedCore) next() uint64 { c.seq++; return c.seq }
@@ -783,17 +804,13 @@ func (c *schedCore) request(p *core.Profile) (placer.Request, NeedInfo, error) {
 	d := c.cfg.Defaults
 	req := placer.Request{
 		Need: info.Need, AllowTiers: p.AllowTiers, TensorSplit: p.TensorSplit,
-		MaxPool: max(d.MaxPool, 1), MinShareMiB: d.MinShareMiB, DeviceOverheadMiB: d.DeviceOverheadMiB + info.DeviceMiB,
-		SkewPermille: permille(d.SplitSkewMargin), EqualMiB: d.PlacementToleranceMiB,
+		MaxPool: max(d.MaxPool, 1), MinShareMiB: d.MinShareMiB, DeviceOverheadMiB: d.DeviceOverheadMiB,
+		EqualMiB: d.PlacementToleranceMiB,
 	}
-	if len(info.figs) > 0 { // needcount.go: the need of every device count the placer may try
-		req.ByCount = make([]placer.CountNeed, max(req.MaxPool, len(p.ForceNodes), 1)+1)
-		for k := 1; k < len(req.ByCount); k++ {
-			req.ByCount[k] = placer.CountNeed{Need: info.at(k).Need}
-		}
-	}
-	req.NodeDeviceMiB = c.nodeDeviceMiB(p, info) // deviceoverhead.go: nil until a figure is measured for p's shape
-	c.applyReserve(&req, p, info)                // reserve.go: no change with the defaults
+	// The placer sizes the placement on the need (the projected total, or
+	// the model file before a projection); each node's fit is then decided
+	// on the placement's own projection (reserve.go reserveGate).
+	c.applyReserve(&req, p, info) // reserve.go
 	if localOnly(p) {
 		req.MaxPool = 1
 		req.AllowTiers = nil

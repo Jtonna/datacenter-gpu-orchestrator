@@ -15,14 +15,16 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 	d := c.cfg.Defaults
 	waiting := len(c.entries) > 0
 
-	// A host on a node whose overhead is due to be read (hostoverhead.go).
+	// A projected load whose runtime residuals are due to be read (projresidual.go).
 	for _, in := range c.insts {
-		if at := c.hostSettleAt(in); !at.IsZero() {
+		if at := c.residualSettleAt(in); !at.IsZero() {
 			add(at)
 		}
-		if at := c.deviceSettleAt(in); !at.IsZero() { // deviceoverhead.go
-			add(at)
-		}
+	}
+
+	// A pre-warm that waits for the node set to settle (prewarm.go).
+	if at := c.prewarmDeadline(); !at.IsZero() {
+		add(at)
 	}
 
 	// Queue clocks (they run only while no instance is starting).

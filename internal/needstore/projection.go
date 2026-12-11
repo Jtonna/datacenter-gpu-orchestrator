@@ -21,23 +21,63 @@ import (
 // Delete(shape) drops the shape's projections; DeleteResidual(node) a
 // node's residuals.
 
-// ProjectionSchema is the version of ProjectionDoc this build writes and reads.
-const ProjectionSchema = 1
+// ProjectionSchema is the version of ProjectionDoc this build writes and
+// reads. 2: keyed by device kind, not node (the placer rewrite); version 1
+// rows are deleted by migration 2.
+const ProjectionSchema = 2
 
 // MaxProjectionMiB bounds one figure of a projection (fitparams.MaxMiB).
 const MaxProjectionMiB = 1 << 20
 
-// ProjectionFigures is one line of a projection, in MiB.
+// ProjectionFigures is one line of a projection, in MiB. The fields after
+// ComputeMiB come from the tool's JSON form (fitparams) and are absent on
+// rows written before it (zero): OutputMiB is the graph's output buffer,
+// SelfMiB what stays resident (model + context + compute + output, any
+// draft included; on a text row model + context + compute), and on the
+// host line ResidentMiB and LazyMiB split ModelMiB into the resident part
+// and the tensors read on demand (ProjectionDoc.LazySplit). Draft is a
+// draft model's part, already in SelfMiB.
 type ProjectionFigures struct {
+	ModelMiB    int              `json:"model_mib"`
+	ContextMiB  int              `json:"context_mib"`
+	ComputeMiB  int              `json:"compute_mib"`
+	OutputMiB   int              `json:"output_mib,omitempty"`
+	SelfMiB     int              `json:"self_mib,omitempty"`
+	ResidentMiB int              `json:"resident_mib,omitempty"`
+	LazyMiB     int              `json:"lazy_mib,omitempty"`
+	ScratchMiB  int              `json:"scratch_mib,omitempty"` // backend run-time memory, not in SelfMiB
+	Draft       *ProjectionDraft `json:"draft,omitempty"`
+}
+
+// ProjectionDraft is a draft model's buffers in a projection line, in MiB.
+type ProjectionDraft struct {
 	ModelMiB   int `json:"model_mib"`
 	ContextMiB int `json:"context_mib"`
 	ComputeMiB int `json:"compute_mib"`
+	OutputMiB  int `json:"output_mib"`
+	SelfMiB    int `json:"self_mib"`
+	ScratchMiB int `json:"scratch_mib,omitempty"`
 }
 
-// ProjectionDevice is one device line with the node it stands for.
+// DeviceMiB is what the line's device holds: SelfMiB when the row has it,
+// else (a row written before it) model + context + compute.
+func (f ProjectionFigures) DeviceMiB() int {
+	if f.SelfMiB > 0 {
+		return f.SelfMiB
+	}
+	return f.ModelMiB + f.ContextMiB + f.ComputeMiB
+}
+
+// ProjectionDevice is one device line with the device kind it stands for
+// (core.Node.DeviceKind) and, for reading only, the node the pass ran on.
+// ToolKind and Backend are what the tool's JSON form says of the device
+// (gpu, cpu, ...; CUDA, RPC, ...), for reading only.
 type ProjectionDevice struct {
-	Name string `json:"name"`
-	Node string `json:"node"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Node     string `json:"node,omitempty"`
+	ToolKind string `json:"tool_kind,omitempty"`
+	Backend  string `json:"backend,omitempty"`
 	ProjectionFigures
 }
 
@@ -55,6 +95,37 @@ type ProjectionDoc struct {
 	ModelBytes int64              `json:"model_bytes"`
 	MeasuredAt time.Time          `json:"measured_at"`
 	ToolMS     int64              `json:"tool_ms"`
+	// LazySplit: the Host line's model is reported as ResidentMiB and
+	// LazyMiB apart (the tool's JSON form); a row without it (text form, or
+	// written before it) is charged by the model's own tensor list.
+	LazySplit bool `json:"lazy_split,omitempty"`
+	// ScratchKnown: the lines carry the backends' scratch (fitparams);
+	// NCtx and FlashAttn as the tool printed them (workers' flash-attention
+	// dequant buffer, projshares.go).
+	ScratchKnown bool `json:"scratch_known,omitempty"`
+	NCtx         int  `json:"n_ctx,omitempty"`
+	FlashAttn    bool `json:"flash_attn,omitempty"`
+	KVQuant      bool `json:"kv_quant,omitempty"`
+	// FitBuild is the build commit the tool's JSON form named; Fit is that
+	// object as printed, fields this build does not read included.
+	FitBuild string          `json:"fit_build,omitempty"`
+	Fit      json.RawMessage `json:"fit,omitempty"`
+	// SelfCheck is set when a load planned with this projection logged
+	// per-device buffers that disagreed with it (the scheduler's self-check
+	// after a load is ready): the key is planned with the logged figures
+	// from then on. The key holds the llama build, so a new build starts
+	// over. A build before it ignores the field.
+	SelfCheck *ProjectionSelfCheck `json:"self_check,omitempty"`
+}
+
+// ProjectionSelfCheck is a projection a load's log disagreed with: when,
+// which profile's load, why, and what the log put on each device, in the
+// row's device order (model, context and compute only).
+type ProjectionSelfCheck struct {
+	At      time.Time           `json:"at"`
+	Profile string              `json:"profile"`
+	Reason  string              `json:"reason"`
+	Devices []ProjectionFigures `json:"devices"`
 }
 
 // Projection is one stored row.
@@ -102,6 +173,9 @@ CREATE TABLE needs_projection_residual (
   PRIMARY KEY (node, llama_build)
 );
 `),
+	// the placer rewrite: projections are keyed by device kind; the rows
+	// keyed by node are not read again
+	execMigration(`DELETE FROM needs_projection;`),
 }
 
 // usableProjection says why d cannot be used, or "".
@@ -109,18 +183,28 @@ func usableProjection(d ProjectionDoc) string {
 	if d.Schema != ProjectionSchema {
 		return fmt.Sprintf("document version %d, this build reads %d", d.Schema, ProjectionSchema)
 	}
-	if len(d.Devices) < 2 || d.LlamaBuild == "" || d.ModelBytes <= 0 {
+	if len(d.Devices) < 1 || d.LlamaBuild == "" || d.ModelBytes <= 0 {
 		return "no usable projection"
 	}
 	figs := []ProjectionFigures{d.Host}
 	for _, x := range d.Devices {
-		if x.Node == "" {
-			return "a device without a node"
+		if x.Kind == "" {
+			return "a device without a kind"
 		}
 		figs = append(figs, x.ProjectionFigures)
 	}
+	if sc := d.SelfCheck; sc != nil {
+		if len(sc.Devices) != len(d.Devices) {
+			return "a self-check of another device count"
+		}
+		figs = append(figs, sc.Devices...)
+	}
 	for _, f := range figs {
-		for _, v := range []int{f.ModelMiB, f.ContextMiB, f.ComputeMiB} {
+		vs := []int{f.ModelMiB, f.ContextMiB, f.ComputeMiB, f.OutputMiB, f.SelfMiB, f.ResidentMiB, f.LazyMiB}
+		if dr := f.Draft; dr != nil {
+			vs = append(vs, dr.ModelMiB, dr.ContextMiB, dr.ComputeMiB, dr.OutputMiB, dr.SelfMiB)
+		}
+		for _, v := range vs {
 			if v < 0 || v > MaxProjectionMiB {
 				return "a figure out of range"
 			}

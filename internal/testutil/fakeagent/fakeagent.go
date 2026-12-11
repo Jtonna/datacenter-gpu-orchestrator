@@ -59,8 +59,9 @@ type Agent struct {
 	// ReadyAfter is how long a launch stays starting.
 	ReadyAfter time.Duration
 	// ReadyAfterFn, when set, is asked at each launch instead of ReadyAfter
-	// (a test that wants one launch slow and another quick).
-	ReadyAfterFn func() time.Duration
+	// (a test that wants one launch slow and another quick, say a load's
+	// slow and the projection pass's before it quick).
+	ReadyAfterFn func(agentproto.LaunchRequest) time.Duration
 	// Refuse, when set, may refuse a launch.
 	Refuse func(agentproto.LaunchRequest) *agentproto.LaunchRefusal
 	// IgnoreForce: a forced stop leaves the launch stopping (only /reset ends it).
@@ -87,6 +88,10 @@ type Agent struct {
 	// launch state reports the port it got (HostPortNow): no port is picked
 	// first and bound later, so no other test can take it in between.
 	HostPort int
+	// ProbePort is where a probe's rpc-server listens (agent contract
+	// 6.16); probes are taken only when Capabilities holds probe and
+	// ProbePort is set, else the probe routes answer 404 as an older agent.
+	ProbePort int
 
 	mu         sync.Mutex
 	srv        *http.Server
@@ -101,6 +106,8 @@ type Agent struct {
 	cur        *launchRun
 	stopLaunch []string
 	launches   []agentproto.LaunchRequest // every accepted launch request
+	probe      *launchRun                 // the current or last probe (6.16)
+	probes     []agentproto.LaunchRequest // every accepted probe request
 	hostBound  int                        // the port a host launch with AutoPort bound
 	hostAuth   []string                   // the Authorization header of each request to a host launch
 	silentTo   time.Time                  // no heartbeat is sent before this (SilentFor)
@@ -186,6 +193,9 @@ func (a *Agent) Close() {
 	a.mu.Lock()
 	if a.cur != nil {
 		a.endLocked(agentproto.ExitStopped)
+	}
+	if a.probe != nil && a.probe.state != agentproto.StateExited {
+		endRun(a.probe, agentproto.ExitStopped)
 	}
 	a.mu.Unlock()
 }
@@ -458,38 +468,17 @@ func (a *Agent) handler() http.Handler {
 			a.startHostLocked(w, req)
 			return
 		}
-		run := &launchRun{req: req, state: agentproto.StateStarting, started: time.Now()}
-		addr := net.JoinHostPort(a.Addr, strconv.Itoa(a.WorkerPort))
-		if a.RPCServer != "" {
-			run.cmd = exec.Command(a.RPCServer, "--host", a.Addr, "--port", strconv.Itoa(a.WorkerPort))
-			run.cmd.Stdout, run.cmd.Stderr = &run.log, &run.log
-			if err := run.cmd.Start(); err != nil {
-				writeJSON(w, 409, agentproto.LaunchRefusal{Reason: agentproto.ReasonPortInUse, Message: err.Error()})
-				return
-			}
-		} else {
-			ln, err := net.Listen("tcp", addr)
-			if err != nil {
-				writeJSON(w, 409, agentproto.LaunchRefusal{Reason: agentproto.ReasonPortInUse, Message: err.Error()})
-				return
-			}
-			run.ln = ln
-			go func() {
-				for {
-					c, err := ln.Accept()
-					if err != nil {
-						return
-					}
-					go func() { io.Copy(io.Discard, c); c.Close() }()
-				}
-			}()
+		run, ref := a.startWorker(req, a.WorkerPort)
+		if ref != nil {
+			writeJSON(w, 409, ref)
+			return
 		}
-		fmt.Fprintf(&run.log, "fake agent: worker launch %s for %s\n", req.LaunchID, req.Label)
 		a.cur = run
 		a.launches = append(a.launches, req)
-		go a.becomeReady(run, addr)
+		go a.becomeReady(run, net.JoinHostPort(a.Addr, strconv.Itoa(a.WorkerPort)))
 		writeJSON(w, http.StatusAccepted, a.stateLocked())
 	})
+	a.probeRoutes(mux, note)
 	mux.HandleFunc("GET /launch", func(w http.ResponseWriter, r *http.Request) {
 		note(r)
 		a.mu.Lock()
@@ -575,11 +564,193 @@ func (a *Agent) handler() http.Handler {
 	return mux
 }
 
+// startWorker starts a worker's rpc-server on port: the RPCServer program,
+// or an in-process listener.
+func (a *Agent) startWorker(req agentproto.LaunchRequest, port int) (*launchRun, *agentproto.LaunchRefusal) {
+	run := &launchRun{req: req, state: agentproto.StateStarting, started: time.Now()}
+	addr := net.JoinHostPort(a.Addr, strconv.Itoa(port))
+	if a.RPCServer != "" {
+		run.cmd = exec.Command(a.RPCServer, "--host", a.Addr, "--port", strconv.Itoa(port))
+		run.cmd.Stdout, run.cmd.Stderr = &run.log, &run.log
+		if err := run.cmd.Start(); err != nil {
+			return nil, &agentproto.LaunchRefusal{Reason: agentproto.ReasonPortInUse, Message: err.Error()}
+		}
+	} else {
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return nil, &agentproto.LaunchRefusal{Reason: agentproto.ReasonPortInUse, Message: err.Error()}
+		}
+		run.ln = ln
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func() { io.Copy(io.Discard, c); c.Close() }()
+			}
+		}()
+	}
+	fmt.Fprintf(&run.log, "fake agent: worker launch %s for %s\n", req.LaunchID, req.Label)
+	return run, nil
+}
+
+// probeRoutes serves the probe (agent contract 6.16): a worker launch on
+// ProbePort, one at a time, taken while a launch runs.
+func (a *Agent) probeRoutes(mux *http.ServeMux, note func(*http.Request)) {
+	on := func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.ProbePort != 0 && slices.Contains(a.Capabilities, agentproto.CapProbe)
+	}
+	cur := func(w http.ResponseWriter, id string) bool {
+		if a.probe == nil || a.probe.req.LaunchID != id {
+			writeJSON(w, 409, agentproto.LaunchRefusal{Reason: "not_current", Message: "not the current probe"})
+			return false
+		}
+		return true
+	}
+	mux.HandleFunc("POST "+agentproto.PathProbe, func(w http.ResponseWriter, r *http.Request) {
+		note(r)
+		if !on() {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var req agentproto.LaunchRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			refuse(w, agentproto.ReasonInvalidRequest, err.Error())
+			return
+		}
+		if a.Refuse != nil {
+			if ref := a.Refuse(req); ref != nil {
+				writeJSON(w, agentproto.LaunchRefusalStatus[ref.Reason], ref)
+				return
+			}
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		switch {
+		case req.Role != agentproto.RoleWorker || req.Worker == nil || req.Worker.ModelDir:
+			refuse(w, agentproto.ReasonInvalidRequest, "a probe is a worker launch without model_dir")
+			return
+		case a.probe != nil && a.probe.state != agentproto.StateExited:
+			writeJSON(w, 409, agentproto.LaunchRefusal{Reason: agentproto.ReasonBusy, Message: "probe " + a.probe.req.LaunchID + " is " + a.probe.state, LaunchID: a.probe.req.LaunchID})
+			return
+		case a.paused:
+			writeJSON(w, 409, agentproto.LaunchRefusal{Reason: agentproto.ReasonPaused, Message: "the node is paused"})
+			return
+		case req.MinMemAvailableMiB > a.MemAvail:
+			writeJSON(w, 507, agentproto.LaunchRefusal{Reason: agentproto.ReasonLowMemory,
+				Message: fmt.Sprintf("MemAvailable %d MiB is below the required %d MiB", a.MemAvail, req.MinMemAvailableMiB)})
+			return
+		}
+		run, ref := a.startWorker(req, a.ProbePort)
+		if ref != nil {
+			writeJSON(w, 409, ref)
+			return
+		}
+		a.probe = run
+		a.probes = append(a.probes, req)
+		go a.probeReady(run, net.JoinHostPort(a.Addr, strconv.Itoa(a.ProbePort)))
+		writeJSON(w, http.StatusAccepted, a.probeStateLocked())
+	})
+	mux.HandleFunc("GET "+agentproto.PathProbe, func(w http.ResponseWriter, r *http.Request) {
+		note(r)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		writeJSON(w, 200, a.probeStateLocked())
+	})
+	mux.HandleFunc("POST "+agentproto.PathProbe+"/{id}/lease", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.probe == nil || a.probe.req.LaunchID != r.PathValue("id") || a.probe.state == agentproto.StateExited {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		a.probe.leases++
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("DELETE "+agentproto.PathProbe+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		note(r)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if !cur(w, r.PathValue("id")) {
+			return
+		}
+		if a.probe.state != agentproto.StateExited {
+			reason := agentproto.ExitStopped
+			if r.URL.Query().Get("force") == "1" {
+				reason = agentproto.ExitForced
+			}
+			endRun(a.probe, reason)
+		}
+		writeJSON(w, 200, a.probeStateLocked())
+	})
+	mux.HandleFunc("GET "+agentproto.PathProbeLog, func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		var data []byte
+		if a.probe != nil {
+			data = a.probe.log.Bytes()
+		}
+		since, _ := strconv.Atoi(r.URL.Query().Get("since"))
+		if since > len(data) {
+			since = len(data)
+		}
+		w.Header().Set(agentproto.HeaderNextOffset, strconv.Itoa(len(data)))
+		w.Write(data[since:])
+	})
+}
+
+// probeReady turns the probe ready once its port accepts a connection.
+func (a *Agent) probeReady(run *launchRun, addr string) {
+	for i := 0; i < 200; i++ {
+		if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
+			c.Close()
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.probe == run && run.state == agentproto.StateStarting {
+		run.state = agentproto.StateReady
+	}
+}
+
+func (a *Agent) probeStateLocked() agentproto.LaunchState {
+	if a.probe == nil {
+		return agentproto.LaunchState{State: agentproto.StateNone}
+	}
+	r := a.probe
+	st := agentproto.LaunchState{LaunchID: r.req.LaunchID, Role: agentproto.RoleWorker, State: r.state,
+		Port: a.ProbePort, Command: []string{"rpc-server"}, Exit: r.exit, MemAvailableMiB: a.MemAvail}
+	if r.state != agentproto.StateExited {
+		ttl := r.req.LeaseTTLS
+		st.LeaseExpiresInS = &ttl
+	}
+	return st
+}
+
+// Probes are the probe requests the agent accepted, in order.
+func (a *Agent) Probes() []agentproto.LaunchRequest {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]agentproto.LaunchRequest(nil), a.probes...)
+}
+
+// ProbeState is the current probe's state ("none" without one).
+func (a *Agent) ProbeState() agentproto.LaunchState {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.probeStateLocked()
+}
+
 // becomeReady turns the launch ready once its worker port accepts a
 // connection (closed at once, as a probe must) and ReadyAfter has passed.
 func (a *Agent) becomeReady(run *launchRun, addr string) {
 	if a.ReadyAfterFn != nil {
-		time.Sleep(a.ReadyAfterFn())
+		time.Sleep(a.ReadyAfterFn(run.req))
 	} else {
 		time.Sleep(a.ReadyAfter)
 	}
@@ -644,8 +815,10 @@ func (a *Agent) BeginStop(reason, msg string) {
 	}
 }
 
-func (a *Agent) endLocked(reason string) {
-	run := a.cur
+func (a *Agent) endLocked(reason string) { endRun(a.cur, reason) }
+
+// endRun ends run's program with reason.
+func endRun(run *launchRun, reason string) {
 	if run.cmd != nil && run.cmd.Process != nil {
 		run.cmd.Process.Kill()
 		run.cmd.Wait()

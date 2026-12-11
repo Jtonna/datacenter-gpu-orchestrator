@@ -22,7 +22,7 @@ import (
 // launch left running on any agent, the steps not started skipped, the
 // results so far kept, the outcome cancelled with who and why.
 
-func agentBenchCluster(t *testing.T, readyAfter func() time.Duration, env map[string]string) (*cluster, []*fakeagent.Agent) {
+func agentBenchCluster(t *testing.T, readyAfter func(agentproto.LaunchRequest) time.Duration, env map[string]string) (*cluster, []*fakeagent.Agent) {
 	t.Helper()
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
@@ -36,7 +36,11 @@ func agentBenchCluster(t *testing.T, readyAfter func() time.Duration, env map[st
 	c := startCluster(t, options{
 		defaults: "  membership: agents\n",
 		topLevel: top,
-		args:     []string{"--programs-dir", programs},
+		// llama.cpp's projection sizes the profiles (needs_mib is not read
+		// for them): wide takes 10000 + 100 + 128 MiB of each console, so
+		// split (2000 + 100 + 128) cannot load beside it
+		fit:  map[string]string{"split.gguf": "context=4000", "wide.gguf": "context=20000", "second.gguf": "context=2000"},
+		args: []string{"--programs-dir", programs},
 		env: envWith(env, map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
 			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort)}),
 		profiles: `  split:
@@ -155,8 +159,9 @@ func TestBenchCancelWhileLoadingOnAgents(t *testing.T) {
 	// the first launches (the second benchmark's model) are quick; once its
 	// step has its results, the split load stays starting
 	var slow atomic.Bool
-	c, agents := agentBenchCluster(t, func() time.Duration {
-		if slow.Load() {
+	c, agents := agentBenchCluster(t, func(l agentproto.LaunchRequest) time.Duration {
+		// the projection pass's launches (before each load) stay quick
+		if slow.Load() && !strings.HasPrefix(l.Label, "projection: ") {
 			return 60 * time.Second
 		}
 		return 0
@@ -226,6 +231,18 @@ func TestBenchCancelWhileLoadingOnAgents(t *testing.T) {
 // loads later, and the other model is not drained for it any more.
 func TestBenchCancelWhileItsLoadIsQueued(t *testing.T) {
 	c, agents := agentBenchCluster(t, nil, map[string]string{"FAKELLAMA_STREAM_DELAY": "2s"})
+	// split is projected first (a load, then unloaded): until llama.cpp has
+	// projected it, a plan cannot say it needs wide's memory, and the start
+	// below must name wide
+	if st, b := c.chat("split", false); st != 200 {
+		t.Fatalf("split: %d %s", st, b)
+	}
+	if st, b := c.post("/api/unload", `{"model":"split"}`); st != 200 {
+		t.Fatalf("unload split: %d %s", st, b)
+	}
+	c.waitFor("split unloaded", 20*time.Second, func() bool {
+		return len(c.jsonGet("/api/status")["instances"].([]any)) == 0
+	})
 	done := make(chan struct{})
 	go func() { defer close(done); c.chat("wide", true) }() // about 10 s in flight
 	c.waitFor("wide answering", 20*time.Second, func() bool {

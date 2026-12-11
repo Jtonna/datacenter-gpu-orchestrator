@@ -22,17 +22,22 @@ const (
 )
 
 // Result is one finished run: its output and how long it took.
+// TextFallback: the run asked for the JSON form was refused (a tool of a
+// build before it) and this is the text form's run (TextArgv).
 type Result struct {
-	Stdout string
-	Stderr string // the first StderrCap bytes
-	Took   time.Duration
+	Stdout       string
+	Stderr       string // the first StderrCap bytes
+	Took         time.Duration
+	TextFallback bool
 }
 
 // RunError says why a run did not give usable output. Stderr is the first
-// StderrCap bytes the tool printed.
+// StderrCap bytes the tool printed. Exited: the tool ran and exited with a
+// non-zero status (not a start failure, timeout or cancel).
 type RunError struct {
 	Reason string
 	Stderr string
+	Exited bool
 }
 
 func (e *RunError) Error() string {
@@ -67,6 +72,9 @@ func Run(ctx context.Context, argv, env []string, timeout time.Duration) (Result
 	fail := func(reason string) (Result, error) {
 		return res, &RunError{Reason: reason, Stderr: res.Stderr}
 	}
+	exited := func(reason string) (Result, error) {
+		return res, &RunError{Reason: reason, Stderr: res.Stderr, Exited: true}
+	}
 	switch {
 	case ctx.Err() != nil:
 		return fail("cancelled")
@@ -75,7 +83,7 @@ func Run(ctx context.Context, argv, env []string, timeout time.Duration) (Result
 	case err != nil:
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			return fail("the tool failed (" + ee.ProcessState.String() + ")")
+			return exited("the tool failed (" + ee.ProcessState.String() + ")")
 		}
 		return fail("the tool could not be started: " + err.Error())
 	case stdout.over:
@@ -106,16 +114,38 @@ func (c *capBuffer) Write(p []byte) (int, error) {
 
 func (c *capBuffer) String() string { return c.b.String() }
 
+// RefusedJSON: err is a run asked for the JSON form that the tool refused
+// as a build before it does: it exited non-zero and printed nothing on
+// stdout. Any failure of that shape qualifies (the refusal's wording is the
+// argument parser's); the text form's run then says whether the tool works.
+func RefusedJSON(argv []string, res Result, err error) bool {
+	re, ok := err.(*RunError)
+	if !ok || !re.Exited || strings.TrimSpace(res.Stdout) != "" {
+		return false
+	}
+	_, asks := TextArgv(argv)
+	return asks
+}
+
 // firstLines is the first n non-empty lines of s joined with " | ".
+// firstLines is the first n non-empty lines of s, the tool's own "error"
+// lines first: its reason ("error: invalid argument: ...") can follow a
+// device library's start-up noise.
 func firstLines(s string, n int) string {
-	var keep []string
+	var errs, rest []string
 	for _, line := range strings.Split(s, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			keep = append(keep, line)
-			if len(keep) == n {
-				break
-			}
+		if line = strings.TrimSpace(line); line == "" {
+			continue
 		}
+		if strings.HasPrefix(strings.ToLower(line), "error") {
+			errs = append(errs, line)
+		} else {
+			rest = append(rest, line)
+		}
+	}
+	keep := append(errs, rest...)
+	if len(keep) > n {
+		keep = keep[:n]
 	}
 	return strings.Join(keep, " | ")
 }

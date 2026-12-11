@@ -66,13 +66,15 @@ profiles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	sched, err := scheduler.New(cfg, scheduler.Options{
+	so := scheduler.Options{
 		View: &remoteView{fakeView{ch: make(chan struct{}, 1)}}, Prober: noProber{}, Launcher: slowLauncher{},
 		Needs: scheduler.NeedFunc(func(p *core.Profile) (scheduler.NeedInfo, error) {
 			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 100_000_000}, nil
 		}),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	}
+	withTestProjector(&so, cfg) // every load is projected first
+	sched, err := scheduler.New(cfg, so)
 	if err != nil {
 		t.Fatal(err)
 	}

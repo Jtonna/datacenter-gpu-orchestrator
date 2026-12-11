@@ -158,7 +158,7 @@ func Bytes(s Spec) []byte {
 			b.Write(u32(1))       // one dimension
 			b.Write(u64(t.Bytes)) // of that many elements
 		}
-		b.Write(u32(24))      // GGML_TYPE_I8: one byte each
+		b.Write(u32(24)) // GGML_TYPE_I8: one byte each
 		b.Write(u64(off))
 		off = pad(off + t.Bytes)
 	}

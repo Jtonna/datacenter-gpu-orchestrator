@@ -735,7 +735,7 @@ func TestUINextZonesDrainAndPinned(t *testing.T) {
 		map[string]any{"name": "drain: the group's models", "route": "#/zones/group/rack-a", "status": draining(true), "width": 1600,
 			"page": []string{"unloads when its requests end, about 40 s left"}, "pageHas": []string{"button[data-undrain=alpha]", "button[data-unload=beta]"}, "pageNone": []string{"button[data-unload=alpha]"}},
 		map[string]any{"name": "drain: cancel it", "route": "#/zones/node-a", "status": draining(true), "width": 1600,
-			"click": []any{"button[data-zp=undrain]", typed("textarea[data-field=comment]", "still needed"), "button[data-go]"},
+			"click":        []any{"button[data-zp=undrain]", typed("textarea[data-field=comment]", "still needed"), "button[data-go]"},
 			"fetchedQuery": []string{`^POST /api/models/undrain/alpha$`}},
 		map[string]any{"name": "drain: cancel asks first", "route": "#/zones/node-a", "status": draining(true), "width": 1600,
 			"click": []any{"button[data-zp=undrain]"}, "page": []string{"Cancel the unload of alpha?", "It stops waiting to unload and takes requests again", "Comment (required)"}},

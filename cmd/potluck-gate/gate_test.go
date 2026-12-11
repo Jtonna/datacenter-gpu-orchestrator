@@ -16,6 +16,7 @@ import (
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/harness"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/progtree"
 )
 
@@ -276,8 +277,11 @@ func realData(t *testing.T, sched string) (data, models, programs string) {
 			"linux-amd64-vulkan": {"llama-server": []byte("L"), "rpc-server": []byte("R")},
 		}})
 	cfg := filepath.Join(dir, "config.yaml")
+	// fakellama stands in for llama-fit-params (its --version is the
+	// release's llama build)
+	fit := strings.ReplaceAll(harness.BuildFakeLlama(t), `\`, `/`)
 	os.WriteFile(cfg, []byte(`fleet: {local_node: gate-host}
-defaults: {membership: agents, ttl: 0s}
+defaults: {membership: agents, ttl: 0s, fit_params_bin: "`+fit+`"}
 tiers:
   - {match: {hostname: "node-*"}, priority: 1, headroom_mib: 300, shared_memory: true}
 profiles:
@@ -352,7 +356,7 @@ func TestPlansOnTheRealSchedulerWithAFakeFleet(t *testing.T) {
 	}
 	for _, name := range []string{"old-1", "new-1", "old-2", "new-2"} {
 		r := rep.Runs[name]
-		if r == nil || r.Version == "" || r.MemoryRows == 0 || r.Actions == nil || r.bad() || len(r.Databases) == 0 {
+		if r == nil || r.Version == "" || r.Actions == nil || r.bad() || len(r.Databases) == 0 {
 			t.Fatalf("run %s: %+v", name, r)
 		}
 		if !strings.Contains(out.String(), name+": ") || !strings.Contains(out.String(), "integrity scheduler.db ok") {
@@ -362,8 +366,10 @@ func TestPlansOnTheRealSchedulerWithAFakeFleet(t *testing.T) {
 	var d dump
 	b, _ := os.ReadFile(filepath.Join(work, "old-1.json"))
 	json.Unmarshal(b, &d)
-	if d["alpha"]["plan.action"] == "" || d["alpha"]["plan.memory.nodes[node-a].will_take_mib"] == "" {
-		t.Fatalf("alpha's dump has no memory row of node-a: %v", d["alpha"])
+	// no projection has run (a plan never runs one, and the test release has
+	// no host program): the dump names the projection's state and why
+	if d["alpha"]["plan.action"] == "" || d["alpha"]["plan.memory.projection.state"] == "" || d["alpha"]["plan.memory.projection.reason"] == "" {
+		t.Fatalf("alpha's dump has no projection state: %v", d["alpha"])
 	}
 }
 

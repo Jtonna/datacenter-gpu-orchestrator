@@ -182,6 +182,10 @@ type Deps struct {
 	ExporterPorts []int
 	// WorkerPort and HostPort override 50052 and 50061 (tests only).
 	WorkerPort, HostPort int
+	// ProbePort overrides 50053, ProbeMaxLife agentproto.ProbeMaxLife (tests
+	// only).
+	ProbePort    int
+	ProbeMaxLife time.Duration
 }
 
 // Agent is one running agent.
@@ -202,7 +206,10 @@ type Agent struct {
 	potluckIP net.IP
 	base      string
 
-	Launch   *launch.Manager
+	Launch *launch.Manager
+	// Probe runs the node's probes (6.16): worker launches on the probe
+	// port, taken while Launch runs one.
+	Probe    *launch.Manager
 	Programs *programs.Manager
 	Source   *modelsrc.Source
 	Stats    *stats.Collector
@@ -354,6 +361,22 @@ func New(opt Options, deps Deps) (*Agent, error) {
 		Procs: deps.Procs, KLog: deps.KLog, PortFree: deps.PortFree, HostHealthy: deps.HostHealthy, ReadChars: deps.ReadChars,
 		Gate: a, Device: a.workerDevice, Programs: a.Programs, Logger: deps.Logger, OnError: a.setError,
 		OnExit: func(agentproto.LaunchState) { a.afterLaunchExit() }})
+	probePort, probeLife := deps.ProbePort, deps.ProbeMaxLife
+	if probePort == 0 {
+		probePort = agentproto.PortProbe
+	}
+	if probeLife == 0 {
+		probeLife = agentproto.ProbeMaxLife * time.Second
+	}
+	// A probe is not the node's launch: no busy file, no last_error, not in
+	// the heartbeat (6.16). The watchdog floor is its only memory check.
+	a.Probe = launch.New(launch.Config{
+		StateDir: filepath.Join(opt.StateDir, "probe"), LogDir: filepath.Join(opt.DataDir, "probe"), ProgramRoot: progRoot,
+		ModelDir: opt.ModelsDir, PushOnly: opt.ModelSource.Kind == modelsrc.KindPush, LibraryPath: opt.LDLibraryPath,
+		WatchdogFloorMiB: opt.WatchdogFloorMiB, SharedMemory: opt.SharedMemory, Tick: deps.LaunchTick,
+		WorkerPort: probePort, ProbeOnly: true, MaxLife: probeLife,
+	}, launch.Deps{Clock: deps.Clock, Runner: deps.Runner, Mem: deps.Mem, Sockets: deps.Sockets,
+		Procs: deps.Procs, KLog: deps.KLog, PortFree: deps.PortFree, Gate: a, Programs: a.Programs, Logger: deps.Logger.With("launch_kind", "probe")})
 
 	if ship != nil {
 		a.launchTail = &logship.LaunchTail{Ship: ship, Current: a.Launch.CurrentLog, Every: deps.LaunchLogEvery}
@@ -530,6 +553,11 @@ func (a *Agent) RecoverLaunch(ctx context.Context) error {
 	if err := a.Launch.Recover(c); err != nil {
 		return err
 	}
+	if err := a.Probe.Recover(c); err != nil {
+		// a probe is short-lived and its lease ends it: not a reason to
+		// keep the API closed
+		a.log.Warn("probe not re-adopted", "err", err)
+	}
 	a.recoverOnce.Do(func() {
 		// last_error of an abnormal exit is kept across an agent restart: it
 		// is in the launch's exit record. Any other last_error is not stored.
@@ -677,6 +705,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	go func() { defer wg.Done(); a.recoverLoop(ctx) }()
 	wg.Add(1)
 	go func() { defer wg.Done(); a.Launch.Run(ctx) }()
+	wg.Add(1)
+	go func() { defer wg.Done(); a.Probe.Run(ctx) }()
 	wg.Add(1)
 	go func() { defer wg.Done(); a.Stats.Run(ctx) }()
 	wg.Add(1)
@@ -843,6 +873,7 @@ func (a *Agent) RegisterRequest() agentproto.RegisterRequest {
 	if a.opt.ModelSource.Kind != modelsrc.KindPush {
 		req.Capabilities = append(req.Capabilities, agentproto.CapHostLaunch, agentproto.CapHostDeviceLast)
 	}
+	req.Capabilities = append(req.Capabilities, agentproto.CapProbe) // 6.16
 	for _, g := range gpus {
 		req.GPUs = append(req.GPUs, g.GPU)
 	}

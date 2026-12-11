@@ -68,11 +68,11 @@ func TestPeakCycles_UnloadEventCarriesEveryCyclePeak(t *testing.T) {
 		if reserve {
 			wantReserved = 8512
 		}
-		if first["share_mib"] != wantShare || first["reserved_mib"] != wantReserved || first["basis"] != BasisMeasured {
+		if first["share_mib"] != wantShare || first["reserved_mib"] != wantReserved || first["basis"] != BasisProjected {
 			t.Fatalf("reserve %v: plan figures %+v", reserve, first)
 		}
 		// With the reserve on, the second cycle was planned on the stored
-		// peak of the first.
+		// peak of the first (peaks are kept only with the reserve on).
 		second := cyclePeaksOf(t, evs[1])[0]
 		if reserve && (second["reserved_mib"] != 9500 || second["basis"] != BasisPeak) {
 			t.Fatalf("second cycle planned %+v, want the stored peak 9500", second)

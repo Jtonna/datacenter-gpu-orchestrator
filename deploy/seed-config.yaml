@@ -56,7 +56,7 @@ defaults:
   # load_stall_timeout: 180s  # fail a load whose measured upload gets no new acknowledged bytes for this long (a hung child); 0 = off; per-profile override of the same name
   shutdown_grace: 300s     # how long a clean shutdown waits for in-flight requests before killing children
   max_pool: 4              # most nodes a single model may be split across
-  device_overhead_mib: 600 # per-device memory cost added to estimated needs only
+  device_overhead_mib: 128 # device runtime of a projected share until the node (or one of its device kind) measures its own
   min_share_mib: 1024      # least memory a node must be able to hold to take part in a split
   cache_ram_mib: 2048      # per-instance prompt cache limit on the host
   server_bin: llama-server-rpc   # the llama.cpp server binary started for each model

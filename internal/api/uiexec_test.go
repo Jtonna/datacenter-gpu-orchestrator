@@ -181,6 +181,7 @@ func TestUIAllModulesLoad(t *testing.T) {
 // page's memory table from a real POST /api/plan.
 func TestUI016ScreensExecute(t *testing.T) {
 	e := newEnv(t, chatOK)
+	projectAlpha(t, e) // the memory table has rows only on a projection
 	var plan, profiles map[string]any
 	if err := json.Unmarshal([]byte(body(t, e.post("/api/plan", `{"model":"alpha"}`))), &plan); err != nil || plan["memory"] == nil {
 		t.Fatalf("plan without a memory section: %v %v", plan, err)

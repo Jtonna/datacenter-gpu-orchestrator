@@ -288,10 +288,12 @@ type Defaults struct {
 
 	// A console as host (phase 6, profile host: node).
 	//
-	// HostOverheadMiB is what a host on a node takes there besides its
-	// device share: the host process with its host buffers, HTTP server,
-	// tokenizer and slots. It is added to the host node's reservation and
-	// taken off its split weight until it is measured. Default 1024.
+	// HostOverheadMiB is what the host process of a load hosted on a node
+	// takes there beyond llama.cpp's projection (its device buffers and, on
+	// a node whose GPU memory is its system memory, its Host line) and the
+	// node's device runtime: heap, threads, HTTP server, slots. Added to the
+	// host node's reservation and taken off its split weight. Always
+	// charged, never a reason to wait for a measurement. Default 1024.
 	HostOverheadMiB int
 	// HostOverheadSettingOnly plans every host on a node with
 	// HostOverheadMiB, ignoring the overhead measured per node and shape
@@ -366,6 +368,16 @@ type Defaults struct {
 	// A host on a node gets the new order only from an agent that advertises
 	// host_device_last.
 	HostDeviceFirst bool
+	// HostLazyResidentMiB is what a host process is charged for an
+	// input-layer tensor that llama.cpp reads on demand from the mapped
+	// model file instead of loading it (per_layer_token_embd over 4 GiB,
+	// the fork's lazy read): the part of it that stays resident. Measured
+	// at 0.2 to 1.1 GB; default 1280. Only for a host with system RAM beside
+	// a discrete device: a host on a shared-memory node is charged the
+	// tensor in full until its peak there is measured. Not used with host_no_mmap or when
+	// the profile turns lazy reading or mapping off: then the tensor is
+	// charged in full.
+	HostLazyResidentMiB int
 
 	// Context checkpoint cost (llama build potluck-llama-v0.4.4 and later),
 	// passed on both launch paths for every profile. CheckpointNearMinStep

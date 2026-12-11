@@ -257,6 +257,7 @@ func TestAutoHost_PlanShowsTheChoice(t *testing.T) {
 // remains_mib on a host node did not count the host process at all.
 func TestHost_SkewMarginLeavesTheHostProcessCounted(t *testing.T) {
 	h := hostHarness(t)
+	h.viewChanged() // the nodes' device kinds
 	p := h.cfg.Profiles["m"]
 	pl := core.Placement{Host: "a", Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052", BudgetMiB: 14000}, {ID: "b", Addr: "192.0.2.4:50052", BudgetMiB: 14000}}}
 	q := *p

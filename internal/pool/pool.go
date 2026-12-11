@@ -116,9 +116,9 @@ type Options struct {
 	Clock          func() time.Time
 	Logger         *slog.Logger
 	HTTP           *http.Client
-	// AgentPort and WorkerPort default to the contract's 50060 and 50052;
-	// only tests change them.
-	AgentPort, WorkerPort int
+	// AgentPort, WorkerPort and ProbePort default to the contract's 50060,
+	// 50052 and 50053; only tests change them.
+	AgentPort, WorkerPort, ProbePort int
 	// LogDir receives a copy of each worker launch's log; empty keeps none.
 	LogDir string
 	// RunProbe runs local_probe_cmd for the local node.
@@ -356,6 +356,9 @@ func New(o Options) (*Pool, error) {
 	if o.WorkerPort == 0 {
 		o.WorkerPort = agentproto.PortWorker
 	}
+	if o.ProbePort == 0 {
+		o.ProbePort = agentproto.PortProbe
+	}
 	if o.LeaseEvery <= 0 {
 		o.LeaseEvery = LeaseEvery
 	}
@@ -505,7 +508,8 @@ func (p *Pool) register(req agentproto.RegisterRequest) (agentproto.RegisterAnsw
 		}
 	}
 	for _, l := range p.launches {
-		if l.node == core.NodeID(req.ID) && (req.LaunchID == nil || *req.LaunchID != l.id) {
+		// a probe is not in the registration (6.16): its own reads find it gone
+		if l.node == core.NodeID(req.ID) && !l.probe && (req.LaunchID == nil || *req.LaunchID != l.id) {
 			l.gone(agentproto.InstanceReasonAgentRestarted, "the agent restarted and no longer runs this launch")
 		}
 	}
@@ -697,7 +701,7 @@ func (p *Pool) checkOrphanLocked(a *agent, hb *heartbeat) {
 		defer p.stops.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := p.deleteLaunch(ctx, base, lid, false); err != nil {
+		if err := p.deleteLaunch(ctx, base+agentproto.PathLaunch, lid, false); err != nil {
 			p.log.Warn("stopping a launch Potluck does not hold failed; a later heartbeat that still names it sends the stop again",
 				"id", a.reg.ID, "launch", lid, "err", err)
 			func() {

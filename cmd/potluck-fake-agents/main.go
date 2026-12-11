@@ -9,7 +9,7 @@
 // scheduler's own host program.
 //
 //	potluck-fake-agents --scheduler URL (--nodes FILE | --from-status URL-or-FILE)
-//	    [--addr-base 127.0.0.2] [--agent-port 50060] [--worker-port 50052]
+//	    [--addr-base 127.0.0.2] [--agent-port 50060] [--worker-port 50052] [--probe-port 50053]
 //	    [--release auto] [--accept-launches] [--heartbeat 2s] [--print]
 //
 // The scheduler calls every agent back on one agent port (50060), so each fake
@@ -24,6 +24,10 @@
 // headline temperature of each node's stats. Addresses are never copied.
 // --print writes the node list it would use as JSON and exits.
 //
+// A node that lists the probe capability (agent contract 6.16) takes probes
+// on --probe-port with --accept-launches, beside its launch; without the
+// flag a probe is refused as a launch is.
+//
 // A node's "platform" (<os>-<arch>-<backend>, default linux-amd64-vulkan) is
 // what it registers as: linux-amd64-cuda sends the cuda backend and an
 // NVIDIA GPU, so the scheduler gives it the cuda platform and the tier that
@@ -37,6 +41,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -112,6 +117,7 @@ type Options struct {
 	AddrBase       string
 	AgentPort      int
 	WorkerPort     int
+	ProbePort      int // a probe's port (6.16); 0: 50053
 	AcceptLaunches bool
 	Heartbeat      time.Duration
 	// MemFile, when set, is read every heartbeat: a JSON object of node id or
@@ -134,6 +140,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.AddrBase, "addr-base", "127.0.0.2", "address of the first agent without an addr; the next agents count up from it")
 	fs.IntVar(&o.AgentPort, "agent-port", agentproto.PortAgent, "agent API port (the scheduler's, the same for every agent)")
 	fs.IntVar(&o.WorkerPort, "worker-port", agentproto.PortWorker, "worker port (used with --accept-launches)")
+	fs.IntVar(&o.ProbePort, "probe-port", agentproto.PortProbe, "probe port of a node that lists the probe capability (used with --accept-launches)")
 	fs.StringVar(&o.Release, "release", "auto", "agent release stamp; auto asks the scheduler (it accepts only its own release)")
 	fs.BoolVar(&o.AcceptLaunches, "accept-launches", false, "accept launches and report a fake running worker (default: refuse every launch)")
 	fs.DurationVar(&o.Heartbeat, "heartbeat", 2*time.Second, "heartbeat interval (the scheduler asks for 2 s)")
@@ -217,6 +224,7 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 		if n.Capabilities != nil {
 			a.Capabilities = *n.Capabilities
 		}
+		a.ProbePort = cmp.Or(o.ProbePort, agentproto.PortProbe)
 		a.CacheEvict = func(agentproto.CacheEvictRequest) (int, any) {
 			return http.StatusNotImplemented, agentproto.LaunchRefusal{Reason: agentproto.ReasonUnsupported,
 				Message: "fake agent (potluck-fake-agents): it holds no files, so there is no cache to drop"}

@@ -53,6 +53,14 @@ func TestStandingSubscriberRounds(t *testing.T) {
 			// (the status loop is woken: with a slow pace it would read it late)
 			settled := func() {
 				t.Helper()
+				// The catalog is not rebuilt within catalogMinGap of its last
+				// build (catalogStatus), and that gap is on the fake clock: a
+				// heartbeat whose status lands just after a build at the same
+				// fake time leaves the catalog behind until the clock moves,
+				// which on live it always does. A few steps past the gap (well
+				// under the drift rule's minute) let that rebuild happen; under
+				// -race it failed most runs without them (11 Dec).
+				steps := 0
 				eventually(t, "the hub's catalog under the current status", func() bool {
 					for _, m := range tab.collect(20 * time.Millisecond) {
 						seen(m)
@@ -63,6 +71,10 @@ func TestStandingSubscriberRounds(t *testing.T) {
 						return false
 					}
 					snap, dirty := le.api.catalog.current()
+					if snap != nil && !dirty && snap.sig != catalogSig(st) && steps < 3 {
+						steps++
+						le.tick(60 * time.Millisecond) // past this env's 50 ms catalogMinGap
+					}
 					return snap != nil && !dirty && snap.sig == catalogSig(st)
 				})
 			}

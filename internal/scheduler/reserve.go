@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 
@@ -54,8 +53,9 @@ func (c *schedCore) newMargins() bool {
 	return d.MarginMeasuredMiB > 0 || d.MarginEstimatedPercent > 0
 }
 
-// newRules: any part of the reservation rule that changes a fit decision is on.
-func (c *schedCore) newRules() bool { return c.reserveOn() || c.newMargins() }
+// newRules: the reservation rule decides every fit (the placer rewrite: it
+// is the only rule).
+func (c *schedCore) newRules() bool { return true }
 
 // ctxTokens is the context the profile's server holds: ctx x parallel.
 func ctxTokens(p *core.Profile) int { return max(p.Ctx, 0) * max(p.Parallel, 1) }
@@ -194,120 +194,103 @@ type reservedShare struct {
 }
 
 // reservedShares is the reserved figure of p on every node of pl, in
-// placement order, with the margin each node is held to. The split of a
-// share into weights and context uses the model file size (weights x the
-// node's fraction); the rest is context. Nil when the need is unknown.
+// placement order, with the margin each node is held to. A llama profile's
+// figure is llama.cpp's projection of pl (projshares.go: model + context +
+// compute + the node's runtime, and on the host node its Host line and
+// host_overhead_mib), the fill reserve beside it, a stored peak above that
+// counting whole. A command profile takes its needs_mib on its one node.
+// Nil when there is no projection of pl yet (or the need is unknown): no
+// llama placement is decided without one (projectionWaits runs it).
 func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reservedShare, NeedInfo) {
 	info, err := c.needAt(p, len(pl.Nodes))
-	if err != nil || info.Need.MiB <= 0 || len(pl.Nodes) == 0 {
+	if err != nil || len(pl.Nodes) == 0 {
 		return nil, info
 	}
-	fracs := []float64{1}
-	if len(pl.Nodes) > 1 {
-		fracs = instance.SplitFractions(*p, pl)
-		if len(fracs) != len(pl.Nodes) {
+	d := c.cfg.Defaults
+	if p.Kind != core.KindLlama {
+		if info.Need.MiB <= 0 || len(pl.Nodes) != 1 {
 			return nil, info
 		}
-	}
-	need := info.Need.WithMargin()
-	devs := make([]int, len(pl.Nodes)) // deviceoverhead.go: each node's own per-device cost
-	for i, pn := range pl.Nodes {
-		devs[i] = c.deviceCostOn(p, info, pn.ID, len(pl.Nodes))
-	}
-	fileMiB := int((info.FileBytes + (1 << 20) - 1) >> 20)
-	peaks, havePeak := c.peakFor(p, pl)
-	// Without per-node peaks for this node set and split, the peaks of the
-	// shape still raise the need of a placement of this many devices.
-	raised := false
-	if pn := c.peakNeed(p, info, len(pl.Nodes)); !havePeak && pn > need {
-		need, devs, raised = pn, make([]int, len(pl.Nodes)), true
-	}
-	fill := c.fillReserveMiB(p)
-	skew := c.cfg.Defaults.SplitSkewMargin
-	d := c.cfg.Defaults
-	// The per-node figures measured on this node set and split, scaled up
-	// when they add up to less than the need (they follow a later, smaller
-	// load than the need's): never below the need, the measured skew kept.
-	var learnedMiB []int
-	var proj []projShare
-	var projRow *projRow
-	if len(pl.Nodes) > 1 {
-		learnedMiB = c.learnedShares(p, pl, fracs, need)
-		if learnedMiB == nil {
-			// projshares.go: below what a load measured, above the estimate
-			proj, projRow = c.projectedShares(p, pl, info, need, info.Need.Measured || raised)
+		r := reservedShare{ID: pl.Nodes[0].ID, Basis: BasisMeasured, Context: info.Need.MiB, Total: info.Need.MiB,
+			MarginRule: "dedicated memory: no per-node margin"}
+		if n, ok := c.node(r.ID); ok && n.SharedMemory && d.MarginMeasuredMiB > 0 {
+			r.Margin, r.MarginRule = d.MarginMeasuredMiB, "margin_measured_mib"
 		}
+		return []reservedShare{r}, info
 	}
+	proj, row := c.projectedShares(p, pl, info)
+	if proj == nil {
+		return nil, info
+	}
+	peaks, havePeak := c.peakFor(p, pl)
+	fills := fillShares(c.fillReserveMiB(p), proj)
+	host := hostOf(p, pl)
 	out := make([]reservedShare, len(pl.Nodes))
 	for i, pn := range pl.Nodes {
-		r := reservedShare{ID: pn.ID, Basis: BasisEstimated}
-		if info.Need.Measured {
-			r.Basis = BasisMeasured
+		r := reservedShare{ID: pn.ID, Basis: BasisProjected, Proj: &proj[i], ProjRow: row}
+		share := proj[i].share
+		if host != "" && host == pn.ID {
+			// the host process beside its device: its Host line (in share on
+			// a shared-memory node), host_overhead_mib (on a shared-memory
+			// node; a discrete device's host takes system RAM, hostRAMNeed),
+			// and the counted host-memory term (hostmem.go)
+			extra := c.hostExtraBesideDevice(pn.ID) + c.hostTermOn(p, pl, pn.ID)
+			r.Host, share = proj[i].host+extra, share+extra
 		}
-		if raised {
-			r.Basis = BasisPeak
+		r.Fill = fills[i]
+		if havePeak && peaks[i] > share+r.Fill {
+			// a stored peak above the projected share + fill reserve counts whole
+			share, r.Fill, r.Basis = peaks[i], 0, BasisPeak
 		}
-		share, learned := 0, false
-		switch {
-		case len(pl.Nodes) == 1:
-			share = need + devs[i]
-		default:
-			switch {
-			case learnedMiB != nil:
-				share, learned, r.Basis = learnedMiB[i], true, BasisMeasured
-			case proj != nil:
-				share, r.Basis, r.Proj, r.ProjRow = proj[i].share, BasisProjected, &proj[i], projRow
-			default:
-				// deviceorder.go: the output layer, on the host's device when it is named last
-				share = int(math.Ceil(float64(need)*fracs[i]-1e-6)) + devs[i] + c.outputLayerOn(p, pl, pn.ID)
-			}
-		}
-		// A host on the node takes its process besides its device share
-		// (hostnode.go); a stored peak counts it already.
-		r.Host = c.hostOverhead(p, pl, pn.ID)
-		share += r.Host
-		r.Fill = fill
-		if havePeak && peaks[i] > share+fill {
-			// the peak is above need share + fill reserve: it counts whole
-			share, r.Fill, r.Basis, r.Proj, r.ProjRow = peaks[i], 0, BasisPeak, nil, nil
-		}
-		r.Weights = min(int(math.Ceil(float64(fileMiB)*fracs[i]-1e-6)), share)
-		if r.Proj != nil {
-			r.Weights = min(r.Proj.model, share) // the model buffer llama.cpp projects there
-		}
+		r.Weights = min(proj[i].model, share)
 		r.Context = share - r.Weights
 		r.Total = share + r.Fill
-		n, ok := c.node(pn.ID)
-		shared := ok && n.SharedMemory
-		switch {
-		case !shared:
-			r.MarginRule = "dedicated memory: no per-node margin"
-		case (r.Basis == BasisMeasured || r.Basis == BasisPeak || r.Proj != nil) && d.MarginMeasuredMiB > 0:
-			r.Margin, r.MarginRule = d.MarginMeasuredMiB, "margin_measured_mib"
-		case (r.Basis == BasisEstimated || r.Proj != nil) && d.MarginEstimatedPercent > 0:
-			// a projection with only the estimated margin configured is
-			// held to it, as an estimate (design 4.2)
-			r.Margin = max(int((int64(share)*int64(d.MarginEstimatedPercent)+99)/100), d.MarginEstimatedMinMiB)
-			r.MarginRule = fmt.Sprintf("margin_estimated_percent %d%%, at least %d MiB", d.MarginEstimatedPercent, d.MarginEstimatedMinMiB)
-		case len(pl.Nodes) == 1:
-			r.MarginRule = "single node: no split margin"
-		case learned || havePeak:
-			r.MarginRule = "measured for this node set and split: no margin"
-		case r.Proj != nil:
-			// the skew is what the projection knows (design 4.2)
-			r.MarginRule = "projected for this node set and split: no split margin"
-		default:
-			// The split skew margin as the fit rules apply it: one rounding
-			// over need x fraction x (1 + skew).
-			// The host process (r.Host, in share) is not split, so it is
-			// no part of the skew: left in, it made the margin negative by
-			// the overhead and cancelled it in remains_mib (auto-host build fix).
-			r.Margin = max(int(math.Ceil(float64(need)*fracs[i]*(1+skew)-1e-6))+devs[i]-(share-r.Host), 0)
-			r.MarginRule = fmt.Sprintf("split_skew_margin %g", skew)
+		r.MarginRule = "dedicated memory: no per-node margin"
+		if n, ok := c.node(pn.ID); ok && n.SharedMemory {
+			r.MarginRule = "margin_measured_mib"
+			r.Margin = max(d.MarginMeasuredMiB, 0)
 		}
 		out[i] = r
 	}
 	return out, info
+}
+
+// fillShares spreads the fill reserve of a load (fillReserveMiB: the
+// growth while the conversation fills the context) over its devices by
+// their part of llama.cpp's projected context buffers: the growth comes
+// with the context, so a device holding half of the attention layers grows
+// by half. By the model buffers where no device has a context buffer; whole
+// on a load of one device. Rounded up.
+func fillShares(fill int, proj []projShare) []int {
+	out := make([]int, len(proj))
+	if fill <= 0 || len(proj) == 0 {
+		return out
+	}
+	if len(proj) == 1 {
+		out[0] = fill
+		return out
+	}
+	weight := func(s projShare) int { return max(s.context, 0) }
+	sum := 0
+	for _, s := range proj {
+		sum += weight(s)
+	}
+	if sum == 0 {
+		weight = func(s projShare) int { return max(s.model, 0) }
+		for _, s := range proj {
+			sum += weight(s)
+		}
+	}
+	if sum == 0 {
+		for i := range out {
+			out[i] = (fill + len(out) - 1) / len(out)
+		}
+		return out
+	}
+	for i, s := range proj {
+		out[i] = (fill*weight(s) + sum - 1) / sum
+	}
+	return out
 }
 
 // ---- peaks ----
@@ -624,14 +607,16 @@ func (c *schedCore) memoryRowsFor(p *core.Profile, pl core.Placement, freed map[
 		e.HostMemoryMiB = c.hostTermOn(p, pl, pn.ID) // hostmem.go: 0 unless count_host_memory
 		e.HostOverheadMiB = r.Host - e.HostMemoryMiB
 		if h := hostOf(p, pl); h != "" && h == pn.ID {
-			_, e.HostOverheadSource, e.HostOverheadMeasuredAt = c.hostOverheadOf(p, pn.ID, len(pl.Nodes)) // hostoverhead.go
+			e.HostOverheadSource = HostExtraFromSetting
+			if r.Proj != nil && r.Proj.host > 0 {
+				e.HostOverheadSource = HostFromProjection
+			}
 		}
 		if r.Proj != nil { // projshares.go
 			e.ProjectedModelMiB, e.ProjectedContextMiB, e.ProjectedComputeMiB = r.Proj.model, r.Proj.context, r.Proj.compute
+			e.ProjectedOutputMiB, e.ProjectedSelfMiB = r.Proj.output, r.Proj.self
 			e.RuntimeMiB, e.RuntimeSource = r.Proj.runtime, r.Proj.runtimeSrc
-		}
-		if r.Basis == BasisEstimated { // deviceoverhead.go: the per-device overhead in this row's figures
-			e.DeviceOverheadMiB, e.DeviceOverheadSource, e.DeviceOverheadMeasuredAt = c.deviceOverheadOf(p, pn.ID, len(pl.Nodes))
+			e.ProjectedHostMiB = r.Proj.host
 		}
 		e.FreeAvgMiB, e.FreeAvgKnown = e.FreeNowMiB, n.FreeAvgKnown
 		if n.FreeAvgKnown {
@@ -675,6 +660,9 @@ func (c *schedCore) reserveGate(p *core.Profile, pl core.Placement, victims []st
 	}
 	rows, ok := c.memoryRowsFor(p, pl, freed, len(victims) > 0)
 	if !ok {
+		if p.Kind == core.KindLlama {
+			return c.notProjectedWhy(p, pl)
+		}
 		return ""
 	}
 	if node, by := c.rowsShort(rows); by > 0 {
@@ -747,10 +735,18 @@ func (c *schedCore) planMemory(p *core.Profile, placed *core.Placement, victims 
 	}
 	rows, ok := c.memoryRowsFor(p, pl, freed, len(victims) > 0)
 	if !ok {
-		return nil
+		if p.Kind != core.KindLlama {
+			return nil
+		}
+		// no projection of pl yet: the section says why, with no rows;
+		// the projection decides, when it has run
+		m.Projection = c.planProjection(p, pl, nil)
+		m.Note = "no per-node figures until llama.cpp has projected this placement"
+		m.Decides = false
+		return m
 	}
 	m.Nodes = rows
-	if c.projectionOn() { // projection.go: nil with the setting off
+	if p.Kind == core.KindLlama {
 		m.Projection = c.planProjection(p, pl, rows)
 		if m.Projection.State == ProjectionUsed {
 			m.Note = strings.Replace(m.Note, planNote, planNoteProjected, 1)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
 )
 
 // Zone facts (zonefacts.go): role and share per member, why a node is set
@@ -104,10 +105,10 @@ func TestZone_ServerHostWithRemoteWorkersOnlyHasHelpersByBudget(t *testing.T) {
 		}
 	}
 	sharesAddUp(t, in)
-	// The share is the budget split the child was given.
+	// The share is the budget split the child was given, in 32 steps.
 	a, b := in.Nodes[0], in.Nodes[1]
-	if got, want := a.Share/b.Share, float64(a.BudgetMiB)/float64(b.BudgetMiB); math.Abs(got-want) > 1e-9 {
-		t.Fatalf("share ratio %v, budget ratio %v", got, want)
+	if got, want := a.Share, float64(a.BudgetMiB)/float64(a.BudgetMiB+b.BudgetMiB); math.Abs(got-want) > 1.0/instance.SplitSteps {
+		t.Fatalf("share %v, budget fraction %v", got, want)
 	}
 }
 

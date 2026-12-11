@@ -280,8 +280,6 @@ func (c *schedCore) handle(ev event) {
 		c.localMemRead(e)
 	case evBuilds:
 		c.buildsKnown(e.host, e.served)
-	case evHeadersRead:
-		c.headersRead()
 	default:
 		if !c.handleAgents(ev) {
 			panic(fmt.Sprintf("scheduler: unknown event %T", ev))
@@ -289,12 +287,12 @@ func (c *schedCore) handle(ev event) {
 	}
 
 	c.timers()
-	c.trackPeaks()             // reserve.go
-	c.measureHostOverheads()   // hostoverhead.go
-	c.checkHostMemorySizes()   // hostmem.go
-	c.measureDeviceOverheads() // deviceoverhead.go
+	c.trackPeaks()           // reserve.go
+	c.checkHostMemorySizes() // hostmem.go
+	c.measureResiduals()     // projresidual.go
 	c.pruneRecent()
 	c.runPasses()
+	c.prewarm()      // prewarm.go: after the queue, only when it is quiet
 	c.prunePins()    // pin.go
 	c.pruneScoped()  // scoped.go
 	c.watchFigures() // neverfits.go

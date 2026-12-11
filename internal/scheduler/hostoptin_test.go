@@ -71,6 +71,9 @@ func TestOptIn_NoFlagsOffEveryPlanAsBefore(t *testing.T) {
 		with.cfg.Defaults.CountHostMemory = false
 		without := budgetFleet(t, mem)
 		without.cfg.Defaults.CountHostMemory = false
+		// device-held checkpoints (devckpt.go) are a device charge the
+		// sizer feeds: off on both, the test is the host term
+		with.cfg.Defaults.CtxCheckpointsDevice, without.cfg.Defaults.CtxCheckpointsDevice = 0, 0
 		without.c.needs = without.c.needs.(modelCkpts).NeedProvider
 		for _, loaded := range []bool{false, true} {
 			if loaded {
@@ -94,6 +97,7 @@ func TestOptIn_NoFlagsOffEveryPlanAsBefore(t *testing.T) {
 	// a console-hosted profile without flags, off: rows identical too
 	mk := func(sizer bool) *harness {
 		h := hostHarness(t)
+		h.cfg.Defaults.CtxCheckpointsDevice = 0 // as above
 		if sizer {
 			h = withCheckpoints(h)
 		}

@@ -11,7 +11,6 @@ import (
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/estimate"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/gguf"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/modelpath"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
@@ -65,23 +64,6 @@ type NeedInfo struct {
 	// scheduler's machine, used for a host: node profile that has none of
 	// its own yet (the host overhead is added on the host node's share).
 	FromServer bool
-	// DerivedFromCtx: Need is derived (derive.go) from the measurement of the
-	// same model at this other context; 0 otherwise.
-	DerivedFromCtx int
-	// Slope: Need is read from the model's own line on this device count
-	// (ownslope.go); nil otherwise.
-	Slope *DerivedSlope
-
-	window int // the model's sliding window in tokens, 0 for none (concave in the context: ownslope.go)
-
-	// what at needs to give the need of another device count
-	figs       []learnedFig
-	serverFigs bool        // figs are the server-hosted shape's (planLearnedOf)
-	derive     *deriveFrom // figs are derived from another context (derive.go)
-	baseNeed   placer.Need
-	baseSource NeedSource
-	perDevice  int
-	fromTotal  int // the total of the measurement Need was taken from (countWords)
 }
 
 // NeedSource says where a need comes from, in the words the messages and the
@@ -89,15 +71,17 @@ type NeedInfo struct {
 type NeedSource string
 
 const (
+	// NeedConfigured is a command profile's needs_mib.
 	NeedConfigured NeedSource = "measured, needs_mib"
-	NeedEstimated  NeedSource = "estimated"
-	NeedLearned    NeedSource = "measured this run"
-	// NeedRestored is a measurement of an earlier run read from the store at
-	// start; the plan's basis says "measured on <date>, restored at start".
-	NeedRestored NeedSource = "restored at start"
-	// NeedDerived is derived from a measurement of the same model at another
-	// context (derive.go).
-	NeedDerived NeedSource = "derived"
+	// NeedProjected is a llama profile's need as llama.cpp's projection
+	// gives it (llama-fit-params): the sum of its per-device buffers on the
+	// last projected placement of its shape. It sizes a placement; the fit
+	// is decided per node on the placement's own projection (reserve.go).
+	NeedProjected NeedSource = "projected by llama.cpp"
+	// NeedFileSize is a llama profile not projected yet: the model file
+	// (every shard) sizes the placement, and the projection that runs before
+	// its first load there decides the fit.
+	NeedFileSize NeedSource = "the model file's size, until llama.cpp projects it"
 )
 
 // NeedProvider gives a profile's memory need (design 7.2). An error is a
@@ -127,7 +111,9 @@ type ConfigNeeds struct {
 	inputs map[string]tensorEntry
 	// outputs: output-layer sizes by path (deviceorder.go)
 	outputs map[string]outputEntry
-	reads   int // headers read (tests)
+	// lazies: the tensors the llama fork reads on demand, by path (lazyinput.go)
+	lazies map[string]lazyEntry
+	reads  int // headers read (tests)
 }
 
 // metaEntry is a GGUF header read, valid while the file keeps its size and
@@ -215,6 +201,41 @@ func (c *ConfigNeeds) metaOf(path string) (*gguf.Meta, error) {
 	return meta, nil
 }
 
+// DequantCellBytes is the f16 bytes per KV cell of the largest attention
+// layer of p's model (n_embd_k_gqa + n_embd_v_gqa, times 2): an RPC
+// worker's flash-attention dequant buffer per cell (projshares.go).
+func (c *ConfigNeeds) DequantCellBytes(p *core.Profile) (int, error) {
+	if p == nil || p.Kind != core.KindLlama {
+		return 0, nil
+	}
+	path, err := modelpath.Join(c.Cfg.ModelsDir, p.Model)
+	if err != nil {
+		return 0, err
+	}
+	c.mu.Lock()
+	defer supervise.Unlocked("scheduler", c.mu.Unlock)
+	m, err := c.metaOf(path)
+	if err != nil {
+		return 0, err
+	}
+	best := 0
+	for il := 0; il < m.TrunkLayers(); il++ {
+		if !m.HasKV(il) {
+			continue
+		}
+		k, err := m.NEmbdKGqa(il)
+		if err != nil {
+			return 0, err
+		}
+		v, err := m.NEmbdVGqa(il)
+		if err != nil {
+			return 0, err
+		}
+		best = max(best, (k+v)*2)
+	}
+	return best, nil
+}
+
 // Forget drops the cached need of profile name (scoped.go: a scoped name
 // may come back with other settings).
 func (c *ConfigNeeds) Forget(name string) {
@@ -250,22 +271,26 @@ func (c *ConfigNeeds) compute(p *core.Profile) (NeedInfo, error) {
 		// a stored profile the path rule refuses is kept like a missing file (cfgsvc); its load is refused here
 		return NeedInfo{}, fmt.Errorf("model file of profile %q: %w", p.Name, err)
 	}
-	if p.NeedsMiB > 0 {
-		st, err := os.Stat(path)
-		if err != nil {
-			return NeedInfo{}, c.modelFileErr(p, err)
-		}
-		return NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: st.Size()}, nil
-	}
-	meta, err := c.metaOf(path)
+	// A llama profile's need is llama.cpp's projection (reserve.go). This
+	// figure only sizes a placement before there is one: the model file,
+	// every shard. needs_mib is not used for a llama profile.
+	st, err := os.Stat(path)
 	if err != nil {
 		return NeedInfo{}, c.modelFileErr(p, err)
 	}
-	info, err := estimateFromMeta(meta, p)
-	if err != nil {
-		return NeedInfo{}, fmt.Errorf("model file %s: %w", path, err)
+	var all int64
+	for _, f := range gguf.ShardPaths(path) {
+		if fs, err := os.Stat(f); err == nil {
+			all += fs.Size()
+		}
 	}
-	return info, nil
+	if all < st.Size() {
+		all = st.Size()
+	}
+	// FileBytes is the whole model, every shard: llama.cpp's model buffers
+	// add up to it (fitparams' plausibility rule) and a projection is keyed
+	// by it.
+	return NeedInfo{Need: placer.Measured(int((all + (1 << 20) - 1) >> 20)), FileBytes: all, Source: NeedFileSize}, nil
 }
 
 // modelFileErr says why the model file of p cannot be read; a missing file
@@ -276,26 +301,4 @@ func (c *ConfigNeeds) modelFileErr(p *core.Profile, err error) error {
 		return fmt.Errorf("model file %q is missing from models_dir %q: %w", p.Model, c.Cfg.ModelsDir, err)
 	}
 	return fmt.Errorf("model file: %w", err)
-}
-
-// estimateFromMeta is the estimated need of a kind: llama profile from its
-// model's GGUF metadata and file size (meta.FileSize): the weights plus the
-// KV cache for the profile's context and slots, and the per-device compute
-// buffer that grows with the context (DeviceMiB).
-func estimateFromMeta(meta *gguf.Meta, p *core.Profile) (NeedInfo, error) {
-	elems, err := meta.KVElemsPerToken()
-	if err != nil {
-		return NeedInfo{}, err
-	}
-	parallel := max(p.Parallel, 1)
-	quant := p.KVQuant
-	if quant == "" {
-		quant = "f16"
-	}
-	kv, err := estimate.KVMiB(1, p.Ctx*parallel, elems, 0, quant)
-	if err != nil {
-		return NeedInfo{}, err
-	}
-	return NeedInfo{Need: placer.Estimated(estimate.NeedMiB(meta.FileSize, kv)), FileBytes: meta.FileSize,
-		DeviceMiB: estimate.ComputeMiB(p.Ctx * parallel), window: int(meta.WindowSize)}, nil
 }

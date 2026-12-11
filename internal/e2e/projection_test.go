@@ -3,6 +3,7 @@ package e2e
 import (
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +19,21 @@ import (
 // scripts it), two fake agents ps5-a and ps5-b, and profile split forced on
 // both with tensor_split 1:1 and needs_mib 4000.
 func projectionCluster(t *testing.T, env map[string]string, mods ...func(*fakeagent.Agent)) (*cluster, []*fakeagent.Agent) {
+	t.Helper()
+	return projectionClusterWith(t, env, splitProfile, mods...)
+}
+
+// splitProfile is projectionCluster's profile.
+const splitProfile = `  split:
+    model: split.gguf
+    ctx: 4096
+    needs_mib: 4000
+    force_nodes: [ps5-a, ps5-b]
+    tensor_split: [1, 1]
+`
+
+// projectionClusterWith is projectionCluster with these profiles.
+func projectionClusterWith(t *testing.T, env map[string]string, profiles string, mods ...func(*fakeagent.Agent)) (*cluster, []*fakeagent.Agent) {
 	t.Helper()
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
@@ -35,13 +51,7 @@ func projectionCluster(t *testing.T, env map[string]string, mods ...func(*fakeag
 		defaults: "  membership: agents\n  node_memory_projection: forced\n  fit_params_bin: \"" + strings.ReplaceAll(fake, `\`, `/`) + "\"\n",
 		args:     []string{"--programs-dir", programs},
 		env:      e,
-		profiles: `  split:
-    model: split.gguf
-    ctx: 4096
-    needs_mib: 4000
-    force_nodes: [ps5-a, ps5-b]
-    tensor_split: [1, 1]
-`,
+		profiles: profiles,
 	})
 	rpc := agenttest.Install(t, t.TempDir(), "rpc-server")
 	var agents []*fakeagent.Agent
@@ -90,16 +100,16 @@ func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
 	if n := c.countStarts("fit-print"); n != 1 {
 		t.Fatalf("%d llama-fit-params runs, want 1", n)
 	}
-	for _, s := range c.starts() {
-		if s.Mode == "fit-print" && !strings.Contains(strings.Join(s.Argv, " "), "--fit-print on") {
+	for _, s := range c.allStarts() {
+		if s.Mode == "fit-print" && !strings.Contains(strings.Join(s.Argv, " "), "--fit-print json") {
 			t.Fatalf("tool argv %q", s.Argv)
 		}
 	}
-	// a projected 10 + 100 + 50 + 600 (device_overhead_mib) = 760 on a and
-	// 10 + 2000 + 400 + 600 = 3010 on b, raised to the configured 4000 MiB
-	// with the skew kept: 807 and 3194 (by the split fraction: 2000 each,
-	// plus the skew margin)
-	want := map[string]int64{"ps5-a": 807, "ps5-b": 3194}
+	// the projection alone decides a llama load (needs_mib 4000 is ignored):
+	// model + context + compute + runtime (device_overhead_mib 128, no
+	// measured residual yet) + host terms (the Host line is 0 0 0):
+	// a = 10 + 100 + 50 + 128 = 288, b = 10 + 2000 + 400 + 128 = 2538
+	want := map[string]int64{"ps5-a": 288, "ps5-b": 2538}
 	for _, a := range agents {
 		ls := a.Launches()
 		if len(ls) != 2 {
@@ -138,25 +148,36 @@ func TestNodeMemoryProjectionBeforeTheFirstLoad(t *testing.T) {
 	}
 }
 
-// A tool that fails leaves today's plan: the load goes ahead on the
-// estimate (it fits here), nothing is kept, and the run is not repeated.
-func TestNodeMemoryProjectionToolFailsKeepsTheEstimate(t *testing.T) {
+// A tool that fails refuses the llama load: there is no estimate to fall
+// back on, so the request gets 503 (reason "no memory projection"), only
+// the pass's workers were launched, nothing is kept, and the run is not
+// repeated for the next request (same build, model file and arguments).
+func TestNodeMemoryProjectionToolFailsRefusesTheLoad(t *testing.T) {
 	c, agents := projectionCluster(t, map[string]string{"FAKELLAMA_FIT_EXIT": "1"})
-	if status, body := c.chat("split", false); status != 200 {
-		t.Fatalf("chat: %d %s", status, body)
+	status, body := c.chat("split", false)
+	if status != 503 || !strings.Contains(body, "no memory projection") {
+		t.Fatalf("chat: %d %s, want 503 no memory projection", status, body)
 	}
-	if n := c.countStarts("fit-print"); n != 1 {
-		t.Fatalf("%d llama-fit-params runs, want 1", n)
+	// a failure with nothing on stdout is taken for a build before the JSON
+	// form: the run is made once more with --fit-print on
+	if n := c.countStarts("fit-print"); n != 2 {
+		t.Fatalf("%d llama-fit-params runs, want 2 (json, then text)", n)
 	}
 	for _, a := range agents {
 		ls := a.Launches()
-		if len(ls) != 2 || ls[1].Worker == nil || ls[1].Worker.ExpectMiB < 2000 {
-			t.Fatalf("%s: launches %+v, want the pass's then the load's with the estimate's expect_mib", a.Name, ls)
+		if len(ls) != 1 || !strings.HasPrefix(ls[0].Label, "projection: ") {
+			t.Fatalf("%s: launches %+v, want only the pass's", a.Name, ls)
 		}
 	}
 	pr, _ := c.jsonGet("/api/needs")["projection"].(map[string]any)
 	if rows, _ := pr["projections"].([]any); len(rows) != 0 {
 		t.Fatalf("a failed run was kept: %v", pr)
+	}
+	if status, body := c.chat("split", false); status != 503 {
+		t.Fatalf("second chat: %d %s, want 503", status, body)
+	}
+	if n := c.countStarts("fit-print"); n != 2 {
+		t.Fatalf("%d llama-fit-params runs after a second request, want still 2", n)
 	}
 }
 
@@ -189,5 +210,115 @@ func TestNodeMemoryProjectionLoadWaitsForThePassToStop(t *testing.T) {
 	}
 	if b, _ := c.jsonGet("/api/status")["backoffs"].([]any); len(b) != 0 {
 		t.Fatalf("backoffs %v", b)
+	}
+}
+
+// TestNodeMemoryProjectionPreWarm: POST /api/projection runs the pass of
+// the placement a request would take, without a load: the agents see only
+// the pass's launches, the projection is kept, a second call answers
+// "projected already", and the plan then decides on projected figures.
+func TestNodeMemoryProjectionPreWarm(t *testing.T) {
+	c, agents := projectionCluster(t, map[string]string{"FAKELLAMA_FIT_PRINT": "RPC0:10:100:50,RPC1:10:2000:400;Host:0:0:0"})
+	if st, body := c.post("/api/projection", `{"model":"split"}`); st != 200 || !strings.Contains(body, `"result":"started"`) {
+		t.Fatalf("projection: %d %s", st, body)
+	}
+	c.waitFor("the projection kept", 20*time.Second, func() bool {
+		pr, _ := c.jsonGet("/api/needs")["projection"].(map[string]any)
+		rows, _ := pr["projections"].([]any)
+		return len(rows) == 1
+	})
+	if n := c.countStarts("fit-print"); n != 1 {
+		t.Fatalf("%d llama-fit-params runs, want 1", n)
+	}
+	for _, a := range agents {
+		ls := a.Launches()
+		if len(ls) != 1 || !strings.HasPrefix(ls[0].Label, "projection: ") {
+			t.Fatalf("%s: launches %+v, want only the pass's", a.Name, ls)
+		}
+	}
+	if len(c.runningModels()) != 0 {
+		t.Fatalf("something loaded: %v", c.runningModels())
+	}
+	if st, body := c.post("/api/projection", `{"model":"split"}`); st != 200 || !strings.Contains(body, "projected already") {
+		t.Fatalf("second projection: %d %s", st, body)
+	}
+	st, body := c.post("/api/plan", `{"model":"split"}`)
+	if st != 200 || !strings.Contains(body, `"state":"used"`) {
+		t.Fatalf("plan: %d %s", st, body)
+	}
+}
+
+// TestNodeMemoryProjectionByProbeWhileLoaded: agents that take probes
+// (agent contract 6.16). split is loaded on both nodes; the first request
+// of split2, forced on the same nodes, gets its projection pass at once by
+// a probe on each node, beside split's worker launches, which are still
+// running when the probes arrive. No pass launch of split2 is sent as a
+// launch.
+func TestNodeMemoryProjectionByProbeWhileLoaded(t *testing.T) {
+	probePort := freeLoopbackPort(t)
+	var mu sync.Mutex
+	atProbe := map[string]agentproto.LaunchState{}
+	profiles := splitProfile + `  split2:
+    model: split2.gguf
+    ctx: 4096
+    needs_mib: 4000
+    force_nodes: [ps5-a, ps5-b]
+    tensor_split: [1, 1]
+`
+	c, agents := projectionClusterWith(t, map[string]string{"FAKELLAMA_FIT_PRINT": "RPC0:10:100:50,RPC1:10:2000:400;Host:0:0:0",
+		"LLM_SCHEDULER_TEST_PROBE_PORT": strconv.Itoa(probePort)}, profiles,
+		func(a *fakeagent.Agent) {
+			a.Capabilities, a.ProbePort = []string{agentproto.CapProbe}, probePort
+			a.Refuse = func(req agentproto.LaunchRequest) *agentproto.LaunchRefusal {
+				if req.Label == "projection: split2.gguf" { // the node's launch when the probe arrives
+					st := a.LaunchState()
+					mu.Lock()
+					atProbe[a.Name] = st
+					mu.Unlock()
+				}
+				return nil
+			}
+		})
+	if status, body := c.chat("split", false); status != 200 {
+		t.Fatalf("chat split: %d %s", status, body)
+	}
+	for _, a := range agents {
+		if n := len(a.Probes()); n != 0 {
+			t.Fatalf("%s: %d probes for a pass on free nodes", a.Name, n)
+		}
+	}
+	if status, body := c.chat("split2", false); status != 200 {
+		t.Fatalf("chat split2: %d %s", status, body)
+	}
+	if n := c.countStarts("fit-print"); n != 2 {
+		t.Fatalf("%d llama-fit-params runs, want 2", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, a := range agents {
+		pr := a.Probes()
+		if len(pr) != 1 || pr[0].Label != "projection: split2.gguf" || pr[0].Worker == nil || pr[0].Worker.ExpectMiB != 0 || pr[0].Worker.ModelDir {
+			t.Fatalf("%s: probes %+v", a.Name, pr)
+		}
+		ls := a.Launches()
+		if len(ls) < 2 {
+			t.Fatalf("%s: launches %+v", a.Name, ls)
+		}
+		for _, l := range ls {
+			if l.Label == "projection: split2.gguf" {
+				t.Fatalf("%s: split2's pass was sent as a launch", a.Name)
+			}
+		}
+		// split's load launch (after its own pass's) was ready when the probe came
+		if st := atProbe[a.Name]; st.LaunchID != ls[1].LaunchID || st.State != agentproto.StateReady {
+			t.Fatalf("%s: the node's launch at the probe %+v, want split's load %s ready", a.Name, st, ls[1].LaunchID)
+		}
+		if st := a.ProbeState(); st.State != agentproto.StateExited {
+			t.Fatalf("%s: probe not stopped: %+v", a.Name, st)
+		}
+	}
+	pr, _ := c.jsonGet("/api/needs")["projection"].(map[string]any)
+	if rows, _ := pr["projections"].([]any); len(rows) != 2 {
+		t.Fatalf("projection %v", pr)
 	}
 }

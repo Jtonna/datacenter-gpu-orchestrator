@@ -120,13 +120,6 @@ func (s *Server) profileEntriesOf(ctx context.Context, cfg *config.Config) []map
 				// written by hand (needs_mib in the profile): shown as such, also
 				// when the plan rejects (the reviewer, 26 Nov)
 				e["needs_written"] = strings.HasPrefix(rep.NeedBasis, string(scheduler.NeedConfigured))
-				if rep.DerivedFromCtx > 0 {
-					e["derived_from_ctx"] = rep.DerivedFromCtx // the basis says "derived from the measurement at ctx N"
-				}
-				if sl := rep.DerivedSlope; sl != nil { // the basis says "own slope of this model on N devices"
-					e["derived_slope_mib_per_1k_ctx"] = sl.MiBPer1kCtx
-					e["derived_slope_from_ctx"] = append(append([]int{}, sl.FromCtx...), sl.ConfirmedBy...)
-				}
 			}
 			if l, ok := learned[n]; ok && l.PeakMiB > 0 {
 				e["peak_mib"], e["peak_basis"] = l.PeakMiB, l.PeakBasis // the memory reservation rule's stored peak
@@ -194,11 +187,8 @@ func hostEntry(e map[string]any, rep scheduler.PlanReport, names map[string]stri
 		name = string(rep.HostNode)
 	}
 	e["host_node"], e["host_overhead_mib"] = name, rep.HostOverheadMiB
-	if rep.HostOverheadSource != "" { // which figure: "setting" (host_overhead_mib) or "measured" there
+	if rep.HostOverheadSource != "" { // which figure: the projected Host line + host_extra_mib, or host_extra_mib alone
 		e["host_overhead_source"] = rep.HostOverheadSource
-	}
-	if !rep.HostOverheadMeasuredAt.IsZero() {
-		e["host_overhead_measured_at"] = isoTime(rep.HostOverheadMeasuredAt)
 	}
 	if rep.HostProblem != "" {
 		e["host_problem"] = rep.HostProblem

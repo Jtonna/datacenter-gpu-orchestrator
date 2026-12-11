@@ -67,6 +67,7 @@ var potluckRelease = agentproto.Release
 const (
 	envTestAgentPort  = "LLM_SCHEDULER_TEST_AGENT_PORT"
 	envTestWorkerPort = "LLM_SCHEDULER_TEST_WORKER_PORT"
+	envTestProbePort  = "LLM_SCHEDULER_TEST_PROBE_PORT"
 )
 
 const (
@@ -418,12 +419,6 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 			log.Warn("learned memory needs are kept in memory only", "err", err)
 		} else {
 			so.NeedStore = ns
-			if hist.On() {
-				so.HostReadings = func() []history.Event { // host overheads of the release before device counts
-					return hist.Query(history.Query{Types: []string{history.TLearnedNeed}, Text: "host overhead", Limit: history.MaxLimit}).Events
-				}
-				so.DeviceHistory = hist.Query // per-device rows: was each one's load cold?
-			}
 		}
 	}
 	if pl != nil {
@@ -432,6 +427,14 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		so.FitParamsBin, so.FitParamsBuild, so.FitParamsErr = pl.FitParamsTool()
 		if hist.On() {
 			pl.SetHistory(hist)
+		}
+	} else {
+		// fleet membership serves no program release: llama-fit-params must
+		// be the host program's build
+		so.FitParamsBin = cfg.Defaults.FitParamsBin
+		so.FitParamsBuild, so.FitParamsErr = fitParamsCheckHost(bg, cfg.Defaults.FitParamsBin, so.LlamaBuild)
+		if so.FitParamsErr != "" {
+			log.Warn("llama-fit-params is unavailable; llama loads are refused", "fit_params_bin", cfg.Defaults.FitParamsBin, "reason", so.FitParamsErr)
 		}
 	}
 	sched, err = scheduler.New(cfg, so)

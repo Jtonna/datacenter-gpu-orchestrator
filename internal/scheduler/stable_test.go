@@ -8,7 +8,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
 )
@@ -70,7 +69,7 @@ func stableRows(r PlanReport) string {
 	}
 	if r.Memory != nil {
 		for _, m := range r.Memory.Nodes {
-			out.Rows = append(out.Rows, row{m.ID, m.WeightsMiB, m.ContextMiB, m.FillReserveMiB, m.WillTakeMiB, m.MarginMiB, m.HostOverheadMiB, m.Basis, m.DeviceOverheadMiB})
+			out.Rows = append(out.Rows, row{m.ID, m.WeightsMiB, m.ContextMiB, m.FillReserveMiB, m.WillTakeMiB, m.MarginMiB, m.HostOverheadMiB, m.Basis, 0})
 		}
 	}
 	b, _ := json.Marshal(out)
@@ -507,94 +506,4 @@ func liveShapeDiff(t *testing.T, lower, tolA int, noPreferA bool, tolB int, noPr
 	}
 	t.Logf("live shape, console-3 lower by %d MiB, tolerance %d (no preference %v) against %d (no preference %v), %d profiles %v, %d with stored per-node figures (on exactly that set: %d against %d): on the first read %v",
 		lower, tolA, noPreferA, tolB, noPreferB, len(names), actions, len(storedSet), onStored[0], onStored[1], kinds)
-}
-
-// (Reviewer 1) A profile measured on two consoles stays measured on any two
-// consoles: the measured need is kept per shape and device count, not per
-// machine set (needstore needs_by_placement, PRIMARY KEY (shape, devices)).
-// Per-node figures and peaks apply only to the very set and split they were
-// measured on. Among equal consoles the ones with per-node figures of the
-// shape go first (after warm ones), so here the plan comes back to
-// console-4 and console-5 and their own peaks apply; without that order it
-// takes console-1 and console-2, where the peak total still holds.
-func TestStable_MeasuredOnOtherConsolesStaysMeasured(t *testing.T) {
-	plan := func(tol int, set []core.NodeID, noPrefer ...bool) PlanReport {
-		h := newHarness(t)
-		h.c.noPreferStored = len(noPrefer) > 0
-		h.cfg.Defaults.PlacementToleranceMiB = tol
-		h.cfg.Defaults.FillReserveKiBPerToken = 8
-		h.nodes(liveShapeFleet(nil, 0, 0)...)
-		p := h.llama("m", 0, func(p *core.Profile) { p.Ctx = 4096 })
-		h.needs["m"] = NeedInfo{Need: placer.Estimated(17000), FileBytes: 8 << 30}
-		h.c.putLearned(&learnedNeed{TotalMiB: 19000, key: needKeyOf(p), profile: "m", placement: set, devices: 2,
-			split: []float64{0.5, 0.5}, Nodes: []learnedNode{{ID: set[0], Fraction: 0.5, MiB: 9500, PeakMiB: 9800}, {ID: set[1], Fraction: 0.5, MiB: 9500, PeakMiB: 9800}}})
-		h.c.needs_ = map[string]NeedInfo{}
-		h.viewChanged()
-		return h.c.dryPlan("m")
-	}
-	rows := func(r PlanReport) (ids []core.NodeID, take int, basis []string) {
-		for _, n := range r.Memory.Nodes {
-			ids, take, basis = append(ids, n.ID), take+n.WillTakeMiB, append(basis, n.Basis)
-		}
-		return
-	}
-	measuredOn := []core.NodeID{"console-4", "console-5"}
-	on, off := plan(stableTol, measuredOn), plan(0, measuredOn)
-	for _, r := range []PlanReport{on, off} {
-		if r.Action != PlanStart || !r.Measured || r.NeedMiB != 19000 || len(r.Placement) != 2 {
-			t.Fatalf("%s measured %v need %d on %d", r.Action, r.Measured, r.NeedMiB, len(r.Placement))
-		}
-	}
-	if on.FitNeedMiB != off.FitNeedMiB {
-		t.Fatalf("fit need %d at 128, %d at 0", on.FitNeedMiB, off.FitNeedMiB)
-	}
-	ids, take, basis := rows(on)
-	if !slices.Equal(ids, measuredOn) || take != 2*9800 || basis[0] != BasisPeak {
-		t.Fatalf("at 128 on %v: will take %d, basis %v (want the measured set with its own peaks, 19600)", ids, take, basis)
-	}
-	plain := plan(stableTol, measuredOn, true)
-	if pids, ptake, _ := rows(plain); !slices.Equal(pids, []core.NodeID{"console-1", "console-2"}) || ptake < 2*9800 || !plain.Measured || plain.NeedMiB != 19000 {
-		t.Fatalf("without the preference on %v: will take %d, measured %v need %d", pids, ptake, plain.Measured, plain.NeedMiB)
-	}
-	oids, otake, obasis := rows(off)
-	t.Logf("measured on %v: at 128 on %v will take %d (%v); at 0 on %v will take %d (%v)", measuredOn, ids, take, basis, oids, otake, obasis)
-
-	// measured on the set the stable order takes: its own per-node peaks
-	same := plan(stableTol, []core.NodeID{"console-1", "console-2"})
-	ids, take, basis = rows(same)
-	if !same.Measured || same.NeedMiB != 19000 || take != 2*9800 || basis[0] != BasisPeak {
-		t.Fatalf("on its own set %v: measured %v need %d will take %d basis %v", ids, same.Measured, same.NeedMiB, take, basis)
-	}
-}
-
-// A host: node profile placed automatically on equal consoles is hosted by
-// the console with a measured host overhead of its shape (the first node
-// of the placement), so its host row is measured, not the setting.
-func TestStable_HostReadingConsoleHosts(t *testing.T) {
-	h := newHarness(t)
-	h.cfg.Defaults.Membership = config.MembershipAgents
-	h.cfg.Defaults.WorkerProbeInterval = 0
-	h.c.agents = true
-	h.cfg.Defaults.PlacementToleranceMiB = stableTol
-	h.nodes(liveShapeFleet(nil, 0, 0)...)
-	q := h.llama("q", 16000, func(p *core.Profile) { p.Host = core.HostNode })
-	h.c.putHostOverhead(measured(shapeOf(q), "console-5", 2, 700, h.clk.Now(), h.c.llamaBuild))
-	h.viewChanged()
-	r := h.c.dryPlan("q")
-	if r.Action != PlanStart || len(r.Placement) != 2 || r.Placement[0].ID != "console-5" {
-		t.Fatalf("%s %+v", r.Action, r.Placement)
-	}
-	var host *PlanMemoryNode
-	for i := range r.Memory.Nodes {
-		if r.Memory.Nodes[i].ID == "console-5" {
-			host = &r.Memory.Nodes[i]
-		}
-	}
-	if host == nil || host.HostOverheadMiB != 700 || host.HostOverheadSource != HostOverheadMeasured {
-		t.Fatalf("host row %+v", host)
-	}
-	h.c.noPreferStored = true
-	if r := h.c.dryPlan("q"); r.Placement[0].ID != "console-1" {
-		t.Fatalf("without the preference the host is the first by name: %+v", r.Placement)
-	}
 }

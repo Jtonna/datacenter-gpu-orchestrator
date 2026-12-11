@@ -337,7 +337,7 @@ func newTenvWith(t *testing.T, mod func(*Options, *Deps)) *tenv {
 		Updater: e.upd, RegisterRetry: 30 * time.Millisecond, ErrorRetry: 20 * time.Millisecond,
 		ProgramsRetry: 30 * time.Millisecond, ProgramsRetryIn: time.Millisecond, LaunchTick: 5 * time.Millisecond,
 		ProbeEvery: 20 * time.Millisecond, ProbeTimeout: time.Second, StatsMin: 30 * time.Millisecond,
-		ExporterPorts: []int{e.nodePort}, WorkerPort: freePort(t), HostPort: freePort(t), Logger: testLogger(),
+		ExporterPorts: []int{e.nodePort}, WorkerPort: freePort(t), HostPort: freePort(t), ProbePort: freePort(t), Logger: testLogger(),
 		// No real bind for the port checks: freePort's port is free only when
 		// it is read, and any loopback connection on the machine (this test's
 		// heartbeats, other packages' servers in a full run) may take it as

@@ -1,15 +1,12 @@
 package scheduler
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
 )
 
 // scopedMeasured loads m@e2 (ctx 8192 over production m's 4096) on node a,
@@ -59,51 +56,6 @@ func TestScopedVisibility_LearnedNeedSentence(t *testing.T) {
 	if e.Profile != "m" || e.Data["scope"] != "e2" ||
 		!strings.HasPrefix(e.Summary, "Measured the memory need of run-scoped load e2 of m at 11800 MiB") || strings.Contains(e.Summary, "m@e2") {
 		t.Fatalf("event profile %q scope %v summary %q", e.Profile, e.Data["scope"], e.Summary)
-	}
-}
-
-// A measurement of a scoped shape is stored under that shape's key, never
-// production's: production's plan at its own shape is unchanged by it, and
-// is not derived from it either (a measurement of another context of the
-// same model would otherwise feed production's estimate, derive.go).
-func TestScopedVisibility_ScopedMeasurementNeverFeedsProduction(t *testing.T) {
-	plan := func(origin string) (PlanReport, string, string) {
-		dir := t.TempDir()
-		if err := ggufgen.Write(filepath.Join(dir, "w.gguf"), ggufgen.Spec{Blocks: 32, Embd: 4096, Heads: 32, HeadsKV: 8, Context: 4 * 32768}); err != nil { // trained context covers 4 x ctx: these test the fit formula, not the cap
-			t.Fatal(err)
-		}
-		h := newHarness(t).nodes(ps5("a", 2, 15000))
-		h.c.cfg.ModelsDir = dir
-		h.c.needs = &ConfigNeeds{Cfg: h.c.cfg}
-		h.llama("w", 0, func(p *core.Profile) { p.Model, p.Ctx = "w.gguf", 32768 })
-		h.viewChanged()
-		sp := mustScoped(t, h, ScopedLoad{Model: "w", Scope: "e2", Ctx: ptrInt(8192)})
-		est, err := h.c.need(sp)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if origin != "" { // the measurement of the 8192 shape, by origin
-			h.c.putLearned(&learnedNeed{TotalMiB: est.Need.MiB + 2000, key: needKeyOf(sp), profile: origin, devices: 1, at: h.c.now})
-		}
-		prod := h.c.cfg.Profiles["w"]
-		if h.c.learnedAt(prod, 1) != nil {
-			t.Fatalf("production at its own shape found a measurement (origin %q)", origin)
-		}
-		return h.c.dryPlan("w"), shapeOf(prod), shapeOf(sp)
-	}
-	none, prodShape, scopedShape := plan("")
-	if prodShape == scopedShape {
-		t.Fatalf("one key for both shapes: %s", prodShape)
-	}
-	t.Logf("production key %s; scoped key %s", prodShape, scopedShape)
-	// control: a production profile's measurement at 8192 would be derived from
-	if other, _, _ := plan("w-8k"); other.DerivedFromCtx != 8192 {
-		t.Fatalf("control: a production measurement at 8192 is not derived from (plan %+v); the test proves nothing", other)
-	}
-	got, _, _ := plan("w@e2")
-	if got.DerivedFromCtx != 0 || got.Measured || got.NeedMiB != none.NeedMiB || got.NeedBasis != none.NeedBasis {
-		t.Fatalf("production plan fed by the scoped measurement: need %d basis %q derived %d (without it: %d %q)",
-			got.NeedMiB, got.NeedBasis, got.DerivedFromCtx, none.NeedMiB, none.NeedBasis)
 	}
 }
 

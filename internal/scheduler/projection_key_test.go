@@ -27,6 +27,8 @@ func projHarness(t *testing.T) *harness {
 	h.c.agents = true
 	h.c.llamaBuild, h.c.servedBuild = projBuild, projBuild
 	h.c.proj.bin, h.c.proj.build = "llama-fit-params", projBuild
+	h.c.proj.oracle = nil // these tests make their projections
+	h.cfg.Defaults.DeviceOverheadMiB = 600
 	h.llama("loop", 0, func(p *core.Profile) {
 		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{6, 43}, ptrDur(0)
 	})
@@ -65,7 +67,6 @@ func TestProjectionKey_ChangesWithWhatChangesTheAnswer(t *testing.T) {
 		t.Fatal("the key is not stable")
 	}
 	for name, mod := range map[string]func(*core.Profile, *core.Placement){
-		"node order":   func(_ *core.Profile, pl *core.Placement) { pl.Nodes[0], pl.Nodes[1] = pl.Nodes[1], pl.Nodes[0] },
 		"split weight": func(_ *core.Profile, pl *core.Placement) { pl.TensorSplit = []int{7, 42} },
 		"ctx":          func(p *core.Profile, _ *core.Placement) { p.Ctx = 8192 },
 		"parallel":     func(p *core.Profile, _ *core.Placement) { p.Parallel = 2 },
@@ -73,14 +74,19 @@ func TestProjectionKey_ChangesWithWhatChangesTheAnswer(t *testing.T) {
 		"flash attn":   func(p *core.Profile, _ *core.Placement) { p.FlashAttn = true },
 		"extra args":   func(p *core.Profile, _ *core.Placement) { p.ExtraArgs = []string{"-ub", "256"} },
 		"model":        func(p *core.Profile, _ *core.Placement) { p.Model = "other.gguf" },
-		"local device": func(_ *core.Profile, pl *core.Placement) {
-			pl.Nodes[1] = core.PlacedNode{ID: "host-1", Local: true, BudgetMiB: 1}
-		},
 	} {
 		if h.projKey("loop", mod) == base {
 			t.Errorf("%s: the key did not change", name)
 		}
 	}
+	// another device kind on b (a laptop GPU in its place)
+	h.view.modify("b", func(n *core.Node) { n.TotalMiB, n.SharedMemory, n.DeviceKind = 8000, false, "" })
+	h.viewChanged()
+	if h.projKey("loop", nil) == base {
+		t.Error("device kinds: the key did not change")
+	}
+	h.view.modify("b", func(n *core.Node) { n.TotalMiB, n.SharedMemory = 16000, true })
+	h.viewChanged()
 	// env: worker_model_dir changes LLAMA_RPC_FILE_LOAD
 	h.cfg.Defaults.WorkerModelDir = true
 	if h.projKey("loop", nil) == base {
@@ -131,8 +137,8 @@ func (h *harness) keyedRow(name string, devs [2]needstore.ProjectionFigures) *pr
 	return &projRow{Projection: needstore.Projection{Key: in.key, Shape: in.shape, Doc: needstore.ProjectionDoc{
 		Schema: needstore.ProjectionSchema, Key: in.keyDoc, Profile: name, Argv: in.stored, Env: in.env,
 		Devices: []needstore.ProjectionDevice{
-			{Name: in.devices[0], Node: string(pl.Nodes[0].ID), ProjectionFigures: devs[0]},
-			{Name: in.devices[1], Node: string(pl.Nodes[1].ID), ProjectionFigures: devs[1]}},
+			{Name: in.devices[0], Kind: in.kinds[0], Node: string(pl.Nodes[0].ID), ProjectionFigures: devs[0]},
+			{Name: in.devices[1], Kind: in.kinds[1], Node: string(pl.Nodes[1].ID), ProjectionFigures: devs[1]}},
 		Host: needstore.ProjectionFigures{ModelMiB: 303, ComputeMiB: 12}, LlamaBuild: projBuild, ModelBytes: projFileBytes, MeasuredAt: t0}}}
 }
 
@@ -148,33 +154,27 @@ func TestProjectionFor_TrustAndScope(t *testing.T) {
 	if row, _, why := h.c.projectionFor(p, pl, projFileBytes); row == nil {
 		t.Fatalf("not used: %q", why)
 	}
-	// another llama build in use: ignored
+	// the served release's build does not matter: the host program's does,
+	// and it is in the key
 	h.c.servedBuild = "bbbbbbb2"
-	if row, _, _ := h.c.projectionFor(p, pl, projFileBytes); row != nil {
-		t.Fatal("a projection used while the builds disagree")
+	if row, _, _ := h.c.projectionFor(p, pl, projFileBytes); row == nil {
+		t.Fatal("the served release's build hid the projection")
 	}
-	h.c.servedBuild = projBuild
-	// the setting off: nothing is used
-	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionOff
-	if row, _, why := h.c.projectionFor(p, pl, projFileBytes); row != nil || why != "node_memory_projection is off" {
-		t.Fatalf("off: %v %q", row, why)
+	h.c.llamaBuild = "bbbbbbb2"
+	if row, _, why := h.c.projectionFor(p, pl, projFileBytes); row != nil || why != noProjectionYet {
+		t.Fatalf("another host build: %v %q", row, why)
 	}
-	h.cfg.Defaults.NodeMemoryProjection = config.ProjectionForced
-	// fleet membership, a host on a node, a split from live budgets
-	h.c.agents = false
-	if row, _, _ := h.c.projectionFor(p, pl, projFileBytes); row != nil {
-		t.Fatal("used in fleet membership")
-	}
-	h.c.agents = true
+	h.c.llamaBuild = projBuild
+	// a host on a node and a split from live budgets are in scope
 	q := *p
 	q.Host = core.HostNode
-	if why := h.c.projectionScope(&q, pl); why == "" {
-		t.Fatal("a host on a node is in scope")
+	if why := h.c.projectionScope(&q, pl); why != "" {
+		t.Fatalf("a host on a node: %q", why)
 	}
 	q = *p
 	q.TensorSplit = nil
-	if why := h.c.projectionScope(&q, core.Placement{Nodes: pl.Nodes}); why == "" {
-		t.Fatal("a budget split is in scope")
+	if why := h.c.projectionScope(&q, core.Placement{Nodes: pl.Nodes}); why != "" {
+		t.Fatalf("a budget split: %q", why)
 	}
 }
 

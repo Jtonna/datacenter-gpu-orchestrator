@@ -121,7 +121,7 @@ func TestSplitFractions(t *testing.T) {
 			}
 		}
 	}
-	near(SplitFractions(core.Profile{}, pl), 0.6, 0.3, 0.1)                              // budgets, as BuildArgs
+	near(SplitFractions(core.Profile{}, pl), 19.0/32, 10.0/32, 3.0/32)                   // budgets in 32 steps, as BuildArgs
 	near(SplitFractions(core.Profile{TensorSplit: []int{1, 1, 2}}, pl), 0.25, 0.25, 0.5) // profile split
 	pl.TensorSplit = []int{2, 1, 1}
 	near(SplitFractions(core.Profile{TensorSplit: []int{1, 1, 2}}, pl), 0.5, 0.25, 0.25)                               // placement split wins

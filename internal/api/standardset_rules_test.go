@@ -150,13 +150,14 @@ func TestStandardSet_StatesAndTicks(t *testing.T) {
 	e, svc, _ := ssEnv(t)
 	small := ssGet(t, e, "small-measured.gguf")
 	for _, r := range small.Rows {
-		if r.State != "fits" || r.NeedSource != "measured for this shape" || !r.Selected || !r.Tickable || r.NeedNote != "" {
+		// no projection of these shapes has run: they fit by the model file's size
+		if r.State != "fits-by-estimate" || r.NeedSource != "model file size, not projected yet" || !r.Selected || !r.Tickable || r.NeedNote != "" {
 			t.Fatalf("small: %+v", r)
 		}
 	}
 	big := ssGet(t, e, "big-measured.gguf")
 	for _, r := range big.Rows {
-		if r.State != "does-not-fit" || r.Tickable || r.Selected || !strings.HasPrefix(r.Reason, "by the measured need it does not fit even with nothing loaded") {
+		if r.State != "estimate-does-not-fit" || !strings.HasPrefix(r.Reason, "not projected: by the model file's size it does not fit even with nothing loaded") {
 			t.Fatalf("big: %+v", r)
 		}
 	}
@@ -166,7 +167,7 @@ func TestStandardSet_StatesAndTicks(t *testing.T) {
 		t.Fatalf("huge default: %+v", r16)
 	}
 	if r16.State != "fits-by-estimate" || !r16.Selected || r64.State != "estimate-does-not-fit" || r64.Selected || !r64.Tickable ||
-		!strings.HasPrefix(r64.Reason, "not measured: by the file estimate it does not fit") || slices.Contains(h.ToWrite, "huge:64k") {
+		!strings.HasPrefix(r64.Reason, "not projected: by the model file's size it does not fit") || slices.Contains(h.ToWrite, "huge:64k") {
 		t.Fatalf("huge: %+v / %+v / %v", r16, r64, h.ToWrite)
 	}
 	u := ssGet(t, e, "unknown.gguf")
@@ -178,10 +179,10 @@ func TestStandardSet_StatesAndTicks(t *testing.T) {
 	// the POST's ids: refused unless they are rows of the call that may be ticked
 	rev := svc.Revision()
 	for body, want := range map[string]string{
-		`{"comment":"x","ids":["nope"]}`:             "nope is not one of this call's rows",
-		`{"comment":"x","ids":["big-measured:16k"]}`: "big-measured:16k cannot be written: by the measured need",
-		`{"comment":"x","ids":"huge:64k"}`:           "ids must be a list",
-		`{"comment":"x","ids":["gemma-3-12b:64k"]}`:  "is not one of this call's rows",
+		`{"comment":"x","ids":["nope"]}`:            "nope is not one of this call's rows",
+		`{"comment":"x","ids":["nope2"]}`:           "nope2 is not one of this call's rows",
+		`{"comment":"x","ids":"huge:64k"}`:          "ids must be a list",
+		`{"comment":"x","ids":["gemma-3-12b:64k"]}`: "is not one of this call's rows",
 	} {
 		file := "big-measured.gguf"
 		if strings.Contains(body, "nope") || strings.Contains(body, "huge") || strings.Contains(body, "gemma") {
@@ -294,39 +295,19 @@ func toAny(ss []string) []any {
 	return out
 }
 
-// The labels (live's list, 26 Nov): a need derived from other contexts is
-// never "measured for this shape" (an own-slope figure is placer.Measured
-// too), and the state is that of the need on the zones the fit was decided
-// on; when that figure is not the plan's, the row names both.
-func TestStandardSet_DerivedLabelAndTwoFigures(t *testing.T) {
-	slope := &scheduler.DerivedSlope{MiBPer1kCtx: 56, Devices: 6}
-	own := scheduler.PlanReport{NeedMiB: 17627, Measured: true, DerivedSlope: slope, NeedBasis: "own slope of this model on 6 devices"}
-	if got := needSource(own); got != "derived" {
-		t.Fatalf("own slope: %q", got)
+// The labels: a need llama.cpp projected for the shape is "projected for
+// this shape"; before a projection the model file sizes it.
+func TestStandardSet_NeedLabels(t *testing.T) {
+	if got := needSource(scheduler.PlanReport{NeedMiB: 9000, Measured: true, NeedBasis: "projected by llama.cpp on 2026-12-10"}); got != "projected for this shape" {
+		t.Fatalf("projected: %q", got)
 	}
-	if got := needSource(scheduler.PlanReport{NeedMiB: 9000, Measured: true, DerivedFromCtx: 32768}); got != "derived" {
-		t.Fatalf("formula step: %q", got)
+	if got := needSource(scheduler.PlanReport{NeedMiB: 9000, Measured: true, NeedBasis: string(scheduler.NeedFileSize)}); got != "model file size, not projected yet" {
+		t.Fatalf("file size: %q", got)
 	}
-	if got := needSource(scheduler.PlanReport{NeedMiB: 9000, Measured: true}); got != "measured for this shape" {
-		t.Fatalf("measured: %q", got)
-	}
-	for src, want := range map[scheduler.NeedSource]string{scheduler.NeedOwnSlope: "derived", scheduler.NeedDerived: "derived", scheduler.NeedRestored: "measured for this shape",
-		scheduler.NeedLearned: "measured for this shape", scheduler.NeedEstimated: "estimate"} {
+	for src, want := range map[scheduler.NeedSource]string{scheduler.NeedProjected: "projected for this shape",
+		scheduler.NeedConfigured: "needs_mib", scheduler.NeedFileSize: "model file size, not projected yet"} {
 		if got := zonesSource(scheduler.CandidatePlan{ZonesNeedKnown: true, ZonesNeedSource: src}); got != want {
 			t.Errorf("zones source %q: %q, want %q", src, got, want)
 		}
-	}
-	// gemma-4-12b:256k on live: 18,499 on 6 devices in the plan, 105,440 on the 4 max_pool allows
-	gem := scheduler.PlanReport{NeedMiB: 18499, Measured: true, DerivedSlope: slope, NeedBasis: "own slope of this model on 6 devices",
-		Action: scheduler.PlanReject, Reason: "placer: need 105440 MiB (requires 113632 MiB) exceeds cluster capacity 55692 MiB"}
-	cp := scheduler.CandidatePlan{Report: gem, MayUse: 4, ByPool: true, ZonesCount: 4, ZonesNeedMiB: 105440, ZonesNeedKnown: true, ZonesNeedSource: scheduler.NeedDerived}
-	want := "/api/plan shows 18,499 MiB, the need on the count of devices its figure rests on (own slope of this model on 6 devices); " +
-		"with nothing loaded it may use at most 4 zones (the setting max_pool), and on 4 its need is 105,440 MiB (derived): the figure the fit was decided on; the plan's message quotes this one"
-	if got := zonesNeedNote(gem, cp, false); got != want {
-		t.Fatalf("note:\n%s\nwant\n%s", got, want)
-	}
-	gem.Reason = "placer: need 18499 MiB (requires 18499 MiB) does not fit the available nodes"
-	if got := zonesNeedNote(gem, cp, false); !strings.HasSuffix(got, "; the plan's message quotes 18,499 MiB, the need before a zone count is chosen") {
-		t.Fatalf("note on a does-not-fit: %s", got)
 	}
 }

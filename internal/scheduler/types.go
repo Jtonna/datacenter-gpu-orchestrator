@@ -31,6 +31,7 @@ const (
 	ReasonPinUnusable       Reason = "chosen zone unusable"     // 409, a chosen node is lost, offline, excluded, paused, set aside or outside the pool (pin.go)
 	ReasonClientGone        Reason = "client gone"              // 499, the caller's context ended
 	ReasonInternal          Reason = "internal error"           // 500, a read-only query panicked (recovered, counted in /api/system)
+	ReasonNoProjection      Reason = "no memory projection"     // 503, llama.cpp's projection of the placement failed or the tool is missing (projpass.go)
 )
 
 // Error is the error type of every failed Acquire or Load. Status is the
@@ -528,12 +529,6 @@ type PlanReport struct {
 	// "measured this run".
 	FitNeedMiB int
 	NeedBasis  string
-	// DerivedFromCtx: the need is derived from a measurement of the same
-	// model at this other context (NeedBasis says so); 0 otherwise.
-	DerivedFromCtx int
-	// DerivedSlope: the need is read from the model's own line on one device
-	// count (NeedBasis says so); nil otherwise.
-	DerivedSlope *DerivedSlope
 	// Warning is set when defaults.forced_fit_check is warn and the forced
 	// nodes' free memory is below the need: the load would start anyway.
 	Warning string
@@ -563,12 +558,11 @@ type PlanReport struct {
 	HostNode        core.NodeID
 	HostOverheadMiB int
 	// HostOverheadSource says which figure HostOverheadMiB is:
-	// HostOverheadFromSetting (host_overhead_mib) or HostOverheadMeasured
-	// (measured on the host node for this shape, at
-	// HostOverheadMeasuredAt; hostoverhead.go). Empty for the server.
-	HostOverheadSource     string    `view:"omitempty"`
-	HostOverheadMeasuredAt time.Time `view:"omitempty"`
-	HostProblem            string
+	// HostFromProjection (the projected Host line on a shared-memory host,
+	// plus host_overhead_mib) or HostExtraFromSetting (host_overhead_mib alone).
+	// Empty for the server.
+	HostOverheadSource string `view:"omitempty"`
+	HostProblem        string
 	// HostAuto: the host is chosen at load time among the placed nodes
 	// (hostauto.go: host: node without force_nodes, or auto_host). Host
 	// and HostNode are then the choice for this plan's placement, and
@@ -629,8 +623,17 @@ type PlanProjection struct {
 	LlamaBuild string    `view:"omitempty"`
 	ToolMS     int64     `view:"omitempty"`
 	// HostModelMiB is what llama.cpp projects for the model in the host
-	// process's own memory.
+	// process's own memory; HostLazyMiB the part of it llama.cpp reports as
+	// read on demand from the mapped file (the tool's JSON form only; the
+	// host is then charged min(it, host_lazy_resident_mib) for it without
+	// reading the model's tensor list).
 	HostModelMiB int `view:"omitempty"`
+	HostLazyMiB  int `view:"omitempty"`
+	// SelfCheck is "failed" when a load's log disagreed with the
+	// projection (selfcheck.go): the rows are then the logged figures, and
+	// Reason says which load and where. "" otherwise.
+	SelfCheck   string    `view:"omitempty"`
+	SelfCheckAt time.Time `view:"omitempty"`
 }
 
 // PlanMemoryNode is one node of PlanMemory. AvailableMiB is the figure the
@@ -657,31 +660,35 @@ type PlanMemoryNode struct {
 	MarginMiB      int
 	MarginRule     string
 	RemainsMiB     int
-	// HostOverheadMiB is host_overhead_mib on the node that hosts the load
-	// (in ContextMiB and WillTakeMiB already); 0 on any other node.
+	// HostOverheadMiB is what the host process takes on the node that hosts
+	// the load beside its device buffers: its projected Host line on a
+	// shared-memory node, plus host_overhead_mib (in ContextMiB and WillTakeMiB
+	// already); 0 on any other node.
 	HostOverheadMiB int
 	// HostMemoryMiB is the host process's checkpoints and prompt cache on
 	// the host node when count_host_memory counts them (hostmem.go; in
 	// ContextMiB and WillTakeMiB already); 0 otherwise.
 	HostMemoryMiB int `view:"omitempty"`
-	// HostOverheadSource and HostOverheadMeasuredAt say, on the host row,
-	// which figure HostOverheadMiB is (as PlanReport's); empty elsewhere.
-	HostOverheadSource     string    `view:"omitempty"`
-	HostOverheadMeasuredAt time.Time `view:"omitempty"`
-	// DeviceOverheadMiB is, for an estimated need, the per-device overhead
-	// in WillTakeMiB on this node (device_overhead_mib, or the figure
-	// measured on this node for this shape and device count), with its
-	// source and date; zero and empty for a measured need.
-	DeviceOverheadMiB        int       `view:"omitempty"`
-	DeviceOverheadSource     string    `view:"omitempty"`
-	DeviceOverheadMeasuredAt time.Time `view:"omitempty"`
-	// On a row of basis projected: the model, context and compute buffers
-	// llama.cpp projects on the node and the device runtime added (the
-	// node's measured residual or device_overhead_mib, RuntimeSource);
-	// absent on any other row (projshares.go).
+	// HostOverheadSource says, on the host row, what HostOverheadMiB is
+	// (HostFromProjection or HostExtraFromSetting); empty elsewhere.
+	HostOverheadSource string `view:"omitempty"`
+	// ProjectedHostMiB is, on the host row of a shared-memory host, the Host
+	// line llama.cpp projects (the lazily read tensors charged
+	// host_lazy_resident_mib; its output buffer in it when the projection
+	// reports one), part of HostOverheadMiB.
+	ProjectedHostMiB int `view:"omitempty"`
+	// On a row of basis projected: the model, context, compute and output
+	// buffers llama.cpp projects on the node and the device runtime added
+	// (the node's measured residual or device_overhead_mib, RuntimeSource);
+	// absent on any other row (projshares.go). ProjectedOutputMiB and
+	// ProjectedSelfMiB come from the tool's JSON form only: self is what is
+	// charged for the device (the four buffers as llama.cpp sums them, each
+	// rounded up on its own); without it, model + context + compute.
 	ProjectedModelMiB   int    `view:"omitempty"`
 	ProjectedContextMiB int    `view:"omitempty"`
 	ProjectedComputeMiB int    `view:"omitempty"`
+	ProjectedOutputMiB  int    `view:"omitempty"`
+	ProjectedSelfMiB    int    `view:"omitempty"`
 	RuntimeMiB          int    `view:"omitempty"`
 	RuntimeSource       string `view:"omitempty"`
 	// SpareMiB is AvailableMiB - WillTakeMiB: what the node keeps beyond
