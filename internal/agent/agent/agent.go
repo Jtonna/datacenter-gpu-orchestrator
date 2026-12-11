@@ -74,9 +74,9 @@ type Options struct {
 	LeaveMarker string
 	// Central logging (CR-10). LogsOff is --logs off: no shipper at all.
 	// LogBufferBytes is the ring (--log-buffer-mib; 0: 8 MiB). JournalDir is
-	// --journal-dir: a mounted journal folder for a Docker install, which
-	// ships no system log without it. A bare install follows the machine's
-	// own journal.
+	// --journal-dir, accepted for older install files and not used: the
+	// agent ships only Potluck's own work (its lines and launch output), not
+	// the machine's system log.
 	LogsOff        bool
 	LogBufferBytes int
 	JournalDir     string
@@ -148,14 +148,10 @@ type Deps struct {
 	FileCache filecache.Sys
 
 	// Central logging (CR-10). LogsHTTP is the log sender's own client (nil:
-	// its own default). Journal starts the journal follower (nil:
-	// journalctl). Monotonic reads CLOCK_MONOTONIC, for journal entries, and
-	// BootID the kernel's boot id, read once at start for journal entries,
-	// the heartbeat and start-up reporting (nil: the real ones). LaunchLogEvery is how often
-	// the launch log is read (default 250 ms).
+	// its own default). BootID reads the kernel's boot id, once at start, for
+	// the heartbeat and start-up reporting (nil: the real one).
+	// LaunchLogEvery is how often the launch log is read (default 250 ms).
 	LogsHTTP       *http.Client
-	Journal        logship.JournalStart
-	Monotonic      func() (time.Duration, error)
 	BootID         func() string
 	LaunchLogEvery time.Duration
 
@@ -788,17 +784,6 @@ func (a *Agent) startLogShipping(ctx context.Context, wg *sync.WaitGroup) {
 		}
 		a.launchTail.Run(ctx)
 	}()
-	// The system log: the machine's own journal on a bare install; on a
-	// Docker install only a journal folder given with --journal-dir.
-	if a.opt.Install == agentproto.InstallBare || a.opt.JournalDir != "" {
-		mono := a.deps.Monotonic
-		if mono == nil {
-			mono = osx.MonotonicNow
-		}
-		j := &logship.Journal{Ship: a.Ship, Start: a.deps.Journal, Dir: a.opt.JournalDir, Monotonic: mono, BootID: a.bootID}
-		wg.Add(1)
-		go func() { defer wg.Done(); j.Run(ctx) }()
-	}
 }
 
 // reviveLoop starts an exporter again that should run and does not (its

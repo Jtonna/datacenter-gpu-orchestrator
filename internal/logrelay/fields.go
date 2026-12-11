@@ -4,11 +4,17 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 )
 
 // The trusted fields (design section 8). Potluck sets them for a whole
 // request; a sender cannot set them.
 const (
+	// FieldHost is the machine's name and FieldRole its part (logschema): set
+	// for a whole request like the other trusted fields.
+	FieldHost       = logschema.FieldHost
+	FieldRole       = logschema.FieldRole
 	FieldNodeID     = "node_id"
 	FieldNodeName   = "node_name"
 	FieldPlatform   = "platform"
@@ -28,12 +34,12 @@ const (
 )
 
 // trustedFields is every trusted field name, in a fixed order.
-var trustedFields = []string{FieldNodeID, FieldNodeName, FieldPlatform, FieldRelease, FieldSource,
+var trustedFields = []string{FieldHost, FieldRole, FieldNodeID, FieldNodeName, FieldPlatform, FieldRelease, FieldSource,
 	FieldLaunchID, FieldProfile, FieldActor, FieldClientAddr, FieldInstanceKey}
 
 // streamFields is the store's _stream_fields argument: the fields that name
-// a log stream.
-const streamFields = "source,node_id,unit"
+// a log stream (logschema.StreamFields: app, host, service).
+const streamFields = logschema.StreamFields
 
 // maxFieldValue bounds one trusted value, in bytes.
 const maxFieldValue = 256
@@ -84,14 +90,14 @@ func cleanValue(v string) string {
 //
 //	extra_fields=<name>=<value>,<name>=<value>...   the trusted fields
 //	ignore_fields=<name>,<name>...                   the trusted fields this request does not set
-//	_stream_fields=source,node_id,unit
+//	_stream_fields=host,service,source
 //
 // A field with an empty value is left out of extra_fields (the store refuses
 // an empty value) and is in ignore_fields instead, so a line cannot set it
 // either. No name is in both lists.
 func storeQuery(fields []Field) string {
-	var extra []string
-	set := map[string]bool{}
+	extra := []string{logschema.FieldApp + "=" + logschema.AppPotluck} // every record Potluck writes is its own
+	set := map[string]bool{logschema.FieldApp: true}
 	for _, f := range fields {
 		v := cleanValue(f.Value)
 		if v == "" || set[f.Name] {

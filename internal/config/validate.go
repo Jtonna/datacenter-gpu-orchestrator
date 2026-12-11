@@ -563,25 +563,19 @@ func (c *Config) validateBench(add func(string, ...any)) {
 	}
 }
 
-// Bounds of the logging settings (sanity limits).
-const (
-	MaxLogsRetentionDays = 3650
-	MaxLogsMaxDiskGiB    = 100000
-)
-
 // validateLogs checks the central logging settings (CR-10).
 func (c *Config) validateLogs(add func(string, ...any)) {
 	l := c.Logs
-	if l.RetentionDays < 1 || l.RetentionDays > MaxLogsRetentionDays {
-		add("logs_retention_days must be 1 to %d, got %d", MaxLogsRetentionDays, l.RetentionDays)
-	}
-	if l.MaxDiskGiB < 1 || l.MaxDiskGiB > MaxLogsMaxDiskGiB {
-		add("logs_max_disk_gib must be 1 to %d, got %d", MaxLogsMaxDiskGiB, l.MaxDiskGiB)
-	}
 	if l.PushURL != "" {
 		u, err := url.Parse(l.PushURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Fragment != "" {
 			add("logs_push_url must be empty or an http:// or https:// address without a user or a fragment, got %q", l.PushURL)
+		}
+	}
+	if l.StoreURL != "" {
+		u, err := url.Parse(l.StoreURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			add("logs_store_url must be empty or an http:// or https:// address without a user, a query or a fragment, got %q", l.StoreURL)
 		}
 	}
 }

@@ -36,11 +36,11 @@ const (
 //
 // It checks in exactly the same order as evictables' skip logic:
 //
-//	1) state != stReady
-//	2) not past hold
-//	3) busy and clock < drain_after
-//	4) onNoAuto
-//	5) no node of placement passes the evictables filter
+//  1. state != stReady
+//  2. not past hold
+//  3. busy and clock < drain_after
+//  4. onNoAuto
+//  5. no node of placement passes the evictables filter
 //
 // When in is evictable it returns "".
 //

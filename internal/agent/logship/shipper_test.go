@@ -22,7 +22,7 @@ func TestRequestShape(t *testing.T) {
 	r.register(testObj(1))
 	r.agentLine("agent line")
 	r.ship.Add(Key{Source: agentproto.LogSourceLaunch, LaunchID: "ln-1"}, Line{Mono: r.clock.Now(), Msg: "launch line"})
-	r.ship.Add(JournalKey, Line{Mono: r.clock.Now(), Msg: "kernel line", Unit: "kernel", Level: "info"})
+	r.ship.Add(Key{Source: agentproto.LogSourceLaunch, LaunchID: "ln-2"}, Line{Mono: r.clock.Now(), Msg: "second launch line", Level: "info"})
 	eventually(t, 5*time.Second, "three requests", func() bool { return len(r.sink.requests()) == 3 })
 	seen := map[string]bool{}
 	for _, q := range r.sink.requests() {
@@ -38,7 +38,7 @@ func TestRequestShape(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"source=agent", "launch_id=ln-1&source=launch", "source=journal"} {
+	for _, want := range []string{"source=agent", "launch_id=ln-1&source=launch", "launch_id=ln-2&source=launch"} {
 		if !seen[want] {
 			t.Fatalf("no request %q in %v", want, seen)
 		}

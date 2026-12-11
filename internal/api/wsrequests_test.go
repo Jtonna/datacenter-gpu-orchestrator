@@ -91,6 +91,11 @@ func TestWSRequests_SnapshotChangesAndTicks(t *testing.T) {
 	t.Cleanup(g.open)
 	e := newEnv(t, g, func(o *Options) { o.WSRequestsTick = 30 * time.Millisecond })
 	e.post("/v1/chat/completions", chat("alpha")).Body.Close() // one finished row before anyone listens
+	// The row ends after the answer has gone out (then the activity record
+	// is written): wait for it, or the snapshot can still say running.
+	eventually(t, "the first request ended", func() bool {
+		return len(jsonOf(t, body(t, e.get("/api/metrics/activity")))["data"].([]any)) == 1
+	})
 
 	c := dialWS(t, e, nil)
 	c.until(t, TopicHello, 3*time.Second)

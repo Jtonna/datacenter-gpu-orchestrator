@@ -14,11 +14,11 @@ import (
 // a model's input layer (token embeddings, per-layer token tables: every
 // tensor that is neither in a block nor the output layer) in the host
 // process's own memory, never on a GPU or RPC device. On the scheduler's
-// machine that is its RAM, outside every node's figures; on a console host
-// it is the console's memory, the same memory as its device share. The
-// load log of qwen4-35b shows it: the OMEN host held 11,259 MiB of it
-// (per_layer_token_embd 10,987 + token_embd 273), and the console host of
-// the C2 canary allocated the same 11 GB beside its 7.2 GB share: it ran out
+// machine that is its RAM, outside every node's figures; on a shared-memory
+// host it is the node's one memory, the same memory as its device share. The
+// load log of qwen4-35b shows it: the scheduler's own host held 11,259 MiB of
+// it (per_layer_token_embd 10,987 + token_embd 273), and the shared-memory
+// host of the C2 canary allocated the same 11 GB beside its 7.2 GB share: it ran out
 // at 37 % of the load, 2.8 GB below the plan, which had charged the host
 // 1,024 MiB (host_overhead_mib) for all of it.
 //

@@ -3,7 +3,6 @@ package agent
 import (
 	"bufio"
 	"compress/gzip"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -110,43 +109,16 @@ func logsObj(rev int64) *agentproto.Logs {
 		DenyUnits: []string{}}
 }
 
-// journalFlood produces journal entries as fast as they are read.
-type journalFlood struct {
-	n   atomic.Int64
-	pos int
-}
-
-var floodLine = []byte(`{"MESSAGE":"` + strings.Repeat("j", 200) + `","_SYSTEMD_UNIT":"flood.service","_BOOT_ID":"b1","__MONOTONIC_TIMESTAMP":"1000000"}` + "\n")
-
-func (f *journalFlood) Read(p []byte) (int, error) {
-	n := 0
-	for n < len(p) {
-		c := copy(p[n:], floodLine[f.pos:])
-		n, f.pos = n+c, f.pos+c
-		if f.pos == len(floodLine) {
-			f.pos = 0
-			f.n.Add(1)
-		}
-	}
-	return n, nil
-}
-func (f *journalFlood) Close() error { return nil }
-
 // newLogsTenv is the usual test agent with a Potluck that hands out a logs
 // object (offer false: one that does not, as release 0.1.0 and a Potluck
-// with logging off). The journal is a fake follower, started through
-// --journal-dir (a Docker install has no system log without it).
+// with logging off). --journal-dir is set as an older install file does: it
+// starts nothing.
 func newLogsTenv(t *testing.T, offer bool, mod func(*Options, *Deps)) (*tenv, *logSink, *atomic.Int32) {
 	t.Helper()
 	sink := &logSink{obj: logsObj(1)}
 	var journalStarts atomic.Int32
 	e := newTenvWith(t, func(o *Options, d *Deps) {
 		o.JournalDir = "/host/journal"
-		d.Journal = func(ctx context.Context, dir string) (io.ReadCloser, error) {
-			journalStarts.Add(1)
-			return io.NopCloser(strings.NewReader(`{"MESSAGE":"from the journal","_SYSTEMD_UNIT":"sshd.service","_BOOT_ID":"b1","__MONOTONIC_TIMESTAMP":"1000000"}` + "\n")), nil
-		}
-		d.Monotonic = func() (time.Duration, error) { return time.Second, nil }
 		d.BootID = func() string { return "b1" }
 		d.LaunchLogEvery = 10 * time.Millisecond
 		d.LogsHTTP = &http.Client{Timeout: 3 * time.Second}
@@ -185,8 +157,9 @@ func newLogsTenv(t *testing.T, offer bool, mod func(*Options, *Deps)) (*tenv, *l
 	return e, sink, &journalStarts
 }
 
-// The agent ships its own lines, launch output and the journal, each as its
-// own source, with Potluck's time; the heartbeat carries the figures.
+// The agent ships its own lines and launch output, each as its own source,
+// with Potluck's time, and never the system log; the heartbeat carries the
+// figures.
 func TestAgentShipsItsLines(t *testing.T) {
 	e, sink, _ := newLogsTenv(t, true, nil)
 	e.start()
@@ -200,9 +173,6 @@ func TestAgentShipsItsLines(t *testing.T) {
 	if l["_time"] != "2026-11-21T10:00:00Z" || l["level"] != "info" || l["node_id"] != nil {
 		t.Fatalf("%v", l)
 	}
-	agenttest.Eventually(t, 10*time.Second, "journal line", func() bool {
-		return sink.find("source=journal", "from the journal") != nil
-	})
 	// Launch output: the launch's own log file, as the launch writes it.
 	if w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck); w.Code != 202 {
 		t.Fatal(w.Code, w.Body.String())
@@ -319,8 +289,8 @@ func beatsDuring(e *tenv, d time.Duration) (n int, worst time.Duration) {
 }
 
 // The heartbeat and a launch start keep their time while the log sender
-// hangs (Potluck never answers a push), the ring is full and the journal
-// reader gets lines as fast as it can read them.
+// hangs (Potluck never answers a push), the ring is full and the agent
+// logs as fast as it can.
 //
 // The heartbeat is compared with a baseline taken just before on the same
 // machine with logging off, so a slow or loaded test machine slows both and
@@ -332,20 +302,15 @@ func TestLoggingNeverHoldsUpHeartbeatOrLaunch(t *testing.T) {
 	baseN, baseWorst := beatsDuring(base, 1800*time.Millisecond)
 	base.stop()
 
-	flood := &journalFlood{}
 	e, sink, _ := newLogsTenv(t, true, func(o *Options, d *Deps) {
 		o.LogBufferBytes = 256 << 10
-		d.Journal = func(ctx context.Context, dir string) (io.ReadCloser, error) { return flood, nil }
 	})
 	sink.mu.Lock()
 	sink.hang = make(chan struct{})
 	sink.mu.Unlock()
 	e.start()
 	e.waitReady()
-	agenttest.Eventually(t, 10*time.Second, "ring full and dropping", func() bool {
-		return e.a.Ship.On() && e.a.Ship.Ring().DroppedTotal() > 10_000
-	})
-	// The agent logs a lot of its own as well.
+	// The agent logs as fast as it can.
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -360,6 +325,9 @@ func TestLoggingNeverHoldsUpHeartbeatOrLaunch(t *testing.T) {
 			}
 		}
 	}()
+	agenttest.Eventually(t, 10*time.Second, "ring full and dropping", func() bool {
+		return e.a.Ship.On() && e.a.Ship.Ring().DroppedTotal() > 10_000
+	})
 	var w *httptest.ResponseRecorder
 	var took time.Duration
 	launched := make(chan struct{})
@@ -387,9 +355,9 @@ func TestLoggingNeverHoldsUpHeartbeatOrLaunch(t *testing.T) {
 	if b := e.a.Ship.Ring().Bytes(); b > 256<<10 {
 		t.Fatalf("ring %d bytes", b)
 	}
-	if len(sink.all()) != 0 || flood.n.Load() < 10_000 {
-		t.Fatalf("pushes %d, journal lines read %d", len(sink.all()), flood.n.Load())
+	if len(sink.all()) != 0 {
+		t.Fatalf("pushes %d", len(sink.all()))
 	}
-	t.Logf("%d heartbeats, longest gap %v (logging off: %d, %v); launch start %v; journal lines read %d; dropped %d",
-		n, worst, baseN, baseWorst, took, flood.n.Load(), e.a.Ship.Ring().DroppedTotal())
+	t.Logf("%d heartbeats, longest gap %v (logging off: %d, %v); launch start %v; dropped %d",
+		n, worst, baseN, baseWorst, took, e.a.Ship.Ring().DroppedTotal())
 }

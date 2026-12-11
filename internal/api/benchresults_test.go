@@ -70,7 +70,9 @@ func TestBenchResultsByModelAndTaskCount(t *testing.T) {
 	if _, has := jsonOf(t, b)["models"].([]any)[0].(map[string]any)["file_gone"]; has {
 		t.Fatalf("a model still here is marked gone: %s", b)
 	}
-	e.api.opts.modelFiles = func() []ModelFile { return []ModelFile{{File: "other.gguf", Exists: true}, {File: file, Exists: false}} }
+	e.api.opts.modelFiles = func() []ModelFile {
+		return []ModelFile{{File: "other.gguf", Exists: true}, {File: file, Exists: false}}
+	}
 	_, b, _ = e.do("GET", "/api/bench/results/models", "")
 	if jsonOf(t, b)["models"].([]any)[0].(map[string]any)["file_gone"] != true {
 		t.Fatalf("a model whose file is gone is not marked: %s", b)

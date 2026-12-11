@@ -3,6 +3,12 @@
 // for Potluck's log, source host for a child's output, with profile and
 // instance_id.
 //
+// The logging standard (internal/logschema): every line carries host (the
+// local node's name), role (scheduler for Potluck's own lines, host for its
+// llama-server), service (potluck, llama-server) and a level from logschema's
+// words; a child's lines go through the same noise policy as a node's
+// (Options.Rules, the relay's engine).
+//
 // It is the agent's shipper (internal/agent/logship) with its producers
 // pointed at the store's intake: one RAM ring (8 MiB by default, oldest lines
 // dropped first, the next batch of that source saying how many), one
@@ -30,6 +36,7 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/logship"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logrelay"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
 )
 
@@ -53,7 +60,10 @@ type Options struct {
 	On        func() bool
 	InsertURL func([]logrelay.Field) string
 	// Node is the local node's id and name, read when a batch is sent.
-	Node    func() (id, name string)
+	Node func() (id, name string)
+	// Rules decides a child's line by the noise policy (logrelay.Relay.DecideOwn);
+	// nil keeps every line. tag comes back on the count records of its window.
+	Rules   func(k logschema.Key, l logschema.Line, tag any) logschema.Decision
 	Release string
 	// Platform defaults to <GOOS>-<GOARCH>.
 	Platform       string
@@ -147,13 +157,23 @@ func (s *Shipper) check() {
 // target is the store intake address of a batch of key k.
 func (s *Shipper) target(k logship.Key) string {
 	id, name := s.o.Node()
-	f := []logrelay.Field{{Name: logrelay.FieldNodeID, Value: id}, {Name: logrelay.FieldNodeName, Value: name},
+	return s.o.InsertURL(s.fields(k, id, name))
+}
+
+// fields are the trusted fields of a batch of key k.
+func (s *Shipper) fields(k logship.Key, id, name string) []logrelay.Field {
+	role := logschema.RoleScheduler
+	if k.Source == agentproto.LogSourceChild {
+		role = logschema.RoleHost
+	}
+	f := []logrelay.Field{{Name: logrelay.FieldHost, Value: name}, {Name: logrelay.FieldRole, Value: role},
+		{Name: logrelay.FieldNodeID, Value: id}, {Name: logrelay.FieldNodeName, Value: name},
 		{Name: logrelay.FieldPlatform, Value: s.o.Platform}, {Name: logrelay.FieldRelease, Value: s.o.Release},
 		{Name: logrelay.FieldSource, Value: k.Source}}
-	if k.Source == agentproto.LogSourceHost {
+	if k.Source == agentproto.LogSourceChild {
 		f = append(f, logrelay.Field{Name: logrelay.FieldProfile, Value: k.Profile}, logrelay.Field{Name: logrelay.FieldInstanceID, Value: k.Instance})
 	}
-	return s.o.InsertURL(f)
+	return f
 }
 
 // Run runs the sender and follows the on/off state until ctx ends.
@@ -187,7 +207,9 @@ func (s *Shipper) SetLogger(l *slog.Logger) { s.ship.SetLogger(l) }
 // Handler wraps inner: every record is printed by inner as before and copied
 // into the ring as a line of source scheduler.
 func (s *Shipper) Handler(inner slog.Handler) slog.Handler {
-	return logship.NewHandlerKey(inner, s.ship, SchedulerKey)
+	return logship.NewHandlerKey(inner, s.ship, SchedulerKey).WithLineFields(
+		logship.KV{Name: logschema.FieldService, Value: logschema.ServicePotluck},
+		logship.KV{Name: logschema.FieldLevelFrom, Value: logschema.LevelFromPriority})
 }
 
 // Ring is the shipper's ring (tests and figures).
@@ -199,7 +221,7 @@ func (s *Shipper) Figures() *agentproto.LogShipping { return s.ship.Figures() }
 // ChildTap returns the output tap of one child (instance.ProcessLauncher.Tap).
 func (s *Shipper) ChildTap(profile string, instanceID uint64) *ChildTap {
 	return &ChildTap{s: s, rate: float64(s.o.ChildBytesPerS),
-		key: logship.Key{Source: agentproto.LogSourceHost, Profile: profile, Instance: strconv.FormatUint(instanceID, 10)}}
+		key: logship.Key{Source: agentproto.LogSourceChild, Profile: profile, Instance: strconv.FormatUint(instanceID, 10)}}
 }
 
 // ChildTap copies one child's output lines into the ring, at most
@@ -254,7 +276,21 @@ func (c *ChildTap) Line(stream, text string) {
 	if sk > 0 {
 		c.notice(sk)
 	}
-	c.s.ship.Add(c.key, logship.Line{Mono: c.s.ship.Now(), Msg: text, Stream: stream})
+	level, from := logschema.DecideLevel("", text, true)
+	rule := ""
+	if c.s.o.Rules != nil {
+		id, name := c.s.o.Node()
+		// One window per child instance; its count records are written by
+		// the relay (RunRules) with this child's fields.
+		d := c.s.o.Rules(logschema.Key{NodeID: id, Source: c.key.Source, Service: logschema.ServiceLlama, Launch: c.key.Instance},
+			logschema.Line{Source: c.key.Source, Service: logschema.ServiceLlama, Level: level, Msg: text}, c.s.fields(c.key, id, name))
+		if !d.Store {
+			return
+		}
+		level, rule = d.Level, d.Rule
+	}
+	c.s.ship.Add(c.key, logship.Line{Mono: c.s.ship.Now(), Msg: text, Stream: stream, Level: level, Extra: []logship.KV{
+		{Name: logschema.FieldService, Value: logschema.ServiceLlama}, {Name: logschema.FieldLevelFrom, Value: from}, {Name: logschema.FieldRule, Value: rule}}})
 }
 
 // Close says how many bytes were skipped at the end, if any.
@@ -272,6 +308,6 @@ func (c *ChildTap) Close() {
 }
 
 func (c *ChildTap) notice(sk int64) {
-	c.s.ship.Add(c.key, logship.Line{Mono: c.s.ship.Now(), Level: "warn",
+	c.s.ship.Add(c.key, logship.Line{Mono: c.s.ship.Now(), Level: "warn", Extra: []logship.KV{{Name: logschema.FieldService, Value: logschema.ServiceLlama}},
 		Msg: fmt.Sprintf("potluck: %d bytes of this program's output were skipped (written faster than %d bytes/s); the child log file, when one is kept, has all of it", sk, int(c.rate))})
 }

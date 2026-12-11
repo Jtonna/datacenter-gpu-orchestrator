@@ -12,12 +12,12 @@ flowchart LR
   subgraph host["Potluck host, Docker Compose"]
     sched["potluck: scheduler and the llama-server host process"]
     share["potluck-share: NFS share of the model files, read only"]
-    logs["potluck-logs: log store"]
     models[("model files")]
     models --- sched
     models --- share
-    sched -->|"log lines"| logs
   end
+  logs["log store: a separate VictoriaLogs service (optional)"]
+  sched -->|"log lines, app=potluck"| logs
   subgraph nodebox["Each node"]
     agent["potluck-agent"]
     rpc["rpc-server, one per load"]

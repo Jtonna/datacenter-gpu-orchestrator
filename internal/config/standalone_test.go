@@ -88,8 +88,8 @@ profiles: {}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if imp.Doc.Settings["local_node"] != "host-1" || imp.Doc.Settings["logs_retention_days"] != 30.0 ||
-		imp.Doc.Settings["logs_max_disk_gib"] != 50.0 || imp.Doc.Settings["logs_client_intake"] != false {
+	// retention_days and max_disk_gib are read and dropped (RetiredSettings).
+	if imp.Doc.Settings["local_node"] != "host-1" || imp.Doc.Settings["logs_client_intake"] != false || len(imp.Doc.Settings) != 2 {
 		t.Fatalf("settings %v", imp.Doc.Settings)
 	}
 	if _, set := imp.Doc.Settings["logs_enabled"]; set || len(imp.Doc.Fleet) != 0 || len(imp.Doc.Recovery) != 0 {

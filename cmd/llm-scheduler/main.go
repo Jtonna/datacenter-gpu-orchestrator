@@ -314,8 +314,10 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	defer bgCancel()
 	self.SetLogger(log)
 	go supervise.Once("selflog", func() { self.Run(bg) }, nil) // its loops are supervised inside
-	if logRelay != nil {                                       // warns when the store's retention or disk cap differ from the settings
+	if logRelay != nil {                                       // reads the store's retention and disk cap for the status
 		supervise.Go(bg, supervise.Spec{Name: "logrelay.watch_store", Policy: supervise.Restart}, logRelay.WatchStore)
+		// the noise policy's count records of windows no later line closed
+		supervise.Go(bg, supervise.Spec{Name: "logrelay.rules", Policy: supervise.Restart}, logRelay.RunRules)
 	}
 	launcher := &instance.ProcessLauncher{Ports: ports, LogDir: cfg.ChildLogDir, LogKeep: cfg.ChildLogKeep, Logger: log,
 		Tap: func(profile string, id uint64) instance.ChildTap { return self.ChildTap(profile, id) }}

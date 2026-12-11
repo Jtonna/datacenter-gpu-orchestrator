@@ -58,6 +58,17 @@ func TestGenericCheck(t *testing.T) {
 		{"deploy/seed-config.yaml", "  - match: { hostname: \"alienware*\" }", true},
 		{"configs/example.yaml", "force_nodes: [node-1, laptop-1]", false},
 		{"deploy/Dockerfile", "# from the ps5 fork", true},
+		// Network addresses: documentation ranges, loopback, any and the
+		// compose network pass; any other IPv4 address or a universal MAC is a hit.
+		{"deploy/seed-config.yaml", "store_url: http://192.0.2.10:9428/logs", false},
+		{"deploy/seed-config.yaml", "listen: 127.0.0.1:8080 and 0.0.0.0:8080", false},
+		{"deploy/docker-compose.yml", "ipv4_address: 172.30.0.2", false},
+		{"deploy/seed-config.yaml", "store_url: http://10.9.8.7:9428/logs", true},
+		{"deploy/seed-config.yaml", "lan 192.168.77.20", true},
+		{"internal/api/ui/next/views/zones.js", "const ex = '02:00:00:00:00:01';", false},
+		{"internal/api/ui/next/views/zones.js", "const ex = 'a4:00:00:00:00:01';", true},
+		{"internal/bench/inputs.go", "package bench\n\nvar s = \"10.1.2.3\"\n", true},
+		{"internal/bench/inputs.go", "package bench\n\nvar s = \"v1.2.3.4567 or 300.1.1.1\"\n", false},
 	} {
 		checked, goStrings := Checked(c.path)
 		if !checked {

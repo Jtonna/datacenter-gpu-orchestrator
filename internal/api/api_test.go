@@ -519,11 +519,15 @@ func TestUnknownPathIs404JSON(t *testing.T) {
 
 func TestActivityRecordsFinishedRequestsWithTokens(t *testing.T) {
 	e := newEnv(t, chatOK)
+	// A request's record is written after its answer has gone out, so a
+	// second request can be recorded before the first: ids follow the order
+	// of the writes, not of the requests. Send the second only once the
+	// first is recorded, then wait for both, finished, before reading them.
 	e.post("/v1/chat/completions", chat("alpha")).Body.Close()
+	eventually(t, "the first record", func() bool {
+		return len(jsonOf(t, body(t, e.get("/api/metrics/activity")))["data"].([]any)) == 1
+	})
 	e.post("/v1/embeddings", chat("alpha-old")).Body.Close()
-	// A request's record is written after its answer has gone out, so the
-	// second one can arrive a moment after the client has its response:
-	// wait for both, finished, before reading them.
 	var data []any
 	eventually(t, "both records", func() bool {
 		data = jsonOf(t, body(t, e.get("/api/metrics/activity")))["data"].([]any)

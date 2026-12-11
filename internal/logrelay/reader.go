@@ -22,9 +22,9 @@ import (
 // write to or administer the store.
 //
 // The store runs with -http.pathPrefix=/logs, so a path passes through
-// unchanged: /logs/select/vmui/ here is /logs/select/vmui/ there (the store's
-// address is http://potluck-logs:9428/logs; the path after /logs is appended
-// to it).
+// unchanged: /logs/select/vmui/ here is /logs/select/vmui/ there (with a
+// store address such as http://logs.example:9428/logs, the path after /logs
+// is appended to it).
 //
 // It is kept off the scheduler's paths like the intake: its own transport and
 // connections, and at most MaxReads requests at once, the next one refused
@@ -190,7 +190,7 @@ func (r *Relay) ServePages(w http.ResponseWriter, req *http.Request) {
 	}
 	req, done := r.read.bind(req)
 	defer done()
-	target, err := url.Parse(r.base)
+	target, err := url.Parse(r.store().base)
 	if err != nil {
 		reply(w, http.StatusServiceUnavailable, ReasonStoreUnavailable, "the log store address is not usable", 5)
 		return
@@ -267,7 +267,7 @@ func (r *Relay) ServeQuery(w http.ResponseWriter, req *http.Request) {
 	defer done()
 	ctx, cancel := context.WithTimeout(req.Context(), r.read.timeout)
 	defer cancel()
-	out, err := http.NewRequestWithContext(ctx, http.MethodPost, r.base+"/select/logsql/query", strings.NewReader(form.Encode()))
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, r.store().base+"/select/logsql/query", strings.NewReader(form.Encode()))
 	if err != nil {
 		reply(w, http.StatusServiceUnavailable, ReasonStoreUnavailable, "the log store address is not usable", 5)
 		return

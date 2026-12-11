@@ -185,9 +185,9 @@ func TestUINextModelsTrash(t *testing.T) {
 	// while the dry run is on its way: "checking", nothing to type, only Cancel
 	run(with(two, map[string]any{removeURL: map[string]any{"$match": []any{[]any{reRmDry, map[string]any{"$hang": true}}}}}),
 		map[string]any{"name": "remove: checking while the dry run is on its way", "route": "#/models/deleted?item=" + trashPhi, "status": st, "click": []string{rmOpen},
-			"page":    []string{"Remove phi-4-14b-q4_k_m.gguf for good?", "Checking what removing it would change…", "Cancel"},
-			"pageHas": []string{"div.dlg[data-dlg=remove][data-state=checking] p[role=status]", "div.dlg button[data-close]"},
-			"pageNone": []string{"div.dlg input[data-confirm]", "div.dlg textarea", "div.dlg button[data-go]", "div.dlg [data-msg]"},
+			"page":         []string{"Remove phi-4-14b-q4_k_m.gguf for good?", "Checking what removing it would change…", "Cancel"},
+			"pageHas":      []string{"div.dlg[data-dlg=remove][data-state=checking] p[role=status]", "div.dlg button[data-close]"},
+			"pageNone":     []string{"div.dlg input[data-confirm]", "div.dlg textarea", "div.dlg button[data-go]", "div.dlg [data-msg]"},
 			"fetchedQuery": []string{reRmDry}, "notFetched": []string{reRmReal}})
 	run(with(two, map[string]any{removeURL: map[string]any{"$match": []any{[]any{reRmDry, roDry}, []any{reRmReal, trashRefusal(409, "read_only", rmRoMsg, nil)}}}}),
 		map[string]any{"name": "remove: the dry run says read-only", "route": "#/models/deleted?item=" + trashPhi, "status": st, "click": []string{rmOpen},

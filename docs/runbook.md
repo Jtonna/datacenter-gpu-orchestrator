@@ -12,8 +12,8 @@ Conventions:
 | What | Where |
 |---|---|
 | Compose project | `/opt/potluck/` (project `potluck`) |
-| Containers | `potluck` (scheduler), `potluck-share` (model share), `potluck-logs` (log store); optional `potluck-agent` |
-| Data | `POTLUCK_ROOT`, default `/srv/potluck`: `data`, `history`, `child-logs`, `programs`, `logs-store` |
+| Containers | `potluck` (scheduler), `potluck-share` (model share); optional `potluck-agent`. The log store is a separate service ("Central logging") |
+| Data | `POTLUCK_ROOT`, default `/srv/potluck`: `data`, `history`, `child-logs`, `programs` |
 | Model files | The folder the `models` volume binds, at the bottom of the compose file |
 | Ports | 3122 (API, UI, agents), 2049 (share, on the pool address only) |
 
@@ -84,7 +84,7 @@ It refuses when the database already holds a configuration; `--replace` writes a
 
 ```sh
 cd /opt/potluck && docker compose up -d
-docker compose ps                                        # potluck healthy, potluck-share and potluck-logs running
+docker compose ps                                        # potluck healthy, potluck-share running
 curl -fsS $H/health
 curl -s $H/api/config | jq '{revision, configured}'      # 1, true
 curl -s $H/api/system | jq '.programs'                   # served: true, no host_build_error
@@ -743,38 +743,40 @@ Each `llama-server` writes its full output to `POTLUCK_ROOT/child-logs/<UTC time
 
 ### Central logging
 
-Potluck, its `llama-server` children, every agent, each launch and each node's journal send log lines to `potluck-logs`. The files above stay; the store is a copy that may drop lines when it is slow.
+The log store is a VictoriaLogs service of its own, not part of this deployment, and may be shared with other applications; Potluck is one client of it. Potluck, its `llama-server` children, every agent and each launch send their lines there; every record has `app=potluck`. Machine and OS logs (a node's journal) are not Potluck's: the agents do not ship them. The files above stay; the store is a copy that may drop lines when it is slow.
 
-- **Read**: the UI's "Logs" entry, or `http://<host>:3122/logs/`. Scripts: `curl -s "$H/api/logs/query?query=source:=host+_time:15m&limit=50"`. MCP: `query_logs`. Only reads pass; at most 8 at once.
-- **Check**: `curl -s $H/api/status | jq .logs` shows `enabled` and `store`, and warnings.
+- **Point Potluck at the store**: `curl -s -X PATCH $H/api/config/settings -d '{"logs_store_url":"http://<store host>:9428/logs"}'` (the store's address as Potluck's container reaches it, with its `-http.pathPrefix`). Live: no restart. A store on another compose network: attach that network to the `potluck` service in an override file next to the compose file. Installs from before the setting may still have `LLM_SCHEDULER_LOGS_STORE_URL` in the compose file; the setting wins when both are set.
+- **Read**: the UI's "Logs" entry, or `http://<host>:3122/logs/`. Grouped by machine with the standard columns: `http://<host>:3122/logs/select/vmui/?groupBy=host&displayFields=host,service,level,_msg`. Scripts: `curl -s "$H/api/logs/query?query=app:=potluck+source:=child+_time:15m&limit=50"`. MCP: `query_logs`. Only reads pass; at most 8 at once. In a shared store add `app:=potluck` to see only Potluck's records.
+- **What a record has** (the logging standard, agent contract 11.3 item 20): `app`, `host`, `service`, `level` (`debug info notice warn error critical alert emergency`) and `level_from` on every line; `role`; stream fields `app,host,service`. `source:=child` is Potluck's own `llama-server` output (`source:=host` before the standard). Examples: `app:=potluck host:=node-1 level:in(warn,error,critical) _time:1h`; `service:=rpc-server`.
+- **Noise policy**: the relay drops, samples or counts routine llama-server and rpc-server lines (agent contract 11.3 item 20). What it did, per node and rule: `curl -s $H/api/nodes | jq '.[] | {name, rules: .logs.rules}'`. A count record stands for `repeat` lines: count lines with `| stats count() if (repeat:="") lines, sum(repeat) folded` (lines plus folded). Turn a rule off: `curl -s -X PATCH $H/api/config/settings -d '{"logs_rules_off":["llama-idle"]}'`. Count records are written every 15 s, so the last minute's counts appear a little after the lines.
+- **Check**: `curl -s $H/api/status | jq .logs` shows `enabled`, `store` and `store_state` (`off`, `ok`, `unreachable`). A store that is away is not an error of Potluck's: agents keep their lines and send them later, Potluck logs at most a DEBUG line a minute.
 - **Off for a while**: `curl -s -X PATCH $H/api/config/settings -d '{"logs_enabled":false}'`. Agents stop shipping within one heartbeat; `/logs/` answers 404.
-- **Off for good**: remove the `LLM_SCHEDULER_LOGS_STORE_URL` line from the compose file, `docker compose up -d potluck`, then `docker compose stop potluck-logs`.
+- **Off for good**: set `logs_store_url` to `""` (and remove `LLM_SCHEDULER_LOGS_STORE_URL` from the compose file if it is there).
 - **On a node**: `potluck-agent --logs off` ships nothing.
-- **Retention and disk cap** are start flags of the store in the compose file (`-retentionPeriod=14d`, `-retention.maxDiskSpaceUsageBytes=20GiB`). Keep the settings `logs_retention_days` and `logs_max_disk_gib` equal to them; `/api/status` warns when they differ. After a change: `docker compose up -d potluck-logs`.
-- **Wipe**: `docker compose stop potluck-logs && sudo rm -rf /srv/potluck/logs-store && docker compose up -d potluck-logs`.
+- **Retention, disk cap and wiping** belong to the store's own deployment. `/api/status` `logs.store_settings` shows the retention and disk cap the store runs with.
 
 ### Observability records and transaction ids
 
 Besides log lines, Potluck writes three kinds of structured records to the same store while central logging is on (`internal/obsrec`). Every one of them is made from what Potluck already holds in memory: no node is asked for anything, and the workers keep pushing to Potluck as before.
 
-Every record has the standard base fields (`internal/logschema`, the logging standard): `host` (the machine the record is about, else Potluck's machine), `node_id`, `node_name` (a copy of `host` for now), `service` (`potluck`), `role` (`scheduler` for Potluck's own; `host`, `worker`, `idle` or `off` for a machine), `level` (`debug info notice warn error critical alert emergency`) and `level_from` (`default`). Events take `level` from their severity; requests are `info` when done, `warn` when refused, cancelled or answered 4xx, else `error`; stats are `info`, `warn` while the machine is `down`.
+Every record has the standard base fields (`internal/logschema`, the logging standard): `app` (`potluck`), `host` (the machine the record is about, else Potluck's machine), `node_id`, `node_name` (a copy of `host` for now), `service` (`potluck`), `role` (`scheduler` for Potluck's own; `host`, `worker`, `idle` or `off` for a machine), `level` (`debug info notice warn error critical alert emergency`) and `level_from` (`default`). Events take `level` from their severity; requests are `info` when done, `warn` when refused, cancelled or answered 4xx, else `error`; stats are `info`, `warn` while the machine is `down`.
 
 - **`source:=event`**: every history event as it is recorded (including `placementChosen`, written when an instance is created on a placement, before any launch: its nodes, `need_mib`, the host choice and the requests it is started for, so a load that fails before its child starts still has its decision and cause on record): `type`, `level` (severity), `summary` as `_msg`, `profile`, `session_id`, `instance_key`, `nodes` (names) and `node_ids` (MACs), and `data.<key>` for each data field (a nested value is a JSON string; read it with `unpack_json`). A load started for waiting requests also has `cause_request_id`.
 - **`source:=request`**: one record per finished `/v1` or `/upstream` request: `request_id` (the request log's id, as in `/api/requests/<id>`), `status`, `reason`, `profile`, `short_name`, `ctx`, `tokens_in`, `tokens_reused`, `tokens_out`, `ttft_ms` (start to first token), `wait_ms`, `duration_ms`, `prefill_tps`, `decode_tps`, `client`, `caller`, `instance_key`, `session_id`, `nodes`, `node_ids`, `node_roles`. `node_id` is the host machine. No prompt or completion text, and no header.
-- **`source:=stats`**: one record per machine every 10 s, from the agents' heartbeats (2 s): `phase` (`idle`, `loading`, `serving`, `loaded_idle`, `cooldown` within 15 min after a load, `down`, `off`), `since_load_end_s`, `zone_state`, `group`, `role`, `agent_role` (the agent's own word), `launch_id`, `profile`, `instance_key`; `gpu0_*`/`gpu1_*`: `temp_c` and the window's `temp_c_max`, `clock_mhz` and the window's `clock_mhz_min`, `power_w`/`power_w_max`, `util_pct` (window average), `fan_pct`, `mem_used_bytes`; `cpu_temp_c`/`cpu_temp_c_max`, `headline_temp_c`/`_max`, `temp_<sensor label>_c`, `fan<n>_duty_pct`/`_rpm`, `cpu_util_pct`, `load1`, `mem_available_bytes`, `net_rx_mbps`/`net_tx_mbps` (primary link), `stats_age_ms`.
+- **`source:=stats`**: one record per machine every 10 s, from the agents' heartbeats (2 s): `phase` (`idle`, `loading`, `serving`, `loaded_idle`, `cooldown` within 15 min after a load, `down`, `off`), `since_load_end_s`, `zone_state`, `group`, `role` (the agent's `host` or `worker`; before the agent reports one, as at a load's start, the part the placement gave the machine; else `off` when down or off, else `idle`), `agent_role` (the agent's own word), `launch_id`, `profile`, `instance_key`; `gpu0_*`/`gpu1_*`: `temp_c` and the window's `temp_c_max`, `clock_mhz` and the window's `clock_mhz_min`, `power_w`/`power_w_max`, `util_pct` (window average), `fan_pct`, `mem_used_bytes`; `cpu_temp_c`/`cpu_temp_c_max`, `headline_temp_c`/`_max`, `temp_<sensor label>_c`, `fan<n>_duty_pct`/`_rpm`, `cpu_util_pct`, `load1`, `mem_available_bytes`, `net_rx_mbps`/`net_tx_mbps` (primary link), `stats_age_ms`.
 
-The stream fields are `host`, `service` and `source`. The ids are plain fields, cheap to match exactly:
+The stream fields are `app`, `host` and `service`. The ids are plain fields, cheap to match exactly:
 
 | Id | What it names | Where it is |
 |---|---|---|
 | `request_id` | one request, from the front door | request records; `cause_request_id` and `data.request_ids` of `loadStarted` |
-| `instance_key` (`in-<created ms>-<instance id>`) | one instance, from its creation (before any launch) to its unload | events, requests, stats, every node's `source:=launch` lines, and a node's `journal`/`agent` lines only when the relay can tell the batch is fresh (see below) |
+| `instance_key` (`in-<created ms>-<instance id>`) | one instance, from its creation (before any launch) to its unload | events, requests, stats, every node's `source:=launch` lines, and a node's `agent` lines only when the relay can tell the batch is fresh (see below) |
 | `session_id` (`ld-...`) | one load attempt of the instance | events, requests |
-| `launch_id` (`ln-...`) | one node's part of a load | launch, journal and agent lines, stats |
+| `launch_id` (`ln-...`) | one node's part of a load | launch and agent lines, stats |
 
-The scheduler's own `llama-server` output (`source:=host`) carries `instance_id` (the instance id inside the key) and `profile`.
+The scheduler's own `llama-server` output (`source:=child`; `source:=host` before the logging standard) carries `instance_id` (the instance id inside the key) and `profile`.
 
-**Journal and agent lines carry no launch of their own.** The relay stamps `launch_id`, `profile` and `instance_key` from the one launch the node holds when the batch arrives, which is right only for a fresh batch: the agent pushes at most every 2 s, and keeps lines and sends them late after any failed push. So the stamp is left off: for 2 min after Potluck starts and after any push of that node was refused or not taken by the store; for a body over 16 KiB (a sender catching up); and until the node's launch has been seen for 10 s at its pushes (lines from before it, or from the launch before, may still arrive). A node with no launch or with several gets none. Lines are never stamped with a wrong launch by a backlog the relay can see; one it cannot see (a network failure that never reached Potluck) can still mislabel lines, so for per-load counts use time ranges (the last query below), not `instance_key` on journal lines.
+**Agent lines carry no launch of their own.** The relay stamps `launch_id`, `profile` and `instance_key` from the one launch the node holds when the batch arrives, which is right only for a fresh batch: the agent pushes at most every 2 s, and keeps lines and sends them late after any failed push. So the stamp is left off: for 2 min after Potluck starts and after any push of that node was refused or not taken by the store; for a body over 16 KiB (a sender catching up); and until the node's launch has been seen for 10 s at its pushes (lines from before it, or from the launch before, may still arrive). A node with no launch or with several gets none. Lines are never stamped with a wrong launch by a backlog the relay can see; one it cannot see (a network failure that never reached Potluck) can still mislabel lines, so for per-load counts use time ranges, not `instance_key` on agent lines.
 
 `client` in request records is the body's OpenAI `user` field when the client set one (see "Request log"); some clients put an end-user id or e-mail address there. It is in `usage.db` already, and now also in the store and on `/logs/`.
 
@@ -793,18 +795,9 @@ Q 'source:=event (type:=loadFinished -data.outcome:=ready OR type:=workerLaunchF
 Q 'source:=stats phase:=serving _time:24h | stats by (node_name) max(gpu0_temp_c_max) peak_c, min(gpu0_clock_mhz_min) min_mhz'
 # cool-down: temperature by minutes since the load ended
 Q 'source:=stats phase:=cooldown _time:7d | math round(since_load_end_s/60) as min | stats by (node_name, min) avg(gpu0_temp_c) c | sort by (node_name, min)' 2000
-# PS5 clock-limiter lines of one load: take its machines and time range from
-# its events (placementChosen to its unload), then count on those machines in
-# that range. The kernel rate-limits these lines: a "ps5_gpufreq_thermal: K
-# callbacks suppressed" line follows a burst, so the number of events is the
-# printed lines plus the K values (read them from _msg)
-Q 'source:=event instance_key:="in-1796918533432-56" | stats min(_time) from, max(_time) to, uniq_values(node_ids) machines'
-Q 'source:=journal node_id:in("<id1>","<id2>") ("limiting the clock" OR "ps5_gpufreq_thermal" "callbacks suppressed") _time:[<from>, <to>] | stats by (node_name) count() lines'
 ```
 
-The stats records do not show the PS5 clock limiter itself: it pulls the GPU clock down for 0.1 to 0.3 s at a time (from 2230 to about 2150-2200 MHz), and the agent scrapes every 2 s or more, so `gpu0_clock_mhz_min` misses almost all of it. The journal lines above are the limiter's record; `gpu0_temp_c_max` near the module's `temp_limit` (85 C) shows when it is likely.
-
-The writer keeps at most 4 MiB of records in RAM while the store does not answer (the oldest go first) and retries every 5 s to 60 s. With `logs_enabled` off nothing is made or kept. `GET /api/status` `logs.records` has its figures: `queued`, `sent`, `dropped`, `failed_posts`, `last_error`; drops are also logged once a minute ("observability records dropped"). Records still queued at a shutdown are lost (so `schedulerStopping` seldom reaches the store), and a post that timed out after the store took it is sent again, so a record can appear twice. The stats window's max and min are over the 2 s polls of the agents' last stats, not over every heartbeat: a peak shorter than that can be missed. `data.request_ids` holds at most 50 ids; `data.request_count` is the number of requests waiting. The volume is about 70 000 records a day for eight machines (4 to 10 MB a day stored).
+The writer keeps at most 4 MiB of records in RAM while the store does not answer (the oldest go first) and retries every 5 s to 60 s. With `logs_enabled` off nothing is made or kept. `GET /api/status` `logs.records` has its figures: `queued`, `sent`, `dropped`, `failed_posts`, `last_error`; drops are also logged at DEBUG once a minute ("observability records dropped"). Records still queued at a shutdown are lost (so `schedulerStopping` seldom reaches the store), and a post that timed out after the store took it is sent again, so a record can appear twice. The stats window's max and min are over the 2 s polls of the agents' last stats, not over every heartbeat: a peak shorter than that can be missed. `data.request_ids` holds at most 50 ids; `data.request_count` is the number of requests waiting. The volume is about 70 000 records a day for eight machines (4 to 10 MB a day stored).
 
 ### Benchmarks
 
@@ -931,7 +924,7 @@ What to do:
 
 ## K. Move an existing deployment to the standing layout
 
-The standing layout is `deploy/docker-compose.yml` as it is now: project `potluck`, containers `potluck`, `potluck-share` and `potluck-logs`, every host folder under `POTLUCK_ROOT`. These steps move an older deployment (project `llm-scheduler`, container `llama-swap`, folders next to the compose file in `/opt/llm-scheduler/`) with one short outage, from step 5 to step 7.
+The standing layout is `deploy/docker-compose.yml` as it is now: project `potluck`, containers `potluck` and `potluck-share`, every host folder under `POTLUCK_ROOT`. (Deployments up to v115 also had `potluck-logs`; the log store is a separate service now, see "Central logging".) These steps move an older deployment (project `llm-scheduler`, container `llama-swap`, folders next to the compose file in `/opt/llm-scheduler/`) with one short outage, from step 5 to step 7.
 
 The old project must be down first: both use the subnet `172.30.0.0/24`, and two Docker networks cannot hold the same subnet. On that network the scheduler has the fixed address `172.30.0.2` and the optional host agent `172.30.0.10`; the share and the log store take addresses from `172.30.0.128/25`, so they never take a fixed one. Docker sets that range only when it creates the network. Check: `docker network inspect potluck_sched --format '{{(index .IPAM.Config 0).IPRange}}'` prints `172.30.0.128/25`; if not, run `docker compose down` and `docker compose up -d` once.
 

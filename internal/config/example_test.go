@@ -56,7 +56,7 @@ func TestExampleConfigParses(t *testing.T) {
 	if tier, ok := c.MatchTier("host-1", "", "", true); !ok || tier.HeadroomMiB != 450 {
 		t.Errorf("local tier headroom = %+v, want 450", tier)
 	}
-	if c.Logs != DefaultLogs() {
+	if !reflect.DeepEqual(c.Logs, DefaultLogs()) {
 		t.Errorf("logs %+v, want the defaults written out", c.Logs)
 	}
 }

@@ -53,6 +53,10 @@ type NodeSample struct {
 	// Role is what the agent reports (host, helper, ...); LaunchID,
 	// Profile and InstanceKey the one launch Potluck holds for it.
 	Role, LaunchID, Profile, InstanceKey string
+	// PlacedRole is the part Potluck gave the machine (host or worker):
+	// from the placement of an instance and the launches it holds, known
+	// before the agent reports a role of its own; "" for none.
+	PlacedRole string
 	// Stats is the agent's last stats object (stats contract), raw.
 	Stats json.RawMessage
 }
@@ -288,7 +292,7 @@ func (s *Sampler) record(n *NodeSample, st *agentproto.Stats, w *window, now tim
 	put(rec, "instance_key", n.InstanceKey)
 	ph, since, had := s.phase(n, now)
 	rec["phase"] = ph
-	rec[logschema.FieldRole] = statsRole(n.Role, ph)
+	rec[logschema.FieldRole] = statsRole(n.Role, n.PlacedRole, ph)
 	if ph == PhaseDown {
 		rec[logschema.FieldLevel] = string(logschema.LevelWarn)
 	}
@@ -416,11 +420,15 @@ func round2(v float64) float64 { return math.Round(v*100) / 100 }
 func msTime(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano) }
 
 // statsRole is the standard role of a machine in a stats record: what its
-// agent says it is (host, worker), off when it is off or down, else idle.
-func statsRole(agent, phase string) string {
+// agent says it is (host, worker); else the part Potluck placed it in (a
+// load's first records, before the agent reported its role); off when it is
+// off or down; else idle.
+func statsRole(agent, placed, phase string) string {
 	switch {
 	case agent == logschema.RoleHost || agent == logschema.RoleWorker:
 		return agent
+	case phase != PhaseOff && phase != PhaseDown && (placed == logschema.RoleHost || placed == logschema.RoleWorker):
+		return placed
 	case phase == PhaseOff || phase == PhaseDown:
 		return logschema.RoleOff
 	}

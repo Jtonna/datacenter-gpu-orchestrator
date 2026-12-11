@@ -106,53 +106,23 @@ func hostPath(v string) string {
 	return ""
 }
 
-// The log store of central logging (CR-10): the pinned image, no published
-// port, on the scheduler's network, with a memory limit, its data in a
-// folder and the flags Potluck's settings describe; the scheduler has its
-// address.
-func TestComposeLogStore(t *testing.T) {
+// Central logging (CR-10): the log store is a service of its own, not part
+// of this deployment; Potluck has no store address of its own here (the
+// setting logs_store_url names one).
+func TestComposeHasNoLogStore(t *testing.T) {
 	c := loadCompose(t)
-	st, ok := c.Services["potluck-logs"]
-	if !ok {
-		t.Fatal("no potluck-logs service")
+	if _, ok := c.Services["potluck-logs"]; ok {
+		t.Error("the potluck-logs service is back")
 	}
-	const image = "victoriametrics/victoria-logs:v1.54.0@sha256:ee4e820cac3721f5f5d91641b950c22439593adc4224f9655e5333d5a84c1dfe"
-	if st.Image != image {
-		t.Errorf("image %q, want %q", st.Image, image)
-	}
-	if len(st.Ports) != 0 || len(st.Expose) != 0 {
-		t.Errorf("the store's port must not be published: ports %v expose %v", st.Ports, st.Expose)
-	}
-	if nets := st.networks(t); len(nets) != 1 || nets["sched"] != "" {
-		t.Errorf("networks %v, want the scheduler's (sched)", nets)
-	}
-	if st.MemLimit != "512m" {
-		t.Errorf("mem_limit %q", st.MemLimit)
-	}
-	want := map[string]bool{"-http.pathPrefix=/logs": true, "-retentionPeriod=14d": true, "-retention.maxDiskSpaceUsageBytes=20GiB": true, "-storageDataPath=/storage": true}
-	for _, f := range st.Command {
-		delete(want, f)
-	}
-	if len(want) != 0 {
-		t.Errorf("flags missing: %v (have %v)", want, st.Command)
-	}
-	data := false
-	for _, v := range st.Volumes {
-		data = data || strings.HasSuffix(v, ":/storage")
-	}
-	if !data {
-		t.Errorf("no volume for /storage: %v", st.Volumes)
-	}
-	sched := c.Services["potluck"]
-	if got := sched.Environment["LLM_SCHEDULER_LOGS_STORE_URL"]; got != "http://potluck-logs:9428/logs" {
+	if got, ok := c.Services["potluck"].Environment["LLM_SCHEDULER_LOGS_STORE_URL"]; ok {
 		t.Errorf("LLM_SCHEDULER_LOGS_STORE_URL = %q", got)
 	}
 }
 
 const rootVar = "${POTLUCK_ROOT:-/srv/potluck}/"
 
-// The standing layout: project potluck; services and containers potluck,
-// potluck-share and potluck-logs, each restarted unless stopped; nothing the
+// The standing layout: project potluck; services and containers potluck and
+// potluck-share, each restarted unless stopped; nothing the
 // fleet console needed (no extra_hosts); the network keeps its subnet and
 // the scheduler a fixed address; every host folder of the deployment is under
 // POTLUCK_ROOT.
@@ -161,7 +131,7 @@ func TestComposeStandingLayout(t *testing.T) {
 	if c.Name != "potluck" {
 		t.Errorf("project name %q, want potluck", c.Name)
 	}
-	for _, name := range []string{"potluck", "potluck-share", "potluck-logs"} {
+	for _, name := range []string{"potluck", "potluck-share"} {
 		s, ok := c.Services[name]
 		if !ok {
 			t.Errorf("no service %s", name)
@@ -177,8 +147,8 @@ func TestComposeStandingLayout(t *testing.T) {
 			t.Errorf("%s: in profiles %v, so it would not start by default", name, s.Profiles)
 		}
 	}
-	if len(c.Services) != 4 {
-		t.Errorf("%d services, want the three and the optional agent", len(c.Services))
+	if len(c.Services) != 3 {
+		t.Errorf("%d services, want the two and the optional agent", len(c.Services))
 	}
 	for name, s := range c.Services {
 		if len(s.ExtraHosts) != 0 {
@@ -209,7 +179,7 @@ func TestComposeStandingLayout(t *testing.T) {
 		t.Errorf("sched subnet %+v, want 172.30.0.0/24 (a host firewall rule names it)", sub)
 	}
 	// Every folder of the layout is mounted from the root.
-	for dir, svc := range map[string]string{"programs": "potluck", "data": "potluck", "history": "potluck", "child-logs": "potluck", "logs-store": "potluck-logs"} {
+	for dir, svc := range map[string]string{"programs": "potluck", "data": "potluck", "history": "potluck", "child-logs": "potluck"} {
 		found := false
 		for _, v := range c.Services[svc].Volumes {
 			found = found || strings.HasPrefix(v, rootVar+dir+":")

@@ -57,7 +57,9 @@ func ParseStoredDocument(b []byte) (d *Document, unknown []string, err error) {
 // revision is stored without it. What a client sends stays strict: a PATCH
 // with a retired key is refused as any key the schema does not know.
 var RetiredSettings = map[string]string{
-	"ui_model_actions": "v47 and v48: a page switch for Load, Unload and Force unload (default true); the page always has them now",
+	"ui_model_actions":    "v47 and v48: a page switch for Load, Unload and Force unload (default true); the page always has them now",
+	"logs_retention_days": "to v115: the bundled log store's retention; the log store is a separate service now and keeps its own",
+	"logs_max_disk_gib":   "to v115: the bundled log store's disk cap; the log store is a separate service now and keeps its own",
 }
 
 var (

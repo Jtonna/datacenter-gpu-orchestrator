@@ -40,7 +40,7 @@ func TestLogRelayFromTheEnvironment(t *testing.T) {
 
 	// The settings switch it off with a store address present.
 	t.Setenv(envLogsStoreURL, "http://potluck-logs:9428")
-	cfg = &config.Config{Logs: config.Logs{Enabled: false, RetentionDays: 14, MaxDiskGiB: 20, ClientIntake: true}}
+	cfg = &config.Config{Logs: config.Logs{Enabled: false, ClientIntake: true}}
 	if r = newLogRelay(conf, noPool, log); r.On() || !r.HasStore() {
 		t.Fatal("logs_enabled off did not switch central logging off")
 	}

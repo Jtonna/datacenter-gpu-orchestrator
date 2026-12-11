@@ -32,12 +32,11 @@ history_dir: /var/lib/llm-scheduler/history   # safety and lifecycle event histo
 data_dir: /var/lib/llm-scheduler/data   # scheduler database (scheduler.db) for benchmarks and their results (compose mounts POTLUCK_ROOT/data here). Empty = benchmark feature off
 # ws_max_clients: 32               # most concurrent /ws (WebSocket) clients; the next one is refused with 503. /ws allows same-origin and private-LAN origins only
 
-# Central logging (docs/architecture.md, section 6). The log store's address is a deployment
-# fact (LLM_SCHEDULER_LOGS_STORE_URL, set by compose), not a setting.
+# Central logging (docs/architecture.md, section 6). The log store is a service of its own
+# (VictoriaLogs); its retention and disk cap are its own start flags.
 logs:
   enabled: true            # false: no logs object is handed out and the log routes answer 404
-  retention_days: 14       # how long the log store keeps lines; keep it equal to the store's -retentionPeriod
-  max_disk_gib: 20         # most disk the log store uses; keep it equal to the store's -retention.maxDiskSpaceUsageBytes
+  # store_url: ""          # the store's address with its path prefix, e.g. http://logs.example:9428/logs; empty: no central log
   client_intake: true      # let clients push log lines to POST /api/logs
   # push_url: ""           # set (http:// or https://) to tell senders another address than Potluck's own route
 

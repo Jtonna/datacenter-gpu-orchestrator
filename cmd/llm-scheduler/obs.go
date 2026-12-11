@@ -10,6 +10,7 @@ import (
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/groups"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logrelay"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/obsrec"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
@@ -86,11 +87,13 @@ func startObservability(ctx context.Context, d obsDeps) *obsrec.Writer {
 func readNodes(ctx context.Context, d obsDeps, zones bool) ([]obsrec.NodeSample, error) {
 	facts := d.pool.Facts()
 	state := map[string]availability.Sample{}
+	var stPtr *scheduler.Status
 	if zones {
 		st, err := d.sched.Status(ctx)
 		if err != nil {
 			return nil, err
 		}
+		stPtr = &st
 		for _, s := range availability.Classify(&st, facts) {
 			state[s.Node] = s
 		}
@@ -101,11 +104,20 @@ func readNodes(ctx context.Context, d obsDeps, zones bool) ([]obsrec.NodeSample,
 	}
 	snap := d.pool.LogSnapshot()
 	out := make([]obsrec.NodeSample, 0, len(facts))
+	placed := placedRoles(stPtr)
 	for _, f := range facts {
 		if f.State == pool.StateRemoved {
 			continue
 		}
 		n := obsrec.NodeSample{ID: f.ID, Name: f.Name, Platform: f.Platform, Release: f.Release, Role: f.Role, Stats: f.Stats}
+		// Before the agent reports its role: the instance's placement, else
+		// the launches Potluck holds for it.
+		n.PlacedRole = placed[f.ID]
+		if n.PlacedRole == "" {
+			if r := snap.Role(f.ID); r != logschema.RoleIdle {
+				n.PlacedRole = r
+			}
+		}
 		if s, ok := state[f.ID]; ok {
 			n.Zone, n.Busy = string(s.State), s.Busy
 		}
@@ -116,4 +128,26 @@ func readNodes(ctx context.Context, d obsDeps, zones bool) ([]obsrec.NodeSample,
 		out = append(out, n)
 	}
 	return out, nil
+}
+
+// placedRoles is the part each machine plays in the instances of st: host
+// for the machine an instance's llama-server runs on, worker for the other
+// machines of its placement. nil st: none.
+func placedRoles(st *scheduler.Status) map[string]string {
+	out := map[string]string{}
+	if st == nil {
+		return out
+	}
+	for i := range st.Instances {
+		in := &st.Instances[i]
+		for _, m := range in.Nodes {
+			if out[string(m.ID)] == "" {
+				out[string(m.ID)] = logschema.RoleWorker
+			}
+		}
+		if h := availability.HostOf(st, in); h != "" {
+			out[string(h)] = logschema.RoleHost
+		}
+	}
+	return out
 }
