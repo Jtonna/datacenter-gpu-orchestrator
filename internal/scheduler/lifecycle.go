@@ -45,6 +45,16 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 			c.requeue(in, ws)
 			return
 		}
+		// a placed node the fewest-stages rule left out (stages.go) is
+		// not held: its claim for p goes
+		for _, n := range pl.Nodes {
+			if !slices.ContainsFunc(ch.pl.Nodes, func(m core.PlacedNode) bool { return m.ID == n.ID }) {
+				if ns := c.ns(n.ID); ns.claim == p.Name {
+					ns.claim = ""
+					c.changed = true
+				}
+			}
+		}
 		p, pl, autoWhy = ch.prof, ch.pl, c.hostChoiceWhy(ch)
 	}
 	pl.Host = hostOf(p, pl) // hostnode.go: "" unless the profile has host: node

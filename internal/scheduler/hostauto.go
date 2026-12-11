@@ -117,6 +117,12 @@ func toFront[T any](s []T, i int) []T {
 // gate: also run the reservation gate on the chosen placement (a real start;
 // a plan passes false, so it never moves the gate's mark).
 func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) hostChoice {
+	return c.fewerStages(p, pl, c.chooseHostAs(p, pl, gate), gate) // stages.go
+}
+
+// chooseHostAs is chooseHost on pl's own nodes: a placed node hosts, or a
+// node outside pl is added as the host, or the scheduler's machine hosts.
+func (c *schedCore) chooseHostAs(p *core.Profile, pl core.Placement, gate bool) hostChoice {
 	out := hostChoice{prof: p, pl: pl}
 	if !c.autoHost(p) {
 		return out
@@ -211,6 +217,7 @@ type hostCand struct {
 	id               core.NodeID
 	room, overhead   int
 	ramRoom, gpuRoom int // for sorting discrete-GPU hosts: RAM room first, GPU tie-break
+	share            int // the host's share of the model file (MiB): the layers its device runs
 }
 
 // hostCands evaluates every placed node of pl as a host candidate of p.
@@ -424,11 +431,11 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 					reasons = append(reasons, fmt.Sprintf("%s has %d MiB RAM free, needs %d MiB (projected host buffers %d + %d reserve)", c.nodeName(n.ID), memAvailable, ramNeed, in, hostReserveMiB))
 					continue
 				}
-				cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: ramRoom, overhead: r.HostOverheadMiB, ramRoom: ramRoom, gpuRoom: r.FreeNowMiB})
+				cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: ramRoom, overhead: r.HostOverheadMiB, ramRoom: ramRoom, gpuRoom: r.FreeNowMiB, share: r.WeightsMiB})
 				continue
 			}
 		}
-		cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB})
+		cands = append(cands, hostCand{pl: q, prof: hp, id: n.ID, room: r.RemainsMiB, overhead: r.HostOverheadMiB, share: r.WeightsMiB})
 	}
 	return cands, reasons
 }

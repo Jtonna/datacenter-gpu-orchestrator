@@ -556,9 +556,10 @@ func TestHostOff_QWen4Scenario(t *testing.T) {
 	if !strings.Contains(ch.why, "pc-a") {
 		t.Fatalf("reason should mention pc-a: %s", ch.why)
 	}
-	// The why should mention that no placed node can host
-	if !strings.Contains(ch.why, "no placed node can host") {
-		t.Fatalf("reason should mention why extra hosts were needed: %s", ch.why)
+	// pc-a's 45 GB of GPU holds the model beside one console: the
+	// fewest-stages rule (stages.go) leaves the second console out
+	if !strings.Contains(ch.why, "fewest stages") || len(ch.pl.Nodes) != 2 {
+		t.Fatalf("want pc-a and one console (fewest stages), got %d nodes: %s", len(ch.pl.Nodes), ch.why)
 	}
 }
 
@@ -567,6 +568,8 @@ func TestHostOff_ExtraHostKeepsPlacedWorkers(t *testing.T) {
 	s := offHarness(t, true, 45000) // PC has room
 	s.cannotHost("a", "no host_launch")
 	s.cannotHost("b", "no host_launch")
+	// more than one console and the PC hold: both consoles stay (stages.go)
+	s.h.cfg.Profiles["m"].NeedsMiB = 62000
 
 	ch := s.hostChoice()
 	if ch.node != "pc" {
@@ -673,7 +676,9 @@ func TestHostOff_DiscreteGPURAMCharging(t *testing.T) {
 		discreteGPUPC("pc-b", "192.0.2.11:50052", 14000, 13000, 7900),
 	)
 
-	h.llama("qwen4-35b", 8000, func(p *core.Profile) {
+	// 24000 MiB: one console beside a PC is too small, so both consoles
+	// stay (stages.go) and the test is the host choice alone
+	h.llama("qwen4-35b", 24000, func(p *core.Profile) {
 		p.Model, p.TTL = "qwen4-35b", ptrDur(0)
 	})
 
@@ -924,8 +929,9 @@ func TestHostOff_ExtraHostShrinkesPlacedWorkers(t *testing.T) {
 			MemAvailableMiB: 45000, MemAvailableAvgMiB: 45000, MemAvailableAvgKnown: true},
 	)
 
-	// Llama profile: unforced, needs ~8000 MiB total for 2 devices
-	h.llama("llama", 8000, func(p *core.Profile) {
+	// Llama profile: unforced, 24000 MiB, more than one console beside the
+	// PC holds, so both consoles stay (stages.go)
+	h.llama("llama", 24000, func(p *core.Profile) {
 		p.TTL = ptrDur(0)
 	})
 
