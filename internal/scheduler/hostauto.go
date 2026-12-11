@@ -396,24 +396,47 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 		// the host's weight is its budget less this (instance.hostReserved),
 		// so its layers and the host process fit together
 		q.HostReserveMiB = c.hostOverhead(hp, q, n.ID) + c.outputLayerOn(hp, q, n.ID) // deviceorder.go
+		// waits: q's projection is pending and a pass can run for it now
+		// (else deciding without it beats waiting for nodes that may stay
+		// busy); the host is then noted as waiting for it
+		waits := func(q core.Placement) bool {
+			key, ok := c.pendingKey(hp, q)
+			if !ok {
+				return false
+			}
+			if _, _, can := c.passStandIn(q); !can {
+				return false
+			}
+			if pending == nil {
+				pending = map[core.NodeID]string{}
+			}
+			pending[n.ID] = key
+			reasons = append(reasons, fmt.Sprintf("%s: waiting for llama.cpp's projection of the layout it hosts", c.nodeName(n.ID)))
+			return true
+		}
 		rows, ok := c.memoryRows(hp, q, map[string]bool{p.Name: true})
 		if !ok {
-			if key, ok := c.pendingKey(hp, q); ok {
-				if _, _, can := c.passStandIn(q); !can {
-					// no pass can run for it now: deciding without this host
-					// beats waiting for nodes that may stay busy
-					reasons = append(reasons, fmt.Sprintf("%s: no free nodes to project the layout it hosts", c.nodeName(n.ID)))
-					continue
+			switch {
+			case waits(q):
+			case c.projectionPending(hp, q):
+				reasons = append(reasons, fmt.Sprintf("%s: no free nodes to project the layout it hosts", c.nodeName(n.ID)))
+			default:
+				reasons = append(reasons, fmt.Sprintf("%s: need unknown, cannot check room", c.nodeName(n.ID)))
+			}
+			continue
+		}
+		// the split from budgets leaves the devices unequal room: the split
+		// with equal room after all charges (splitbalance.go), once projected
+		if w, ok := c.balancedSplit(hp, q, rows); ok {
+			qb := q
+			qb.TensorSplit = w
+			if rb, ok := c.memoryRows(hp, qb, map[string]bool{p.Name: true}); ok {
+				if minRemains(rb) > minRemains(rows) {
+					q, rows = qb, rb
 				}
-				if pending == nil {
-					pending = map[core.NodeID]string{}
-				}
-				pending[n.ID] = key
-				reasons = append(reasons, fmt.Sprintf("%s: waiting for llama.cpp's projection of the layout it hosts", c.nodeName(n.ID)))
+			} else if waits(qb) {
 				continue
 			}
-			reasons = append(reasons, fmt.Sprintf("%s: need unknown, cannot check room", c.nodeName(n.ID)))
-			continue
 		}
 		r := rows[0]
 		if r.RemainsMiB < 0 {
