@@ -362,7 +362,8 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 		{"load_memory_floor_mib", d.LoadMemoryFloorMiB}, {"fill_reserve_kib_per_token", d.FillReserveKiBPerToken},
 		{"reserved_drift_warn_mib", d.ReservedDriftWarnMiB}, {"margin_measured_mib", d.MarginMeasuredMiB},
 		{"margin_estimated_min_mib", d.MarginEstimatedMinMiB}, {"placement_tolerance_mib", d.PlacementToleranceMiB},
-		{"node_host_cache_ram_mib", d.NodeHostCacheRAMMiB}, {"ctx_checkpoints", d.CtxCheckpoints}} {
+		{"node_host_cache_ram_mib", d.NodeHostCacheRAMMiB}, {"ctx_checkpoints", d.CtxCheckpoints},
+		{"checkpoint_near_min_step", d.CheckpointNearMinStep}, {"ctx_checkpoints_device", d.CtxCheckpointsDevice}} {
 		if x.v < 0 {
 			add("defaults: %s: must not be negative", x.name)
 		}

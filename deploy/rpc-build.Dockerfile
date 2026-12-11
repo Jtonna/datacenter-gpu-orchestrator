@@ -37,7 +37,7 @@ RUN if [ -z "$BASE_IMAGE" ]; then echo "BASE_IMAGE is required: pass --build-arg
 
 FROM nvidia/cuda:13.3.1-devel-ubuntu24.04 AS build
 ARG LLAMA_REMOTE=https://github.com/Jtonna/llama.cpp-for-datacenter-gpu-orchestrator.git
-ARG LLAMA_COMMIT=a335cea85e9c8ca24b07a5b8cc321db6f5c201a3
+ARG LLAMA_COMMIT=db83191c464620aed2b464bf838f928da4ecfa02
 ARG JOBS=12
 RUN apt-get update && apt-get install -y --no-install-recommends git cmake ninja-build g++ ca-certificates \
     && rm -rf /var/lib/apt/lists/*

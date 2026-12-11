@@ -19,10 +19,10 @@ import (
 func TestProfileHostMemoryFlagsOnTheSchedulersMachine(t *testing.T) {
 	c := withPS5(t, nil)
 	cases := []struct{ id, args, want string }{
-		{"f-none", `["--temp","0.7"]`, "--cache-ram 2048 --ctx-checkpoints 32 -lv 4 --rpc 192.0.2.2:50052 --device RPC0 --temp 0.7"},
-		{"f-ctx", `["--ctx-checkpoints","3","--temp","0.7"]`, "--cache-ram 2048 --ctx-checkpoints 3 -lv 4 --rpc 192.0.2.2:50052 --device RPC0 --temp 0.7"},
-		{"f-cache", `["-cram","0","--temp","0.7"]`, "--cache-ram 0 --ctx-checkpoints 32 -lv 4 --rpc 192.0.2.2:50052 --device RPC0 --temp 0.7"},
-		{"f-both", `["--ctx-checkpoints","3","--cache-ram","0","--temp","0.7"]`, "--cache-ram 0 --ctx-checkpoints 3 -lv 4 --rpc 192.0.2.2:50052 --device RPC0 --temp 0.7"},
+		{"f-none", `["--temp","0.7"]`, "--cache-ram 2048 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 --ctx-checkpoints-device 2 --rpc 192.0.2.2:50052 --device RPC0 --temp 0.7"},
+		{"f-ctx", `["--ctx-checkpoints","3","--temp","0.7"]`, "--cache-ram 2048 --ctx-checkpoints 3 -lv 4 --checkpoint-near-min-step 2048 --ctx-checkpoints-device 2 --rpc 192.0.2.2:50052 --device RPC0 --temp 0.7"},
+		{"f-cache", `["-cram","0","--temp","0.7"]`, "--cache-ram 0 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 --ctx-checkpoints-device 2 --rpc 192.0.2.2:50052 --device RPC0 --temp 0.7"},
+		{"f-both", `["--ctx-checkpoints","3","--cache-ram","0","--temp","0.7"]`, "--cache-ram 0 --ctx-checkpoints 3 -lv 4 --checkpoint-near-min-step 2048 --ctx-checkpoints-device 2 --rpc 192.0.2.2:50052 --device RPC0 --temp 0.7"},
 	}
 	for _, k := range cases {
 		code, b, _ := c.do("POST", "/api/config/profiles", `{"id":"`+k.id+`","model":"tiny.gguf","ctx":2048,"needs_mib":1000,"allow_tiers":[1],"extra_args":`+k.args+`}`)
@@ -64,10 +64,10 @@ func TestProfileHostMemoryFlagsOnAConsoleHost(t *testing.T) {
 		return "  " + id + ":\n    model: hosted.gguf\n    ctx: 4096\n    needs_mib: 4000\n    host: node\n    force_nodes: [ps5-a, ps5-b]\n    tensor_split: [1, 1]\n    extra_args: " + args + "\n"
 	}
 	cases := []struct{ id, args, want string }{
-		{"h-none", `["--temp", "0.7"]`, "--n-gpu-layers 999 --fit off --jinja --cache-ram 0 --ctx-checkpoints 32 -lv 4 --temp 0.7"},
-		{"h-ctx", `["--ctx-checkpoints", "3", "--temp", "0.7"]`, "--n-gpu-layers 999 --fit off --jinja --cache-ram 0 --ctx-checkpoints 3 -lv 4 --temp 0.7"},
-		{"h-cache", `["--cache-ram", "512", "--temp", "0.7"]`, "--n-gpu-layers 999 --fit off --jinja --cache-ram 512 --ctx-checkpoints 32 -lv 4 --temp 0.7"},
-		{"h-both", `["-ctxcp", "1", "-cram", "256", "--temp", "0.7"]`, "--n-gpu-layers 999 --fit off --jinja --cache-ram 256 --ctx-checkpoints 1 -lv 4 --temp 0.7"},
+		{"h-none", `["--temp", "0.7"]`, "--n-gpu-layers 999 --fit off --jinja --cache-ram 0 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 --ctx-checkpoints-device 2 --temp 0.7"},
+		{"h-ctx", `["--ctx-checkpoints", "3", "--temp", "0.7"]`, "--n-gpu-layers 999 --fit off --jinja --cache-ram 0 --ctx-checkpoints 3 -lv 4 --checkpoint-near-min-step 2048 --ctx-checkpoints-device 2 --temp 0.7"},
+		{"h-cache", `["--cache-ram", "512", "--temp", "0.7"]`, "--n-gpu-layers 999 --fit off --jinja --cache-ram 512 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 --ctx-checkpoints-device 2 --temp 0.7"},
+		{"h-both", `["-ctxcp", "1", "-cram", "256", "--temp", "0.7"]`, "--n-gpu-layers 999 --fit off --jinja --cache-ram 256 --ctx-checkpoints 1 -lv 4 --checkpoint-near-min-step 2048 --ctx-checkpoints-device 2 --temp 0.7"},
 	}
 	var profiles string
 	for _, k := range cases {

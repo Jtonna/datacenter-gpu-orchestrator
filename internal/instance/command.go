@@ -22,6 +22,8 @@ type BuildOptions struct {
 	// CtxCheckpoints is --ctx-checkpoints (defaults.ctx_checkpoints), always
 	// passed: 0 is "keep none", not "unset".
 	CtxCheckpoints int
+	// Checkpoints are the checkpoint cost flags (CheckpointArgs).
+	Checkpoints CheckpointOptions
 	// HostDeviceFirst is defaults.host_device_first: name the local device
 	// first, the order before release 0.1.13 (HostDeviceLast).
 	HostDeviceFirst bool
@@ -34,6 +36,7 @@ func OptionsFromConfig(c *config.Config) BuildOptions {
 		ModelsDir:   c.ModelsDir,
 		LocalDevice: c.Defaults.LocalDevice,
 		CacheRAMMiB: c.Defaults.CacheRAMMiB, CtxCheckpoints: c.Defaults.CtxCheckpoints,
+		Checkpoints:     CheckpointOptionsFromConfig(c),
 		HostDeviceFirst: c.Defaults.HostDeviceFirst,
 	}
 }
@@ -131,11 +134,40 @@ type HostOptions struct {
 	NoMmap         bool // defaults.host_no_mmap
 	CacheRAMMiB    int  // defaults.node_host_cache_ram_mib
 	CtxCheckpoints int  // defaults.ctx_checkpoints, as on the scheduler's launch
+	Checkpoints    CheckpointOptions
+}
+
+// CheckpointOptions are the fleet-wide checkpoint cost settings, the same
+// on both launch paths and for every profile.
+type CheckpointOptions struct {
+	NearMinStep int // defaults.checkpoint_near_min_step, 0 = flag not passed
+	Device      int // defaults.ctx_checkpoints_device, 0 = flag not passed
+}
+
+// CheckpointOptionsFromConfig extracts CheckpointOptions from a validated config.
+func CheckpointOptionsFromConfig(c *config.Config) CheckpointOptions {
+	return CheckpointOptions{NearMinStep: c.Defaults.CheckpointNearMinStep, Device: c.Defaults.CtxCheckpointsDevice}
+}
+
+// CheckpointArgs is --checkpoint-near-min-step and --ctx-checkpoints-device
+// (llama build potluck-llama-v0.4.4 and later; an older llama-server refuses
+// them, so a value of 0 leaves the flag off the line). A flag the profile
+// sets in its own extra_args is left to the profile: never twice on one line.
+func CheckpointArgs(o CheckpointOptions, p core.Profile) []string {
+	var args []string
+	if o.NearMinStep > 0 && !llamaflags.HasFlag(p.ExtraArgs, llamaflags.CheckpointNearMinStep) {
+		args = append(args, llamaflags.CheckpointNearMinStep, strconv.Itoa(o.NearMinStep))
+	}
+	if o.Device > 0 && !llamaflags.HasFlag(p.ExtraArgs, llamaflags.CtxCheckpointsDevice) {
+		args = append(args, llamaflags.CtxCheckpointsDevice, strconv.Itoa(o.Device))
+	}
+	return args
 }
 
 // HostOptionsFromConfig extracts HostOptions from a validated config.
 func HostOptionsFromConfig(c *config.Config) HostOptions {
-	return HostOptions{NoMmap: c.Defaults.HostNoMmap, CacheRAMMiB: c.Defaults.NodeHostCacheRAMMiB, CtxCheckpoints: c.Defaults.CtxCheckpoints}
+	return HostOptions{NoMmap: c.Defaults.HostNoMmap, CacheRAMMiB: c.Defaults.NodeHostCacheRAMMiB, CtxCheckpoints: c.Defaults.CtxCheckpoints,
+		Checkpoints: CheckpointOptionsFromConfig(c)}
 }
 
 // LlamaLogVerbosity is the --verbosity (-lv) threshold every kind: llama child
@@ -224,6 +256,7 @@ func llamaArgs(p core.Profile, pl core.Placement, o BuildOptions) (args, devices
 		"--parallel", strconv.Itoa(parallel),
 	}
 	args = append(args, profileHead(profileHostMemory(p, o.CacheRAMMiB, o.CtxCheckpoints))...)
+	args = append(args, CheckpointArgs(o.Checkpoints, p)...)
 	if len(rpc) > 0 {
 		args = append(args, "--rpc", strings.Join(rpc, ","))
 	}
@@ -298,6 +331,7 @@ func profileTail(p core.Profile) []string {
 func HostLaunchArgs(p core.Profile, o HostOptions) []string {
 	args := []string{"--n-gpu-layers", "999", "--fit", "off"}
 	args = append(args, profileHead(profileHostMemory(p, o.CacheRAMMiB, o.CtxCheckpoints))...)
+	args = append(args, CheckpointArgs(o.Checkpoints, p)...)
 	if o.NoMmap {
 		args = append(args, "--no-mmap")
 	}
