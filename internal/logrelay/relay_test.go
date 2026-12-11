@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,7 @@ const (
 // stored is one request the fake store got.
 type stored struct {
 	path, enc, ctype string
+	app              string // extra_fields app (every request has potluck), not in extra
 	extra            map[string]string
 	ignore           []string
 	stream           string
@@ -105,9 +107,11 @@ func (g *rig) serveStore(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	app := extra["app"]
+	delete(extra, "app")
 	g.mu.Lock()
 	g.got = append(g.got, stored{path: r.URL.Path, enc: r.Header.Get("Content-Encoding"), ctype: r.Header.Get("Content-Type"),
-		extra: extra, ignore: ignore, stream: r.FormValue("_stream_fields"), body: b})
+		app: app, extra: extra, ignore: ignore, stream: r.FormValue("_stream_fields"), body: b})
 	hold, status := g.hold, g.status
 	g.mu.Unlock()
 	if hold != nil {
@@ -207,10 +211,8 @@ func TestObjectAndRevision(t *testing.T) {
 	// Every logging setting changes the revision.
 	seen := map[int64]string{o.Revision: "defaults"}
 	for name, change := range map[string]func(){
-		"logs_retention_days": func() { g.cfg.RetentionDays = 30 },
-		"logs_max_disk_gib":   func() { g.cfg.MaxDiskGiB = 40 },
-		"logs_client_intake":  func() { g.cfg.ClientIntake = false },
-		"logs_push_url":       func() { g.cfg.PushURL = "https://logs.example:8443/insert" },
+		"logs_client_intake": func() { g.cfg.ClientIntake = false },
+		"logs_push_url":      func() { g.cfg.PushURL = "https://logs.example:8443/insert" },
 	} {
 		g.set(change)
 		rev := g.relay.Revision()
@@ -307,24 +309,28 @@ func TestNodePassThroughAddsTrustedFieldsAndKeepsTheBody(t *testing.T) {
 		t.Fatalf("store got %d requests", len(got))
 	}
 	s := got[0]
-	want := map[string]string{"node_id": node1, "node_name": "console-1", "platform": "linux-amd64-vulkan", "release": "0.1.0", "source": "agent"}
-	if s.path != "/insert/jsonline" || fmt.Sprint(s.extra) != fmt.Sprint(want) || s.stream != "source,node_id,unit" ||
-		strings.Join(s.ignore, ",") != "launch_id,profile,actor,client_addr,instance_key" || string(s.body) != lines || s.enc != "" {
+	want := map[string]string{"host": "console-1", "node_id": node1, "node_name": "console-1", "platform": "linux-amd64-vulkan", "release": "0.1.0", "source": "agent"}
+	// The lines are put through the logging standard: service and level_from
+	// are added, the rest of each line is kept.
+	wantBody := `{"_msg":"registered","level":"info","level_from":"priority","service":"potluck-agent","stream":"stderr","unit":"potluck-agent.service"}` + "\n" +
+		`{"_msg":"heartbeat sent","level":"debug","level_from":"priority","service":"potluck-agent","stream":"stderr","unit":"potluck-agent.service"}` + "\n"
+	if s.path != "/insert/jsonline" || s.app != "potluck" || fmt.Sprint(s.extra) != fmt.Sprint(want) || s.stream != "app,host,service" ||
+		strings.Join(s.ignore, ",") != "role,launch_id,profile,actor,client_addr,instance_key" || string(s.body) != wantBody || s.enc != "" {
 		t.Fatalf("store got %+v body %q", s, s.body)
 	}
 
-	// A gzip body goes through byte for byte, with its Content-Encoding.
+	// A gzip body is unpacked, put through the standard and sent plain.
 	var zb bytes.Buffer
 	zw := gzip.NewWriter(&zb)
 	zw.Write([]byte(lines))
 	zw.Close()
 	raw := append([]byte(nil), zb.Bytes()...)
-	if a := g.send("POST", nodePath(node1, "source=journal"), &zb, agentproto.HeaderAgentStartID, "s1", "Content-Encoding", "gzip"); a.status != http.StatusNoContent {
+	if a := g.send("POST", nodePath(node1, "source=agent"), &zb, agentproto.HeaderAgentStartID, "s1", "Content-Encoding", "gzip"); a.status != http.StatusNoContent {
 		t.Fatalf("gzip: %d %s", a.status, a.body)
 	}
 	s = g.stored()[1]
-	if s.enc != "gzip" || !bytes.Equal(s.body, raw) || s.extra["source"] != "journal" {
-		t.Fatalf("gzip at the store: enc %q, %d bytes (sent %d), %v", s.enc, len(s.body), len(raw), s.extra)
+	if s.enc != "" || !bytes.Contains(s.body, []byte(`"service":"potluck-agent"`)) || s.extra["source"] != "agent" {
+		t.Fatalf("gzip at the store: enc %q, body %q, %v", s.enc, s.body, s.extra)
 	}
 
 	// A launch: the profile is looked up from the launch id.
@@ -332,7 +338,7 @@ func TestNodePassThroughAddsTrustedFieldsAndKeepsTheBody(t *testing.T) {
 		t.Fatalf("launch: %d %s", a.status, a.body)
 	}
 	s = g.stored()[2]
-	if s.extra["source"] != "launch" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" || strings.Join(s.ignore, ",") != "actor,client_addr,instance_key" {
+	if s.extra["source"] != "launch" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" || strings.Join(s.ignore, ",") != "role,actor,client_addr,instance_key" {
 		t.Fatalf("launch at the store: %v ignore %v", s.extra, s.ignore)
 	}
 	// A launch Potluck does not hold, or holds for another node: no profile,
@@ -347,7 +353,7 @@ func TestNodePassThroughAddsTrustedFieldsAndKeepsTheBody(t *testing.T) {
 		}
 		got := g.stored()
 		s := got[len(got)-1]
-		if _, has := s.extra["profile"]; has || s.extra["node_id"] != id || strings.Join(s.ignore, ",") != "profile,actor,client_addr,instance_key" {
+		if _, has := s.extra["profile"]; has || s.extra["node_id"] != id || strings.Join(s.ignore, ",") != "role,profile,actor,client_addr,instance_key" {
 			t.Fatalf("%s at the store: %v ignore %v", q, s.extra, s.ignore)
 		}
 	}
@@ -373,7 +379,8 @@ func TestHostileNodeNameCannotSetAnotherField(t *testing.T) {
 		t.Fatalf("%d %s", a.status, a.body)
 	}
 	s := g.stored()[0]
-	if s.extra["node_id"] != node1 || s.extra["source"] != "agent" || s.extra["node_name"] != "x%2Cnode_id="+node2+"%2Csource=scheduler" || len(s.extra) != 5 {
+	if s.extra["node_id"] != node1 || s.extra["source"] != "agent" || s.extra["node_name"] != "x%2Cnode_id="+node2+"%2Csource=scheduler" ||
+		s.extra["host"] != s.extra["node_name"] || len(s.extra) != 6 {
 		t.Fatalf("%v", s.extra)
 	}
 }
@@ -649,12 +656,12 @@ func TestClientIntake(t *testing.T) {
 	// What the line claims is not Potluck's business (the body is not read),
 	// but the store is told: source is client, and no node field may be set.
 	if len(s.extra) != 3 || s.extra["source"] != "client" || s.extra["client_addr"] != "127.0.0.1" || s.extra["actor"] != "build-bot%2C source=agent" ||
-		strings.Join(s.ignore, ",") != "node_id,node_name,platform,release,launch_id,profile,instance_key" || string(s.body) != body {
+		strings.Join(s.ignore, ",") != "host,role,node_id,node_name,platform,release,launch_id,profile,instance_key" || string(s.body) != body {
 		t.Fatalf("store got %v ignore %v", s.extra, s.ignore)
 	}
 	// Without X-Actor the field is not set and cannot be set by a line.
 	g.send("POST", "/api/logs", strings.NewReader(body))
-	if s := g.stored()[1]; len(s.extra) != 2 || strings.Join(s.ignore, ",") != "node_id,node_name,platform,release,launch_id,profile,actor,instance_key" {
+	if s := g.stored()[1]; len(s.extra) != 2 || strings.Join(s.ignore, ",") != "host,role,node_id,node_name,platform,release,launch_id,profile,actor,instance_key" {
 		t.Fatalf("store got %v ignore %v", s.extra, s.ignore)
 	}
 	if st := g.relay.Status(); st.Clients.AcceptedRequests != 2 || st.Clients.AcceptedBytes != int64(2*len(body)) || !st.ClientIntake {
@@ -791,7 +798,7 @@ func TestConnectionsAreKeptOrClosedAsDocumented(t *testing.T) {
 }
 
 // Trace fields (observability plan, section e): a launch line gets the
-// instance key of its launch; a journal or agent line of a node that holds
+// instance key of its launch; an agent line of a node that holds
 // one launch gets that launch's id, profile and instance key.
 func TestTrace_RelayStampsInstanceKey(t *testing.T) {
 	var cur atomic.Value
@@ -810,9 +817,11 @@ func TestTrace_RelayStampsInstanceKey(t *testing.T) {
 			return "", "", "", false
 		}
 	})
-	lines := `{"_msg":"x"}` + "\n"
+	n := 0
 	push := func(node, sid, q string) stored {
 		t.Helper()
+		n++ // a different line each time: the noise policy folds a message repeated
+		lines := fmt.Sprintf(`{"_msg":"line %c"}`, 'a'+n) + "\n"
 		if a := g.push(node, sid, q, lines); a.status != http.StatusNoContent {
 			t.Fatalf("%s push %d %s", q, a.status, a.body)
 		}
@@ -823,12 +832,12 @@ func TestTrace_RelayStampsInstanceKey(t *testing.T) {
 		t.Fatalf("launch line fields %v", s.extra)
 	}
 	// Right after Potluck starts, agents may be sending a backlog: no stamp.
-	if s := push(node1, "s1", "source=journal"); s.extra["instance_key"] != "" {
-		t.Fatalf("a journal line right after start must not be stamped: %v", s.extra)
+	if s := push(node1, "s1", "source=agent"); s.extra["instance_key"] != "" {
+		t.Fatalf("an agent line right after start must not be stamped: %v", s.extra)
 	}
 	g.advance(StampQuiet)
-	if s := push(node1, "s1", "source=journal"); s.extra["source"] != "journal" || s.extra["instance_key"] != "in-1-7" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" {
-		t.Fatalf("journal line fields %v", s.extra)
+	if s := push(node1, "s1", "source=agent"); s.extra["source"] != "agent" || s.extra["instance_key"] != "in-1-7" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" {
+		t.Fatalf("agent line fields %v", s.extra)
 	}
 	if s := push(node2, "s2", "source=agent"); s.extra["instance_key"] != "" || s.extra["launch_id"] != "" || !strings.Contains(strings.Join(s.ignore, ","), "instance_key") {
 		t.Fatalf("a node without a launch must get no trace fields, and must not set them: %v %v", s.extra, s.ignore)
@@ -836,26 +845,26 @@ func TestTrace_RelayStampsInstanceKey(t *testing.T) {
 	// A new launch on the node: lines of the one before may still come, so
 	// no stamp until it has been seen for StampSettle.
 	cur.Store("ln-1-8-13")
-	if s := push(node1, "s1", "source=journal"); s.extra["instance_key"] != "" {
-		t.Fatalf("a journal line just after a launch change must not be stamped: %v", s.extra)
+	if s := push(node1, "s1", "source=agent"); s.extra["instance_key"] != "" {
+		t.Fatalf("an agent line just after a launch change must not be stamped: %v", s.extra)
 	}
 	g.advance(StampSettle)
-	if s := push(node1, "s1", "source=journal"); s.extra["launch_id"] != "ln-1-8-13" {
+	if s := push(node1, "s1", "source=agent"); s.extra["launch_id"] != "ln-1-8-13" {
 		t.Fatalf("a settled launch must be stamped: %v", s.extra)
 	}
 	// A refused push means the agent keeps lines and sends them late.
 	g.relay.count(node1, false, ReasonRateLimited)
 	g.advance(StampQuiet - time.Second)
-	if s := push(node1, "s1", "source=journal"); s.extra["launch_id"] != "" {
-		t.Fatalf("a journal line soon after a refusal must not be stamped: %v", s.extra)
+	if s := push(node1, "s1", "source=agent"); s.extra["launch_id"] != "" {
+		t.Fatalf("an agent line soon after a refusal must not be stamped: %v", s.extra)
 	}
 	g.advance(time.Second)
-	if s := push(node1, "s1", "source=journal"); s.extra["launch_id"] != "ln-1-8-13" {
+	if s := push(node1, "s1", "source=agent"); s.extra["launch_id"] != "ln-1-8-13" {
 		t.Fatalf("stamping must resume after the quiet time: %v", s.extra)
 	}
 	// A large batch is a sender catching up.
 	big := strings.Repeat(`{"_msg":"`+strings.Repeat("y", 1000)+`"}`+"\n", StampMaxBody/1000+2)
-	if a := g.push(node1, "s1", "source=journal", big); a.status != http.StatusNoContent {
+	if a := g.push(node1, "s1", "source=agent", big); a.status != http.StatusNoContent {
 		t.Fatalf("big push %d %s", a.status, a.body)
 	}
 	if got := g.stored(); got[len(got)-1].extra["launch_id"] != "" {
@@ -866,7 +875,7 @@ func TestTrace_RelayStampsInstanceKey(t *testing.T) {
 func TestRecordURL(t *testing.T) {
 	g := newRig(t)
 	u := g.relay.RecordURL()
-	if !strings.HasPrefix(u, g.store.URL+"/insert/jsonline?") || !strings.Contains(u, "_stream_fields=host%2Cservice%2Csource") || strings.Contains(u, "ignore_fields") {
+	if !strings.HasPrefix(u, g.store.URL+"/insert/jsonline?") || !strings.Contains(u, "_stream_fields=app%2Chost%2Cservice") || !strings.Contains(u, "extra_fields=app%3Dpotluck") || strings.Contains(u, "ignore_fields") {
 		t.Fatalf("record url %q", u)
 	}
 	g.set(func() { g.cfg.Enabled = false })
@@ -886,3 +895,60 @@ func TestStatusReportsRecordFigures(t *testing.T) {
 		t.Fatalf("status %s", b)
 	}
 }
+
+// The log store address is the setting logs_store_url, read live; the
+// deployment's address (Options.StoreURL) is used while it is empty. With
+// neither, logging is off and says nothing. A store that cannot be reached
+// is a state in the status and a DEBUG line, never a warning.
+func TestStoreAddressSettingIsLive(t *testing.T) {
+	var logs bytes.Buffer
+	var logMu sync.Mutex
+	g := newRig(t, func(o *Options) {
+		o.StoreURL = ""
+		o.Logger = slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+			logMu.Lock()
+			defer logMu.Unlock()
+			return logs.Write(p)
+		}), &slog.HandlerOptions{Level: slog.LevelInfo}))
+	})
+	if g.relay.On() || g.relay.Object(node1) != nil || g.relay.RecordURL() != "" || g.relay.Status().StoreState != StoreOff {
+		t.Fatalf("no address: on %v status %+v", g.relay.On(), g.relay.Status())
+	}
+	if a := g.push(node1, "s1", "source=agent", lines); a.status != http.StatusNotFound {
+		t.Fatalf("no address: %d", a.status)
+	}
+	g.set(func() { g.cfg.StoreURL = g.store.URL })
+	if a := g.push(node1, "s1", "source=agent", lines); a.status != http.StatusNoContent || len(g.stored()) != 1 {
+		t.Fatalf("with the setting: %d, stored %d", a.status, len(g.stored()))
+	}
+	if st := g.relay.Status(); st.StoreState != StoreOK || !strings.HasPrefix(g.relay.RecordURL(), g.store.URL+"/insert/jsonline?") {
+		t.Fatalf("status %+v", st)
+	}
+	// An address nothing answers at: the agents keep their lines (503, they
+	// back off); Potluck logs nothing at INFO or above.
+	dead := httptest.NewServer(http.NotFoundHandler())
+	deadURL := dead.URL
+	dead.Close()
+	g.set(func() { g.cfg.StoreURL = deadURL })
+	if a := g.push(node1, "s1", "source=agent", lines); a.status != http.StatusServiceUnavailable {
+		t.Fatalf("dead store: %d %s", a.status, a.body)
+	}
+	if st := g.relay.Status(); st.StoreState != StoreUnreachable {
+		t.Fatalf("status %+v", st)
+	}
+	logMu.Lock()
+	out := logs.String()
+	logMu.Unlock()
+	if out != "" {
+		t.Fatalf("logged at INFO or above: %s", out)
+	}
+	// Back: the state follows the next write.
+	g.set(func() { g.cfg.StoreURL = g.store.URL + "/" })
+	if a := g.push(node1, "s1", "source=agent", lines); a.status != http.StatusNoContent || g.relay.Status().StoreState != StoreOK {
+		t.Fatalf("back: %d %+v", a.status, g.relay.Status())
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

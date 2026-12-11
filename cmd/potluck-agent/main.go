@@ -140,7 +140,7 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	fs.StringVar(&logs, "logs", "on", "on or off: ship this machine's log lines to Potluck when Potluck hands out a logs object")
 	fs.IntVar(&bufMiB, "log-buffer-mib", 8, "RAM for log lines not yet shipped; the oldest go first when it is full")
 	fs.StringVar(&o.BusyFile, "busy-file", "auto", "file that exists while a launch runs, for other software on the node (auto: "+busyfile.DefaultPath+" on a bare Linux install, else none; off: none)")
-	fs.StringVar(&o.JournalDir, "journal-dir", "", "a journal folder to ship (Docker install: the host's journal, mounted read-only); a bare install ships its own journal")
+	fs.StringVar(&o.JournalDir, "journal-dir", "", "not used (accepted for older install files): the agent does not ship the system log")
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}

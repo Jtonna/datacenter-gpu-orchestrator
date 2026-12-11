@@ -54,6 +54,10 @@ type launch struct {
 	feed func([]byte)
 	// probe: a probe (6.16, WorkerTarget.Probe), served on the probe routes.
 	probe bool
+	// host is true for a host launch (a llama-server), false for a worker
+	// (an rpc-server); set when the launch is created, never changed, so the
+	// log routes can read it under p.mu (feed is set later, without it).
+	host bool
 
 	mu       sync.Mutex
 	st       agentproto.LaunchState

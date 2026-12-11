@@ -11,12 +11,12 @@ flowchart TB
     sched["potluck container: llm-scheduler"]
     child["llama-server, one per loaded model"]
     share["potluck-share container: NFS, read only"]
-    logs["potluck-logs container: VictoriaLogs"]
     db[("scheduler.db")]
     sched --> child
     sched --- db
-    sched --> logs
   end
+  logs["log store: VictoriaLogs, a separate service"]
+  sched -.->|"logs_store_url"| logs
   subgraph n1["Node"]
     a1["potluck-agent"]
     w1["rpc-server"]
@@ -34,7 +34,7 @@ flowchart TB
 | `potluck-agent` | One per node | Registers the node, fetches programs, starts and stops the worker, enforces the lease and a memory watchdog, reports memory and stats, ships log lines. |
 | `rpc-server` | Started by the agent, one per load | The worker. It serves one client at a time. It reads its part of the model from the share, or receives it over the RPC connection. |
 | Share | `potluck-share` container | A read-only NFSv4 export of the model folder on port 2049, bound to the address the nodes use. A separate container, so a scheduler restart does not cut it. |
-| Log store | `potluck-logs` container | Keeps log lines from everywhere. Its port is not published: only the scheduler reaches it. |
+| Log store | A separate VictoriaLogs service, not part of Potluck's deployment | Keeps log lines; may be shared with other applications. Potluck writes to the one `logs_store_url` names, every record marked `app=potluck`. |
 
 ### Ports
 
@@ -93,7 +93,7 @@ All scheduler state belongs to one goroutine. It takes events from a channel: a 
 
 Configuration lives in `scheduler.db`, not in a file: profiles, tiers, node lists, settings, benchmarks. Every change is a numbered revision with an audit entry that records who changed what and from where (web UI, REST, MCP, import). Changes apply at once, except the few settings the schema marks `restart_required`. A first install imports a YAML file once (`import-config`).
 
-Six values are set outside the database, by flag or environment variable, because they are deployment paths: `--listen`, `--data-dir`, `--models-dir`, `--history-dir`, `--child-log-dir` and `--programs-dir` (`LLM_SCHEDULER_LISTEN`, `_DATA_DIR`, `_MODELS_DIR`, `_HISTORY_DIR`, `_CHILD_LOG_DIR`, `_PROGRAMS_DIR`). The log store address is `LLM_SCHEDULER_LOGS_STORE_URL`.
+Six values are set outside the database, by flag or environment variable, because they are deployment paths: `--listen`, `--data-dir`, `--models-dir`, `--history-dir`, `--child-log-dir` and `--programs-dir` (`LLM_SCHEDULER_LISTEN`, `_DATA_DIR`, `_MODELS_DIR`, `_HISTORY_DIR`, `_CHILD_LOG_DIR`, `_PROGRAMS_DIR`). The log store address is a setting, `logs_store_url` (installs from before it may set `LLM_SCHEDULER_LOGS_STORE_URL`).
 
 What the deployment keeps under `POTLUCK_ROOT` (default `/srv/potluck`):
 
@@ -103,7 +103,6 @@ What the deployment keeps under `POTLUCK_ROOT` (default `/srv/potluck`):
 | `history/` | The event history, JSON Lines |
 | `child-logs/` | The full output of every `llama-server` and a copy of every worker launch log |
 | `programs/` | The program releases handed out to agents |
-| `logs-store/` | The log store's data |
 
 ### 3.1 The usage file
 
@@ -216,19 +215,17 @@ flowchart LR
   subgraph nodebox["Node"]
     agentlog["agent log"]
     launchlog["launch output"]
-    journal["system journal"]
     ring["ring buffer in RAM, 8 MiB"]
     agentlog --> ring
     launchlog --> ring
-    journal --> ring
   end
   subgraph host["Potluck host"]
     relay["log pass-through in the scheduler"]
     self["scheduler log and llama-server output"]
-    store[("potluck-logs")]
-    relay -->|"adds trusted fields"| store
+    relay -->|"adds trusted fields and app=potluck"| store
     self --> store
   end
+  store[("log store, separate service")]
   ring -->|"POST /api/pool/nodes/id/logs"| relay
   clients["clients"] -->|"POST /api/logs"| relay
   reader["web UI, scripts, MCP"] -->|"/logs/ and /api/logs/query, read only"| relay
@@ -238,7 +235,7 @@ The registration answer tells each agent where and how to push its lines (the `l
 
 The scheduler adds the fields that say who sent a line (node, platform, release, source, launch, profile), so a node cannot write under another node's name. The body is streamed through without being decoded. The log routes have their own limits and never share a lock with scheduling, so a log flood cannot slow a heartbeat or a request. The scheduler's own lines and its children's output go to the store the same way, through a ring that drops the oldest lines.
 
-Every line has a `source`: `scheduler`, `host` (a `llama-server`), `agent`, `launch`, `journal` or `client`. The files stay where they were (child logs, launch logs, `docker logs`); the store is a copy. Readers get read-only access: the store's search page under `/logs/` and `GET /api/logs/query`. Central logging can be turned off with the `logs_enabled` setting, or for good by removing the store address.
+Every line has `app=potluck` and a `source`: `scheduler`, `child` (a `llama-server`; `host` before the logging standard), `agent`, `launch` or `client`. A machine's own system log is not Potluck's and is not shipped. The files stay where they were (child logs, launch logs, `docker logs`); the store is a copy. Readers get read-only access: the store's search page under `/logs/` and `GET /api/logs/query`. Central logging can be turned off with the `logs_enabled` setting, or for good by clearing `logs_store_url`. Without a store, or with one that does not answer, Potluck runs the same and says so only in `/api/status` (`logs.store_state`).
 
 ## 7. How a release reaches the nodes
 

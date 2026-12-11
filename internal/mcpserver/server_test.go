@@ -194,7 +194,7 @@ func TestTransportRules(t *testing.T) {
 	if rec.Code != 415 {
 		t.Errorf("text/plain: %d", rec.Code)
 	}
-	for origin, want := range map[string]int{"https://evil.example.com": 403, "http://192.168.1.5:3000": 200, "http://localhost:5173": 200, "": 200} {
+	for origin, want := range map[string]int{"https://evil.example.com": 403, "http://192.168.77.5:3000": 200, "http://localhost:5173": 200, "": 200} {
 		resp, _ := rpc(t, h, map[string]string{"Origin": origin}, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
 		if resp.StatusCode != want {
 			t.Errorf("origin %q: %d, want %d", origin, resp.StatusCode, want)

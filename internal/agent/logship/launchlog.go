@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/launch"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 )
 
 // LaunchTail ships the output of launches.
@@ -36,6 +38,7 @@ type LaunchTail struct {
 	last    time.Time
 	wasOn   bool
 	begun   bool
+	join    logschema.Joiner
 }
 
 // Begin takes the starting point: the launch that exists now (re-adopted
@@ -137,8 +140,12 @@ func (t *LaunchTail) tick() {
 }
 
 // lines splits data into lines and adds them. A line longer than maxLine is
-// shipped cut, and the rest of it up to its newline is skipped.
+// shipped cut, and the rest of it up to its newline is skipped. Lines of one
+// read that continue each other (logschema.Joiner: llama's sampler block,
+// its chat-template example, an indented block, a JSON document) are shipped
+// as one record.
 func (t *LaunchTail) lines(data []byte, maxLine int) {
+	defer t.flushJoin()
 	for len(data) > 0 {
 		i := bytes.IndexByte(data, '\n')
 		if i < 0 {
@@ -161,7 +168,26 @@ func (t *LaunchTail) add(b []byte) {
 	if len(b) == 0 {
 		return
 	}
-	t.Ship.Add(t.key(), Line{Mono: t.Ship.Now(), Msg: string(b)})
+	s := string(b)
+	if t.join.Join(s) {
+		return
+	}
+	t.flushJoin()
+	t.join.Start(s)
+}
+
+// flushJoin ships the record being joined.
+func (t *LaunchTail) flushJoin() {
+	n := t.join.Len()
+	if n == 0 {
+		return
+	}
+	l := Line{Mono: t.Ship.Now(), Msg: t.join.Text()}
+	if n > 1 {
+		l.Extra = []KV{{logschema.FieldLines, strconv.Itoa(n)}}
+	}
+	t.join.Reset()
+	t.Ship.Add(t.key(), l)
 }
 
 // flush ships a last line without its newline (the launch ended).
@@ -170,4 +196,6 @@ func (t *LaunchTail) flush() {
 		t.add(t.partial)
 	}
 	t.partial = nil
+	// Ship the record now, while t.id is still the launch it belongs to.
+	t.flushJoin()
 }

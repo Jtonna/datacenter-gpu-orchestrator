@@ -1,5 +1,8 @@
 // Package genericguard keeps Potluck generic: nothing the product ships or
-// says may name a hardware brand or call a machine a "console". The check
+// says may name a hardware brand or call a machine a "console", and nothing
+// in it may carry a real network address: an IPv4 address outside the
+// documentation ranges (RFC 5737), loopback and 0.0.0.0, or a MAC address
+// that is not locally administered (02:..., as tests and examples use). The check
 // runs as a Go test over the whole tree (guard_test.go), so every gate that
 // runs go test runs it; the local pre-commit hook runs the same check on
 // the files a commit stages (go run ./internal/genericguard/cmd/genericguard).
@@ -32,6 +35,56 @@ import (
 var Words = regexp.MustCompile(`(?i)playstation|\bps[45]|\borbis\b|\boberon\b|\bomen\b|alienware|\bconsoles?\b`)
 
 var jsConsoleCall = regexp.MustCompile(`\bconsole\.[a-zA-Z]+`)
+
+var (
+	ipv4 = regexp.MustCompile(`(?:^|[^0-9.])((\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}))(?:$|[^0-9.])`)
+	mac  = regexp.MustCompile(`(?i)(?:^|[^0-9a-f:])(([0-9a-f]{2})(?::[0-9a-f]{2}){5})(?:$|[^0-9a-f:])`)
+)
+
+// Address returns the first real network address in s: an IPv4 address
+// outside 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 (RFC 5737), 127.0.0.0/8,
+// 0.0.0.0 and 172.30.0.0/24 (Potluck's own compose network, which
+// deploy/docker-compose.yml defines), or a MAC address whose first octet is not locally
+// administered (00:00:00:00:00:00 and ff:ff:ff:ff:ff:ff are let through).
+// "" when there is none.
+func Address(s string) string {
+	for _, m := range ipv4.FindAllStringSubmatch(s, -1) {
+		var o [4]int
+		ok := true
+		for i := 0; i < 4; i++ {
+			n := 0
+			for _, c := range m[i+2] {
+				n = n*10 + int(c-'0')
+			}
+			if n > 255 {
+				ok = false
+			}
+			o[i] = n
+		}
+		switch {
+		case !ok, o[0] == 127, o == [4]int{},
+			o[0] == 192 && o[1] == 0 && o[2] == 2,
+			o[0] == 198 && o[1] == 51 && o[2] == 100,
+			o[0] == 203 && o[1] == 0 && o[2] == 113,
+			o[0] == 172 && o[1] == 30 && o[2] == 0:
+			continue
+		}
+		return m[1]
+	}
+	for _, m := range mac.FindAllStringSubmatch(s, -1) {
+		low := strings.ToLower(m[1])
+		if low == "00:00:00:00:00:00" || low == "ff:ff:ff:ff:ff:ff" {
+			continue
+		}
+		var first byte
+		fmt.Sscanf(m[2], "%x", &first)
+		if first&0x02 != 0 {
+			continue // locally administered
+		}
+		return m[1]
+	}
+	return ""
+}
 
 // skipDirs are product-tree folders that hold only tests, fixtures or dev
 // harnesses (their own data may name test machines).
@@ -121,7 +174,11 @@ func CheckFile(path string, content []byte, goStrings bool, allow Allow) []Hit {
 		if strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".mjs") {
 			s = jsConsoleCall.ReplaceAllString(s, "")
 		}
-		if m := Words.FindString(s); m != "" && !allow.allows(path, text) {
+		m := Words.FindString(s)
+		if m == "" {
+			m = Address(s)
+		}
+		if m != "" && !allow.allows(path, text) {
 			hits = append(hits, Hit{Path: path, Line: line, Text: text, Word: m})
 		}
 	}

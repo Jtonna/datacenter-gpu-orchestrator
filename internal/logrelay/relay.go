@@ -10,6 +10,7 @@
 package logrelay
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -72,8 +73,9 @@ type Node struct{ StartID, Name, Platform, Release string }
 
 // Options configure a Relay.
 type Options struct {
-	// StoreURL is the address at which Potluck reaches the log store, for
-	// example http://potluck-logs:9428. Empty: there is no store.
+	// StoreURL is the deployment's log store address
+	// (LLM_SCHEDULER_LOGS_STORE_URL), used while the setting logs_store_url
+	// is empty. Empty too: there is no store.
 	StoreURL string
 	// Config returns the logging settings in force. It must not block.
 	Config func() config.Logs
@@ -88,8 +90,13 @@ type Options struct {
 	// fields (observability plan, section e).
 	LaunchKey func(launchID, nodeID string) string
 	Current   func(nodeID string) (launchID, profile, key string, ok bool)
-	Logger    *slog.Logger
-	Now       func() time.Time
+	// Role returns the part a node plays now (logschema: host, worker,
+	// idle) and LaunchRole that of one launch (host or worker; "" when not
+	// known). Both optional, both must not block.
+	Role       func(nodeID string) string
+	LaunchRole func(launchID, nodeID string) string
+	Logger     *slog.Logger
+	Now        func() time.Time
 	// Transport replaces the relay's own transport to the store (tests).
 	Transport http.RoundTripper
 	// ForwardTimeout replaces ForwardTimeout (tests).
@@ -102,9 +109,12 @@ type Options struct {
 
 // Counters are the figures of one sender.
 type Counters struct {
-	AcceptedBytes    int64            `json:"accepted_bytes"`
-	AcceptedRequests int64            `json:"accepted_requests"`
-	Refused          map[string]int64 `json:"refused"` // by reason word
+	AcceptedBytes    int64 `json:"accepted_bytes"`
+	AcceptedRequests int64 `json:"accepted_requests"`
+	// JournalDropped counts system-log batches of agents before the logging
+	// change: taken and not kept.
+	JournalDropped int64            `json:"journal_dropped,omitempty"`
+	Refused        map[string]int64 `json:"refused"` // by reason word
 }
 
 func (c *Counters) refuse(reason string) {
@@ -115,7 +125,7 @@ func (c *Counters) refuse(reason string) {
 }
 
 func (c Counters) clone() Counters {
-	out := Counters{AcceptedBytes: c.AcceptedBytes, AcceptedRequests: c.AcceptedRequests, Refused: map[string]int64{}}
+	out := Counters{AcceptedBytes: c.AcceptedBytes, AcceptedRequests: c.AcceptedRequests, JournalDropped: c.JournalDropped, Refused: map[string]int64{}}
 	for k, v := range c.Refused {
 		out.Refused[k] = v
 	}
@@ -154,8 +164,7 @@ const (
 type Relay struct {
 	o      Options
 	log    *slog.Logger
-	insert string // <store>/insert/jsonline, "" without a store
-	base   string // the store address without a trailing slash, "" without a store
+	addr   atomic.Pointer[storeAddr] // the store address in force (store())
 	client *http.Client
 	read   *reader    // the read side: /logs/ and /api/logs/query (reader.go)
 	flags  storeFlags // what the store says its retention and disk cap are (storeflags.go)
@@ -170,8 +179,11 @@ type Relay struct {
 	clientC        Counters
 	unknown        int64 // requests answered 410
 	lastWarn       time.Time
+	lastUp         time.Time // the store last took a batch
+	lastDown       time.Time // the store last did not
 	started        time.Time
 	records        atomic.Pointer[func() any] // SetRecordFigures
+	pol            policy                     // the noise policy (normalize.go)
 }
 
 // New builds a relay. A StoreURL that is not an http or https address is an
@@ -197,12 +209,9 @@ func New(o Options) (*Relay, error) {
 	}
 	r := &Relay{o: o, log: o.Logger, nodes: map[string]*nodeState{}, clients: map[string]*bucket{}, started: o.Now()}
 	if s := strings.TrimSpace(o.StoreURL); s != "" {
-		u, err := url.Parse(s)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		if _, ok := parseStore(s); !ok {
 			return nil, fmt.Errorf("logrelay: the log store address must look like http://host:port, got %q", o.StoreURL)
 		}
-		r.base = strings.TrimRight(u.String(), "/")
-		r.insert = r.base + "/insert/jsonline"
 	}
 	tr := o.Transport
 	if tr == nil {
@@ -224,20 +233,60 @@ func New(o Options) (*Relay, error) {
 	return r, nil
 }
 
+// storeAddr is a log store address in its parts.
+type storeAddr struct {
+	raw    string // as configured
+	base   string // without a trailing slash; "" without a store
+	insert string // <base>/insert/jsonline; "" without a store
+}
+
+func parseStore(s string) (storeAddr, bool) {
+	a := storeAddr{raw: s}
+	if s == "" {
+		return a, true
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return a, false
+	}
+	a.base = strings.TrimRight(u.String(), "/")
+	a.insert = a.base + "/insert/jsonline"
+	return a, true
+}
+
+// store is the log store address in force: the setting logs_store_url, else
+// the deployment's (Options.StoreURL). It is read again whenever the setting
+// changes; an address that cannot be used counts as none.
+func (r *Relay) store() storeAddr {
+	raw := strings.TrimSpace(r.o.Config().StoreURL)
+	if raw == "" {
+		raw = strings.TrimSpace(r.o.StoreURL)
+	}
+	if a := r.addr.Load(); a != nil && a.raw == raw {
+		return *a
+	}
+	a, ok := parseStore(raw)
+	if !ok {
+		r.log.Debug("the log store address is not usable; no central log", "value", raw)
+	}
+	r.addr.Store(&a)
+	return a
+}
+
 // HasStore reports whether Potluck has a log store address.
-func (r *Relay) HasStore() bool { return r.insert != "" }
+func (r *Relay) HasStore() bool { return r.store().insert != "" }
 
 // On reports whether logging is on: logs_enabled, and Potluck has a store
 // address or logs_push_url names another address. While it is off no logs
 // object is handed out and every log route answers 404.
 func (r *Relay) On() bool {
 	c := r.o.Config()
-	return c.Enabled && (r.insert != "" || c.PushURL != "")
+	return c.Enabled && (r.store().insert != "" || c.PushURL != "")
 }
 
 // passOn reports whether the pass-through routes are on: logging is on and
 // Potluck has a store to forward to.
-func (r *Relay) passOn() bool { return r.insert != "" && r.o.Config().Enabled }
+func (r *Relay) passOn() bool { return r.store().insert != "" && r.o.Config().Enabled }
 
 // StoreOn reports whether Potluck has a log store and logging_enabled is on:
 // then its own lines go to the store and the store's pages are served.
@@ -250,17 +299,17 @@ func (r *Relay) RecordURL() string {
 	if !r.passOn() {
 		return ""
 	}
-	return r.insert + "?" + url.Values{"_stream_fields": {logschema.StreamFields}}.Encode()
+	return r.store().insert + "?" + url.Values{"_stream_fields": {logschema.StreamFields}, "extra_fields": {logschema.FieldApp + "=" + logschema.AppPotluck}}.Encode()
 }
 
 // InsertURL is the store's intake address with these fields set for the whole
 // request (and every other trusted field ignored), as the pass-through sends
 // it. "" without a store. Potluck's own sender posts there directly.
 func (r *Relay) InsertURL(fields []Field) string {
-	if r.insert == "" {
+	if r.store().insert == "" {
 		return ""
 	}
-	return r.insert + "?" + storeQuery(fields)
+	return r.store().insert + "?" + storeQuery(fields)
 }
 
 // Revision is the revision of the logs object, 0 while logging is off. It is
@@ -273,7 +322,7 @@ func (r *Relay) Revision() int64 {
 	}
 	c := r.o.Config()
 	h := fnv.New32a()
-	fmt.Fprintf(h, "v1|%t|%d|%d|%q|%t|%t|%d|%d|%d|%d", c.Enabled, c.RetentionDays, c.MaxDiskGiB, c.PushURL, c.ClientIntake, r.insert != "",
+	fmt.Fprintf(h, "v2|%t|%q|%t|%t|%d|%d|%d|%d", c.Enabled, c.PushURL, c.ClientIntake, r.store().insert != "",
 		MaxBodyBytes, agentproto.LogsMaxLineBytes, NodeBytesPerS, agentproto.LogsEveryS)
 	rev := int64(h.Sum32() & 0x7fffffff)
 	if rev == 0 {
@@ -403,9 +452,21 @@ func (r *Relay) ServeNode(w http.ResponseWriter, req *http.Request, id string) {
 	}
 	q := req.URL.Query()
 	source := q.Get("source")
-	fields := []Field{{FieldNodeID, id}, {FieldNodeName, n.Name}, {FieldPlatform, n.Platform}, {FieldRelease, n.Release}, {FieldSource, source}}
+	fields := []Field{{FieldHost, n.Name}, {FieldNodeID, id}, {FieldNodeName, n.Name}, {FieldPlatform, n.Platform}, {FieldRelease, n.Release}, {FieldSource, source}}
+	nb := &batch{nodeID: id, source: source}
+	role := ""
+	if r.o.Role != nil {
+		role = r.o.Role(id)
+	}
 	switch source {
-	case agentproto.LogSourceAgent, agentproto.LogSourceJournal:
+	case agentproto.LogSourceJournal:
+		// The machine's own system log is not Potluck's to keep (agents
+		// before the change still send it): taken within the node's limits,
+		// dropped and counted, so the agent does not send it again.
+		nb.drop = true
+		r.pass(w, req, id, false, nil, nb)
+		return
+	case agentproto.LogSourceAgent:
 		// Lines of a node that holds one launch belong to that load, when
 		// the batch is fresh (stampFresh).
 		if r.o.Current != nil {
@@ -424,17 +485,25 @@ func (r *Relay) ServeNode(w http.ResponseWriter, req *http.Request, id string) {
 			return
 		}
 		fields = append(fields, Field{FieldLaunchID, lid})
+		nb.launchID = lid
 		if prof, ok := r.o.Launch(lid, id); ok {
 			fields = append(fields, Field{FieldProfile, prof})
 		}
 		if r.o.LaunchKey != nil {
 			fields = append(fields, Field{FieldInstanceKey, r.o.LaunchKey(lid, id)})
 		}
+		if r.o.LaunchRole != nil {
+			if lr := r.o.LaunchRole(lid, id); lr != "" {
+				role, nb.launchRole = lr, lr
+			}
+		}
 	default:
-		r.refuseNode(w, req, id, http.StatusBadRequest, ReasonBadRequest, "source must be agent, launch or journal", 0)
+		r.refuseNode(w, req, id, http.StatusBadRequest, ReasonBadRequest, "source must be agent or launch", 0)
 		return
 	}
-	r.pass(w, req, id, false, fields)
+	fields = append(fields, Field{FieldRole, role})
+	nb.fields = fields
+	r.pass(w, req, id, false, fields, nb)
 }
 
 // ServeClient is POST /api/logs.
@@ -447,7 +516,7 @@ func (r *Relay) ServeClient(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		addr = req.RemoteAddr
 	}
-	r.pass(w, req, addr, true, []Field{{FieldSource, agentproto.LogSourceClient}, {FieldClientAddr, addr}, {FieldActor, req.Header.Get("X-Actor")}})
+	r.pass(w, req, addr, true, []Field{{FieldSource, agentproto.LogSourceClient}, {FieldClientAddr, addr}, {FieldActor, req.Header.Get("X-Actor")}}, nil)
 }
 
 func validLaunchID(v string) bool {
@@ -674,9 +743,11 @@ func (b *limitBody) Read(p []byte) (int, error) {
 // Close does nothing: the incoming body belongs to the server.
 func (b *limitBody) Close() error { return nil }
 
-// pass checks the limits and forwards the request. The body is streamed to
-// the store as it is: never decoded, re-encoded or held in memory.
-func (r *Relay) pass(w http.ResponseWriter, req *http.Request, key string, client bool, fields []Field) {
+// pass checks the limits and forwards the request. A client's body is
+// streamed to the store as it is: never decoded, re-encoded or held in
+// memory. A node's body (nb set) is read whole and put through the logging
+// standard first (normalize.go).
+func (r *Relay) pass(w http.ResponseWriter, req *http.Request, key string, client bool, fields []Field, nb *batch) {
 	enc := strings.ToLower(strings.TrimSpace(req.Header.Get("Content-Encoding")))
 	if enc == "identity" {
 		enc = ""
@@ -707,7 +778,20 @@ func (r *Relay) pass(w http.ResponseWriter, req *http.Request, key string, clien
 		return
 	}
 	body := &limitBody{src: req.Body, max: MaxBodyBytes}
-	status, reason, msg := r.forward(w, req, body, enc, fields)
+	if nb != nil && nb.drop {
+		n, _ := io.Copy(io.Discard, body)
+		r.release(key, client, req.ContentLength, n, "")
+		r.countJournal(key)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var status int
+	var reason, msg string
+	if nb != nil {
+		status, reason, msg = r.forwardNormalized(w, req, body, enc, fields, nb)
+	} else {
+		status, reason, msg = r.forward(w, req, body, enc, fields)
+	}
 	r.release(key, client, req.ContentLength, body.n.Load(), reason)
 	if reason == "" {
 		if !body.eof.Load() {
@@ -747,7 +831,7 @@ func (r *Relay) forward(w http.ResponseWriter, req *http.Request, body *limitBod
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), limit)
 	defer cancel()
-	out, err := http.NewRequestWithContext(ctx, http.MethodPost, r.insert+"?"+storeQuery(fields), body)
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, r.store().insert+"?"+storeQuery(fields), body)
 	if err != nil {
 		return http.StatusServiceUnavailable, ReasonStoreUnavailable, "the log store address is not usable"
 	}
@@ -772,6 +856,7 @@ func (r *Relay) forward(w http.ResponseWriter, req *http.Request, body *limitBod
 	n, _ := io.ReadFull(resp.Body, note[:])
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		r.storeUp()
 		return http.StatusNoContent, "", ""
 	case resp.StatusCode == http.StatusBadRequest:
 		// The batch itself is bad (no line of it is JSON): sending it again
@@ -785,22 +870,105 @@ func (r *Relay) forward(w http.ResponseWriter, req *http.Request, body *limitBod
 	return http.StatusServiceUnavailable, ReasonStoreUnavailable, fmt.Sprintf("the log store answered %d", resp.StatusCode)
 }
 
-// storeDown logs that the store did not take a batch, at most once a minute.
+// forwardNormalized reads a node's whole body within ForwardTimeout, puts it
+// through the logging standard and sends what is left to the store.
+func (r *Relay) forwardNormalized(w http.ResponseWriter, req *http.Request, body *limitBody, enc string, fields []Field, nb *batch) (status int, reason, msg string) {
+	limit := r.o.ForwardTimeout
+	rc := http.NewResponseController(w)
+	if rc.SetReadDeadline(time.Now().Add(limit-limit/10)) == nil {
+		body.onEOF = func() { rc.SetReadDeadline(time.Time{}) }
+	}
+	plain, err := unpack(body, enc)
+	switch {
+	case body.tooLarge.Load() || errors.Is(err, errPlainTooLarge):
+		return http.StatusRequestEntityTooLarge, ReasonTooLarge, fmt.Sprintf("the body is larger than %d bytes", MaxBodyBytes)
+	case body.failed.Load():
+		return http.StatusBadRequest, ReasonBodyRead, fmt.Sprintf("the body could not be read within %v", limit)
+	case err != nil:
+		return http.StatusBadRequest, ReasonBadRequest, "the body is not readable gzip"
+	}
+	out, kept, tx := r.normalize(plain, *nb)
+	if kept == 0 {
+		tx.Commit()
+		return http.StatusNoContent, "", "" // every line was dropped by the noise policy
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), limit)
+	defer cancel()
+	sreq, err := http.NewRequestWithContext(ctx, http.MethodPost, r.store().insert+"?"+storeQuery(fields), bytes.NewReader(out))
+	if err != nil {
+		return http.StatusServiceUnavailable, ReasonStoreUnavailable, "the log store address is not usable"
+	}
+	sreq.Header.Set("Content-Type", "application/stream+json")
+	resp, err := r.client.Do(sreq)
+	if err != nil {
+		r.storeDown("err", err)
+		return http.StatusServiceUnavailable, ReasonStoreUnavailable, "the log store did not answer"
+	}
+	status, reason, msg = r.storeAnswer(resp)
+	if status == http.StatusNoContent {
+		tx.Commit() // only now: a batch the store did not take is decided again when resent
+	}
+	return status, reason, msg
+}
+
+// storeAnswer reads the store's answer to a forward of a whole body.
+func (r *Relay) storeAnswer(resp *http.Response) (status int, reason, msg string) {
+	defer resp.Body.Close()
+	var note [512]byte
+	n, _ := io.ReadFull(resp.Body, note[:])
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		r.storeUp()
+		return http.StatusNoContent, "", ""
+	case resp.StatusCode == http.StatusBadRequest:
+		r.log.Debug("log store refused a batch", "status", resp.StatusCode, "answer", string(note[:n]))
+		return http.StatusBadRequest, ReasonStoreRejected, "the log store refused the batch (400)"
+	}
+	r.storeDown("status", resp.StatusCode, "answer", string(note[:n]))
+	return http.StatusServiceUnavailable, ReasonStoreUnavailable, fmt.Sprintf("the log store answered %d", resp.StatusCode)
+}
+
+// storeUp notes that the store took a batch.
+func (r *Relay) storeUp() {
+	now := r.o.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lastUp = now
+}
+
+// storeDown notes that the store did not take a batch. The log store is a
+// service of its own that may be away: Potluck runs on and says so only at
+// DEBUG, at most once a minute, and in Status (store_state).
 func (r *Relay) storeDown(attrs ...any) {
 	now := r.o.Now()
 	var quiet bool
 	func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		r.lastDown = now
 		quiet = !r.lastWarn.IsZero() && now.Sub(r.lastWarn) < time.Minute
 		if !quiet {
 			r.lastWarn = now
 		}
 	}()
 	if !quiet {
-		r.log.Warn("the log store did not take a batch; senders keep their lines and try again (logged at most once a minute)", attrs...)
+		r.log.Debug("the log store did not take a batch; senders keep their lines and try again (logged at most once a minute)", attrs...)
 	}
 }
+
+// countJournal counts a system-log batch of an older agent, dropped.
+func (r *Relay) countJournal(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nodeLocked(id).c.JournalDropped++
+}
+
+// Store states (Status.StoreState).
+const (
+	StoreOff         = "off"         // no store address
+	StoreOK          = "ok"          // the last write was taken, or none was tried yet
+	StoreUnreachable = "unreachable" // the last write was not taken
+)
 
 // ---- status ----
 
@@ -817,8 +985,10 @@ func (r *Relay) NodeCounters(id string) (Counters, bool) {
 
 // Status is the relay's own part of GET /api/status.
 type Status struct {
-	Enabled       bool     `json:"enabled"`
-	Store         bool     `json:"store"` // Potluck has a log store address
+	Enabled bool `json:"enabled"`
+	Store   bool `json:"store"` // Potluck has a log store address
+	// StoreState is StoreOff, StoreOK or StoreUnreachable.
+	StoreState    string   `json:"store_state"`
 	Revision      int64    `json:"revision"`
 	InFlight      int      `json:"in_flight"`
 	PeakInFlight  int      `json:"peak_in_flight"`
@@ -830,9 +1000,8 @@ type Status struct {
 	ReadsInFlight int `json:"reads_in_flight"`
 	MaxReads      int `json:"max_reads"`
 	// StoreSettings is what the store runs with (its /flags page), absent
-	// until it was read; Warnings says where the settings differ from it.
+	// until it was read.
 	StoreSettings *StoreSettings `json:"store_settings,omitempty"`
-	Warnings      []string       `json:"warnings,omitempty"`
 	// Records are the figures of Potluck's own observability records
 	// (internal/obsrec: queued, sent, dropped, failed posts), absent when
 	// they are not sent.
@@ -845,11 +1014,18 @@ func (r *Relay) SetRecordFigures(f func() any) { r.records.Store(&f) }
 // Status returns the relay's figures.
 func (r *Relay) Status() Status {
 	c := r.o.Config()
-	st := Status{Enabled: r.On(), Store: r.insert != "", Revision: r.Revision(), MaxInFlight: MaxInFlight,
+	st := Status{Enabled: r.On(), Store: r.store().insert != "", Revision: r.Revision(), MaxInFlight: MaxInFlight,
 		ClientIntake: c.ClientIntake && r.On(), ReadsInFlight: r.ReadsInFlight(), MaxReads: MaxReads}
-	st.StoreSettings, st.Warnings = r.settingsWarnings()
+	st.StoreSettings = r.flags.cur.Load()
+	st.StoreState = StoreOff
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if st.Store {
+		st.StoreState = StoreOK
+		if r.lastDown.After(r.lastUp) {
+			st.StoreState = StoreUnreachable
+		}
+	}
 	st.InFlight, st.PeakInFlight, st.Clients, st.UnknownSender = r.inFlight, r.peak, r.clientC.clone(), r.unknown
 	if f := r.records.Load(); f != nil {
 		st.Records = (*f)()

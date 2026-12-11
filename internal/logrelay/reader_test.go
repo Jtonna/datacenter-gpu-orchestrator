@@ -413,24 +413,16 @@ func TestQueryTimeout(t *testing.T) {
 	}
 }
 
-// The store's retention and disk cap are read from its /flags page; a
-// difference from the settings is a warning in the status.
-func TestStoreSettingsWarning(t *testing.T) {
+// The store's retention and disk cap are read from its /flags page and
+// shown in the status as they are: the store is a service of its own.
+func TestStoreSettingsRead(t *testing.T) {
 	g := newReadRig(t, withPrefix)
 	st := g.relay.ReadStoreFlags(context.Background())
 	if st.ReadError != "" || st.RetentionDays == nil || *st.RetentionDays != 14 || st.MaxDiskGiB == nil || *st.MaxDiskGiB != 20 {
 		t.Fatalf("read: %+v", st)
 	}
-	if s := g.relay.Status(); len(s.Warnings) != 0 || s.StoreSettings == nil {
-		t.Errorf("same settings: %+v", s)
-	}
-	g.mu.Lock()
-	g.cfg.RetentionDays, g.cfg.MaxDiskGiB = 30, 5
-	g.mu.Unlock()
-	ws := g.relay.Status().Warnings
-	if len(ws) != 2 || !strings.Contains(ws[0], "logs_retention_days is 30") || !strings.Contains(ws[0], "14 days") ||
-		!strings.Contains(ws[1], "logs_max_disk_gib is 5") || !strings.Contains(ws[1], "20 GiB") {
-		t.Errorf("warnings: %q", ws)
+	if s := g.relay.Status(); s.StoreSettings == nil {
+		t.Errorf("status: %+v", s)
 	}
 	// a store without the flags set runs with its defaults
 	g.store.mu.Lock()
@@ -440,11 +432,11 @@ func TestStoreSettingsWarning(t *testing.T) {
 	if *st.RetentionDays != 7 || *st.MaxDiskGiB != 0 {
 		t.Errorf("defaults: %+v", st)
 	}
-	// a store that cannot be read: one warning that says so
+	// a store that cannot be read: said in the status, nothing else
 	g.store.srv.Close()
 	st = g.relay.ReadStoreFlags(context.Background())
-	if ws := g.relay.Status().Warnings; st.ReadError == "" || len(ws) != 1 || !strings.Contains(ws[0], "could not be read") {
-		t.Errorf("unreadable: %+v %q", st, ws)
+	if s := g.relay.Status(); st.ReadError == "" || s.StoreSettings == nil || s.StoreSettings.ReadError == "" {
+		t.Errorf("unreadable: %+v", st)
 	}
 }
 

@@ -112,25 +112,28 @@ type Config struct {
 	DefaultUserName string
 }
 
-// Logs are the central logging settings (docs/architecture.md section 6). The
-// address of the log store is not here: it is a deployment fact
-// (LLM_SCHEDULER_LOGS_STORE_URL).
+// Logs are the central logging settings (docs/architecture.md section 6).
 type Logs struct {
 	// Enabled false: no logs object is handed out and the log routes answer 404.
 	Enabled bool
-	// RetentionDays and MaxDiskGiB are passed to the log store when it starts.
-	RetentionDays int
-	MaxDiskGiB    int
 	// PushURL, when set, is the address senders are told to push to instead
 	// of Potluck's own route.
 	PushURL string
 	// ClientIntake false: POST /api/logs and GET /api/logs/config answer 404.
 	ClientIntake bool
+	// StoreURL is the log store Potluck writes to and reads from (a
+	// VictoriaLogs address such as http://logs.example:9428/logs). Empty: the
+	// deployment's LLM_SCHEDULER_LOGS_STORE_URL, if any; with neither,
+	// Potluck keeps no central log and says nothing about it.
+	StoreURL string
+	// RulesOff names built-in noise rules (logschema.RuleNames) that are not
+	// applied.
+	RulesOff []string
 }
 
 // DefaultLogs returns the built-in logging settings.
 func DefaultLogs() Logs {
-	return Logs{Enabled: true, RetentionDays: 14, MaxDiskGiB: 20, ClientIntake: true}
+	return Logs{Enabled: true, ClientIntake: true}
 }
 
 // Recovery actions, in the only order they may be configured.

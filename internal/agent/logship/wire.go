@@ -30,6 +30,15 @@ const (
 	TimeSourceArrival = "arrival"
 )
 
+// reservedField: an extra field may not repeat one encodeLine writes itself.
+func reservedField(n string) bool {
+	switch n {
+	case fieldMsg, fieldTime, fieldLevel, fieldUnit, fieldStream, fieldTruncated, fieldTimeSource:
+		return true
+	}
+	return false
+}
+
 // FormatTime is the _time text of a Potluck time in Unix nanoseconds.
 func FormatTime(unixNs int64) string {
 	return time.Unix(0, unixNs).UTC().Format(time.RFC3339Nano)
@@ -40,6 +49,9 @@ func FormatTime(unixNs int64) string {
 func estimate(maxLine int) func(*Line) int {
 	return func(l *Line) int {
 		n := len(l.Msg) + len(l.Level) + len(l.Unit) + len(l.Stream) + len(l.TimeSource) + 110
+		for _, kv := range l.Extra {
+			n += len(kv.Name) + len(kv.Value) + 6
+		}
 		if n > maxLine {
 			return maxLine
 		}
@@ -64,6 +76,15 @@ func encodeLine(buf *bytes.Buffer, l *Line, maxLine int) {
 				t = append(t, `,"`+f[0]+`":`...)
 				t = appendString(t, f[1], 512)
 			}
+		}
+		for _, kv := range l.Extra {
+			if kv.Name == "" || kv.Value == "" || reservedField(kv.Name) {
+				continue
+			}
+			t = append(t, ',')
+			t = appendString(t, kv.Name, 64)
+			t = append(t, ':')
+			t = appendString(t, kv.Value, 512)
 		}
 		if trunc || l.Truncated {
 			t = append(t, `,"`+fieldTruncated+`":true`...)

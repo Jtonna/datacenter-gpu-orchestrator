@@ -65,7 +65,7 @@ func TestRingDropsOldestAndSaysHowMany(t *testing.T) {
 func TestRingBoundHoldsUnderFlood(t *testing.T) {
 	r := NewRing(DefaultBufferBytes)
 	rnd := rand.New(rand.NewSource(1))
-	keys := []Key{AgentKey, JournalKey, {Source: agentproto.LogSourceLaunch, LaunchID: "ln-1"}}
+	keys := []Key{AgentKey, {Source: agentproto.LogSourceLaunch, LaunchID: "ln-2"}, {Source: agentproto.LogSourceLaunch, LaunchID: "ln-1"}}
 	big := strings.Repeat("x", 8192)
 	var ms runtime.MemStats
 	runtime.GC()

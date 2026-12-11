@@ -33,7 +33,6 @@ var allowlist = map[string]string{
 	"afterfunc internal/proxy/forward.go (*watchBody).Read":      "stall timer: sets a flag and closes the body",
 	"afterfunc internal/scheduler/builds.go sleepOn":             "closes a channel",
 	"afterfunc internal/scheduler/runner.go (*Scheduler).Run":    "the loop's timer: a non-blocking send on the tick channel",
-	"go internal/agent/logship/journal.go (*Journal).Run":        "the node agent's journal reader; the scheduler never runs it",
 	"go internal/bench/runner.go (*Manager).execute":             "watches ctx: a select that cancels the run",
 	"go internal/bench/runner.go newGate":                        "a WaitGroup wait, then close",
 	"go internal/bench/store.go openStoreOpt":                    "the SQLite writer: runJob recovers each job (rollback, error) and reports it",

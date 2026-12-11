@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 	"math"
 	"strings"
 	"time"
@@ -133,11 +134,11 @@ func buildSettingFields() []Field {
 		i("usage_request_days", "retention", "Days the request log (usage.db in the data directory) keeps each request.", "days", func(c *Config) *int { return &c.UsageRequestDays }, num(1), num(MaxUsageDays)),
 		i("usage_hourly_days", "retention", "Days the request log keeps its hourly totals; daily totals are kept for ever.", "days", func(c *Config) *int { return &c.UsageHourlyDays }, num(1), num(MaxUsageDays)),
 		i("audit_retention_days", "retention", "Audit entries older than this many days may be pruned by an operator; the application itself never deletes entries (0 keeps everything and is the default).", "days", func(c *Config) *int { return &c.AuditRetentionDays }, num(0), nil),
-		b("logs_enabled", "logs", "Central logging (CR-10). Off: no logs object is handed out and the log routes answer 404. It is also off while Potluck has no log store address (LLM_SCHEDULER_LOGS_STORE_URL) and logs_push_url is empty.", func(c *Config) *bool { return &c.Logs.Enabled }),
-		i("logs_retention_days", "logs", "How long the log store keeps lines. Passed to the store when it starts.", "days", func(c *Config) *int { return &c.Logs.RetentionDays }, num(1), num(MaxLogsRetentionDays)),
-		i("logs_max_disk_gib", "logs", "Most disk space the log store uses; the oldest lines go first. Passed to the store when it starts.", "GiB", func(c *Config) *int { return &c.Logs.MaxDiskGiB }, num(1), num(MaxLogsMaxDiskGiB)),
+		b("logs_enabled", "logs", "Central logging (CR-10). Off: no logs object is handed out and the log routes answer 404. It is also off while Potluck has no log store address (logs_store_url, or the deployment's LLM_SCHEDULER_LOGS_STORE_URL) and logs_push_url is empty.", func(c *Config) *bool { return &c.Logs.Enabled }),
+		s("logs_store_url", "logs", "The log store Potluck writes its records to and reads them from: a VictoriaLogs address (http:// or https://, with its path prefix, for example http://logs.example:9428/logs). Every record carries app=potluck. Empty: the deployment's LLM_SCHEDULER_LOGS_STORE_URL if set; with neither, no central log is kept. While the store cannot be reached, Potluck keeps running and says so only in /api/status (logs.store).", func(c *Config) *string { return &c.Logs.StoreURL }),
 		s("logs_push_url", "logs", "Empty: senders push logs to Potluck's own route. Set (http:// or https://): senders are told this address instead.", func(c *Config) *string { return &c.Logs.PushURL }),
 		b("logs_client_intake", "logs", "Let clients push log lines to POST /api/logs. Off: that route and GET /api/logs/config answer 404.", func(c *Config) *bool { return &c.Logs.ClientIntake }),
+		{Key: "logs_rules_off", Scope: S, Section: "logs", Type: "list", Enum: logschema.RuleNames(), Description: "Built-in noise rules that are not applied (the log store keeps those lines as they are): llama-idle, llama-progress, rpc-conn, rpc-banner, empty, repeat-guard. Empty by default: every rule is on.", ptr: func(c *Config) any { return &c.Logs.RulesOff }},
 		i("ws_max_clients", "api", "Most concurrent live (WebSocket) clients.", "clients", func(c *Config) *int { return &c.WSMaxClients }, num(1), num(MaxWSMaxClients)),
 		b("requests_live_timings", "api", "Ask llama-server for timings on every streamed event (\"timings_per_token\": true) for /v1 chat and completion streams that do not set it themselves, so a running request shows tokens in and the prefill rate live. Benchmark requests are left as sent. Adds a \"timings\" key to each event the client receives.", func(c *Config) *bool { return &c.RequestsLiveTimings }),
 		i("loop_step_warn_ms", "health", "A step of the scheduler's core loop that takes longer than this is recorded (loopSlowStep, at most once a minute) and turns the Scheduler row of the health summary amber. Requests and status reads wait while a step runs.", "ms", func(c *Config) *int { return &c.LoopStepWarnMs }, num(10), num(MaxLoopStepWarnMs)),

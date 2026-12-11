@@ -1,7 +1,6 @@
 // Package logship is the agent's log shipper (CR-10, design section 5,
 // agent contract 11.3): a ring in RAM, one background sender, and the
-// producers that feed the ring (the agent's own lines, launch output, the
-// machine's journal).
+// producers that feed the ring (the agent's own lines and launch output).
 //
 // The one rule above all: shipping never blocks the agent. A producer puts a
 // line into the ring and returns; it never waits for room, for the sender or
@@ -28,7 +27,7 @@ const lineOverhead = 128
 // Key names one stream of batches. A request to Potluck carries lines of one
 // source, and for launch output of one launch.
 type Key struct {
-	Source   string // agent, launch or journal
+	Source   string // agent or launch
 	LaunchID string // only for launch
 	// Profile and Instance name the program a line of Potluck's own host
 	// output comes from (internal/selflog). The agent leaves them empty.
@@ -49,12 +48,23 @@ type Line struct {
 	Stream     string
 	Truncated  bool
 	TimeSource string // "arrival" when the line's own time could not be used
+	// Extra are further fields of the line, written as JSON strings after
+	// the ones above (logging standard: service, level_from, user_unit,
+	// subject_unit, ident, transport, pid, lines, repeat, rule).
+	Extra []KV
 
 	seq uint64
 }
 
+// KV is one extra field of a line.
+type KV struct{ Name, Value string }
+
 func (l *Line) size() int {
-	return lineOverhead + len(l.Msg) + len(l.Level) + len(l.Unit) + len(l.Stream) + len(l.TimeSource)
+	n := lineOverhead + len(l.Msg) + len(l.Level) + len(l.Unit) + len(l.Stream) + len(l.TimeSource)
+	for _, kv := range l.Extra {
+		n += len(kv.Name) + len(kv.Value) + 6
+	}
+	return n
 }
 
 type queue struct {

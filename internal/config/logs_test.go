@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -11,13 +12,13 @@ func TestLogsSettingsDefaultsAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Logs != (Logs{Enabled: true, RetentionDays: 14, MaxDiskGiB: 20, ClientIntake: true}) {
+	if !reflect.DeepEqual(c.Logs, Logs{Enabled: true, ClientIntake: true}) {
 		t.Fatalf("defaults = %+v", c.Logs)
 	}
-	if y := mustParse(t, "profiles: {}\n"); y.Logs != DefaultLogs() {
+	if y := mustParse(t, "profiles: {}\n"); !reflect.DeepEqual(y.Logs, DefaultLogs()) {
 		t.Fatalf("a YAML configuration has %+v", y.Logs)
 	}
-	want := map[string]any{"logs_enabled": true, "logs_retention_days": 14.0, "logs_max_disk_gib": 20.0, "logs_push_url": "", "logs_client_intake": true}
+	want := map[string]any{"logs_enabled": true, "logs_store_url": "", "logs_push_url": "", "logs_client_intake": true}
 	for k, def := range want {
 		f, ok := SettingFieldByKey(ScopeSettings, k)
 		if !ok || f.Section != "logs" || f.Default != def || f.RestartRequired || f.Description == "" {
@@ -28,16 +29,16 @@ func TestLogsSettingsDefaultsAndSchema(t *testing.T) {
 
 func TestLogsSettingsApplyAndValidate(t *testing.T) {
 	d := NewDocument()
-	d.Settings = map[string]any{"logs_enabled": false, "logs_retention_days": 30.0, "logs_max_disk_gib": 5.0,
+	d.Settings = map[string]any{"logs_enabled": false, "logs_store_url": " http://logs.example:9428/logs ",
 		"logs_push_url": " https://logs.example:8443/push ", "logs_client_intake": false}
 	c, err := Build(d, Bootstrap{}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Logs != (Logs{Enabled: false, RetentionDays: 30, MaxDiskGiB: 5, PushURL: "https://logs.example:8443/push"}) {
+	if !reflect.DeepEqual(c.Logs, Logs{Enabled: false, StoreURL: "http://logs.example:9428/logs", PushURL: "https://logs.example:8443/push"}) {
 		t.Fatalf("%+v", c.Logs)
 	}
-	for key, bad := range map[string]any{"logs_retention_days": 0.0, "logs_max_disk_gib": 0.0, "logs_push_url": "logs.example:9428",
+	for key, bad := range map[string]any{"logs_store_url": "logs.example:9428", "logs_push_url": "logs.example:9428",
 		"logs_enabled": "yes", "logs_client_intake": 1.0} {
 		d := NewDocument()
 		d.Settings[key] = bad
@@ -51,5 +52,31 @@ func TestLogsSettingsApplyAndValidate(t *testing.T) {
 		if _, err := Build(d, Bootstrap{}, Options{}); err == nil {
 			t.Errorf("logs_push_url %q accepted", bad)
 		}
+	}
+	for _, bad := range []string{"ftp://logs.example/", "http://user:pw@logs.example/", "http:///x", "http://logs.example/logs?x=1", "http://logs.example/#frag"} {
+		d := NewDocument()
+		d.Settings["logs_store_url"] = bad
+		if _, err := Build(d, Bootstrap{}, Options{}); err == nil {
+			t.Errorf("logs_store_url %q accepted", bad)
+		}
+	}
+}
+
+// The log store's retention and disk cap were settings to v115; the store is
+// a separate service now. A stored document that still has them opens, and
+// a YAML file that has them is read.
+func TestLogsRetiredSettings(t *testing.T) {
+	d, unknown, err := ParseStoredDocument([]byte(`{"settings":{"logs_retention_days":14,"logs_max_disk_gib":20,"logs_enabled":true}}`))
+	if err != nil || len(unknown) != 0 || len(d.Settings) != 1 {
+		t.Fatalf("%v %v %v", d, unknown, err)
+	}
+	if _, err := Build(d, Bootstrap{}, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := SettingFieldByKey(ScopeSettings, "logs_retention_days"); ok {
+		t.Fatal("logs_retention_days is still a setting")
+	}
+	if y := mustParse(t, "profiles: {}\nlogs: {retention_days: 30, max_disk_gib: 50}\n"); !reflect.DeepEqual(y.Logs, DefaultLogs()) {
+		t.Fatalf("%+v", y.Logs)
 	}
 }

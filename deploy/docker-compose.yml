@@ -8,7 +8,6 @@
 #   data/        the scheduler database, scheduler.db: all configuration, audit, benchmarks
 #   history/     the event history (JSON Lines)
 #   child-logs/  the full output of every child llama-server, one file per start
-#   logs-store/  the log store's data (central logging)
 # The model files are the models volume at the bottom; it is not under POTLUCK_ROOT.
 name: potluck
 
@@ -51,9 +50,10 @@ services:
       - ./seed-config.yaml:/seed/seed-config.yaml:ro
     environment:
       LLM_SCHEDULER_PROGRAMS_DIR: /var/lib/llm-scheduler/programs
-      # Central logging: the log store below, on the compose network, behind its
-      # path prefix. Remove this line to turn central logging off (runbook "Central logging").
-      LLM_SCHEDULER_LOGS_STORE_URL: http://potluck-logs:9428/logs
+      # Central logging has no store here: the log store is a service of its own, and
+      # Potluck writes to the one the setting logs_store_url names (runbook "Central
+      # logging"). To reach a store on another compose network, attach that network in an
+      # override file next to this one (docker-compose.override.yml).
     networks:
       sched:
         ipv4_address: 172.30.0.2      # fixed, so other services can name Potluck by address
@@ -95,29 +95,6 @@ services:
       # wait: measured 93 s with the defaults (90/90), 29.5 s with 15/15, 16.3 s with 10/10.
       # The file ships with this one; the reason is in it.
       - ./share-nfs.conf:/etc/nfs.conf:ro
-    networks:
-      - sched
-
-  # The log store of central logging (docs/architecture.md, section 6): VictoriaLogs.
-  # Its port is NOT published: only the scheduler reaches it, over the sched network, and
-  # serves its search page read only under /logs/. Pinned by digest (the multi-platform
-  # index of victoriametrics/victoria-logs:v1.54.0, read from Docker Hub on 2026-11-21).
-  # Retention and the disk cap are these start flags, not Potluck settings: Potluck reads
-  # them back from the store and warns in /api/status (logs.warnings) when they differ from
-  # logs_retention_days and logs_max_disk_gib. Change both together, then recreate this service.
-  potluck-logs:
-    image: victoriametrics/victoria-logs:v1.54.0@sha256:ee4e820cac3721f5f5d91641b950c22439593adc4224f9655e5333d5a84c1dfe
-    container_name: potluck-logs
-    restart: unless-stopped
-    command:
-      - -http.pathPrefix=/logs
-      - -retentionPeriod=14d
-      - -retention.maxDiskSpaceUsageBytes=20GiB
-      - -storageDataPath=/storage
-    mem_limit: 512m
-    volumes:
-      # The stored log lines. Delete this folder (with the service stopped) to wipe them.
-      - ${POTLUCK_ROOT:-/srv/potluck}/logs-store:/storage
     networks:
       - sched
 

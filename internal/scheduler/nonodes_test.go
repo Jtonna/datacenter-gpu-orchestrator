@@ -95,8 +95,8 @@ func TestNoNodeLeft_EveryProfileKindIsPlannedWithoutAPanic(t *testing.T) {
 	}
 }
 
-// The cases on live once both laptops are excluded: the local node (the
-// OMEN, by hostname) and the Alienware (by id). Six laptop profiles force
+// The cases on live once both laptops are excluded: the local node (by
+// hostname) and the second laptop (by id). Six laptop profiles force
 // them alone, together, or with consoles; one profile forces a console that
 // is paused; the command profiles (speech, images) run on the excluded local
 // node; an automatic profile admits only the laptops' tier. With the
@@ -105,7 +105,7 @@ func TestNoNodeLeft_EveryProfileKindIsPlannedWithoutAPanic(t *testing.T) {
 // at once, and nothing starts.
 func TestNoNodeLeft_TheLiveLaptopCases(t *testing.T) {
 	alien := laptop("02:00:00:00:00:44", 7000)
-	alien.Hostname = "alienware"
+	alien.Hostname = "laptop-2"
 	nodes := func() []core.Node {
 		b := ps5("b", 4, 15000)
 		b.Paused = true
@@ -113,11 +113,11 @@ func TestNoNodeLeft_TheLiveLaptopCases(t *testing.T) {
 	}
 	laptops := map[string][]string{
 		"lap-local":          {"host-1"},
-		"lap-alien":          {"alienware"},
-		"lap-both":           {"host-1", "alienware"},
+		"lap-alien":          {"laptop-2"},
+		"lap-both":           {"host-1", "laptop-2"},
 		"lap-alien-by-id":    {"02:00:00:00:00:44"},
 		"lap-local-consoles": {"host-1", "a", "c"},
-		"lap-alien-consoles": {"alienware", "a"},
+		"lap-alien-consoles": {"laptop-2", "a"},
 	}
 	for _, tight := range []bool{false, true} {
 		for _, mode := range []string{"fleet", "agents"} {

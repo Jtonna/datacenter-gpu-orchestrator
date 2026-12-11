@@ -243,7 +243,9 @@ func (w *Writer) sendOnce(ctx context.Context) bool {
 				}
 			})
 			if warn {
-				w.log.Warn("observability records: the log store did not take a batch; they stay queued", "err", err)
+				// The log store is a service of its own that may be away:
+				// DEBUG only; /api/status shows the figures.
+				w.log.Debug("observability records: the log store did not take a batch; they stay queued", "err", err)
 			}
 			return false
 		}
@@ -279,7 +281,7 @@ func (w *Writer) Run(ctx context.Context) {
 			if time.Since(lastTold) >= time.Minute {
 				lastTold = time.Now()
 				if f := w.Figures(); f.Dropped > told {
-					w.log.Warn("observability records dropped", "dropped", f.Dropped-told, "dropped_total", f.Dropped, "queued", f.Queued, "last_error", f.LastError)
+					w.log.Debug("observability records dropped", "dropped", f.Dropped-told, "dropped_total", f.Dropped, "queued", f.Queued, "last_error", f.LastError)
 					told = f.Dropped
 				}
 			}

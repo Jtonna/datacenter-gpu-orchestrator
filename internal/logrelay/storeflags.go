@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -54,7 +53,7 @@ const (
 // at once. It never blocks anything else: it is its own goroutine with its own
 // short requests.
 func (r *Relay) WatchStore(ctx context.Context) {
-	if r.base == "" {
+	if r.store().base == "" {
 		return
 	}
 	var last time.Time
@@ -91,7 +90,7 @@ func (r *Relay) ReadStoreFlags(ctx context.Context) StoreSettings {
 func (r *Relay) fetchFlags(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.base+"/flags", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.store().base+"/flags", nil)
 	if err != nil {
 		return "", err
 	}
@@ -192,49 +191,6 @@ func parseBytes(v string) (float64, bool) {
 	return n * mult, true
 }
 
-// settingsWarnings compares the settings with what the store runs with.
-func (r *Relay) settingsWarnings() (*StoreSettings, []string) {
-	st := r.flags.cur.Load()
-	if st == nil || r.base == "" {
-		return st, nil
-	}
-	c := r.o.Config()
-	var out []string
-	if st.ReadError != "" {
-		out = append(out, "the log store's retention and disk cap could not be read ("+st.ReadError+"); they are what the compose file sets")
-		return st, out
-	}
-	near := func(a, b float64) bool { return math.Abs(a-b) < 0.01 }
-	if st.RetentionDays != nil && !near(*st.RetentionDays, float64(c.RetentionDays)) {
-		out = append(out, fmt.Sprintf("logs_retention_days is %d, but the log store keeps lines %s days: the store's start flag -retentionPeriod applies; change it in the compose file and restart the store", c.RetentionDays, trimFloat(*st.RetentionDays)))
-	}
-	if st.MaxDiskGiB != nil && !near(*st.MaxDiskGiB, float64(c.MaxDiskGiB)) {
-		have := trimFloat(*st.MaxDiskGiB) + " GiB"
-		if *st.MaxDiskGiB == 0 {
-			have = "no cap"
-		}
-		out = append(out, fmt.Sprintf("logs_max_disk_gib is %d, but the log store's disk cap is %s: the store's start flag -retention.maxDiskSpaceUsageBytes applies; change it in the compose file and restart the store", c.MaxDiskGiB, have))
-	}
-	return st, out
-}
-
-func trimFloat(f float64) string { return strconv.FormatFloat(math.Round(f*100)/100, 'f', -1, 64) }
-
-// warnSettings logs the warnings once each time they change.
-func (r *Relay) warnSettings() {
-	_, ws := r.settingsWarnings()
-	key := strings.Join(ws, "\n")
-	var same bool
-	func() {
-		r.flags.mu.Lock()
-		defer r.flags.mu.Unlock()
-		same = key == r.flags.logged
-		r.flags.logged = key
-	}()
-	if same {
-		return
-	}
-	for _, w := range ws {
-		r.log.Warn("central logging: " + w)
-	}
-}
+// warnSettings is kept for WatchStore: the log store is a service of its own
+// and keeps its own retention, so nothing is compared any more.
+func (r *Relay) warnSettings() {}

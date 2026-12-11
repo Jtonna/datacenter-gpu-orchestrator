@@ -76,7 +76,22 @@ func TestHostLaunchServesWithItsKeyAndStops(t *testing.T) {
 	a, b := r.hostAgent(1), r.agent(2)
 	r.waitNode(a.ID)
 	r.waitNode(b.ID)
+	// The log routes know the launch as a host from the moment it is held
+	// (its lines are llama-server's), and the worker as a worker.
 	ch := startHost(t, r, hostSpec(21, a, b))
+	snap := r.p.LogSnapshot()
+	for id, l := range snap.launches {
+		want := "worker"
+		if l.node == a.ID {
+			want = "host"
+		}
+		if got := snap.LaunchRole(id, l.node); got != want {
+			t.Fatalf("launch %s on %s: role %q, want %q", id, l.node, got, want)
+		}
+	}
+	if snap.Role(a.ID) != "host" {
+		t.Fatalf("host node role %q", snap.Role(a.ID))
+	}
 	ls := a.Launches()
 	if len(ls) != 1 || ls[0].Role != agentproto.RoleHost || ls[0].Host == nil || ls[0].Host.APIKey != testHostKey ||
 		ls[0].Host.ExpectMiB != 3000 || ls[0].MinMemAvailableMiB != 2000 || len(ls[0].Host.Workers) != 1 ||

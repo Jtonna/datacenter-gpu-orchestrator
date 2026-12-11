@@ -54,7 +54,7 @@ export const GROUPS = [
   ['api', 'API', 'The web socket, the API and the page itself.'],
   ['health', 'Health', 'When the scheduler counts its own core loop as slow, and the disk budget of the models folder.'],
   ['retention', 'Retention', 'How much history and how many log files are kept.'],
-  ['logs', 'Central logging', 'Whether log lines are collected, how long the log store keeps them and who may send them.'],
+  ['logs', 'Central logging', 'Whether log lines are collected, which log store they go to and who may send them.'],
   ['bench', 'Benchmarks', 'The benchmark feature and when it flags a regression.'],
   ['recovery', 'Recovery', 'What the scheduler asks the fleet manager to do for a worker that stopped answering.'],
   ['fleet', 'Fleet', 'The legacy fleet feed that lists the zones (membership: fleet).'],

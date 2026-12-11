@@ -21,6 +21,15 @@ type Handler struct {
 	key    Key
 	attrs  string // attributes of WithAttrs, already formatted
 	prefix string // group prefix, "a.b."
+	extra  []KV   // fields every copied line carries (WithLineFields)
+}
+
+// WithLineFields returns a handler whose copied lines all carry these extra
+// fields (Potluck's own lines: service potluck).
+func (h *Handler) WithLineFields(kv ...KV) *Handler {
+	c := *h
+	c.extra = append(append([]KV(nil), h.extra...), kv...)
+	return &c
 }
 
 // NewHandler wraps inner; the lines go into the ring under AgentKey.
@@ -50,7 +59,7 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 		writeAttr(&b, h.prefix, a)
 		return true
 	})
-	h.ship.Add(h.key, Line{Mono: h.ship.Now(), Msg: b.String(), Level: levelWord(r.Level)})
+	h.ship.Add(h.key, Line{Mono: h.ship.Now(), Msg: b.String(), Level: levelWord(r.Level), Extra: h.extra})
 	return err
 }
 
@@ -61,7 +70,7 @@ func (h *Handler) WithAttrs(as []slog.Attr) slog.Handler {
 	for _, a := range as {
 		writeAttr(&b, h.prefix, a)
 	}
-	return &Handler{inner: h.inner.WithAttrs(as), ship: h.ship, key: h.key, attrs: b.String(), prefix: h.prefix}
+	return &Handler{inner: h.inner.WithAttrs(as), ship: h.ship, key: h.key, attrs: b.String(), prefix: h.prefix, extra: h.extra}
 }
 
 // WithGroup implements slog.Handler.
@@ -69,7 +78,7 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
 	}
-	return &Handler{inner: h.inner.WithGroup(name), ship: h.ship, key: h.key, attrs: h.attrs, prefix: h.prefix + name + "."}
+	return &Handler{inner: h.inner.WithGroup(name), ship: h.ship, key: h.key, attrs: h.attrs, prefix: h.prefix + name + ".", extra: h.extra}
 }
 
 func levelWord(l slog.Level) string {

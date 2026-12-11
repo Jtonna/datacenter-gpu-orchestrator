@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
 	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
 )
 
@@ -21,7 +22,17 @@ type LogNode struct {
 	Release  string // the agent's release
 }
 
-type logLaunch struct{ node, profile, key string }
+// logLaunch is a launch as the log routes see it. role is host (a
+// llama-server the agent started) or worker (an rpc-server).
+type logLaunch struct{ node, profile, key, role string }
+
+// launchRole is the logging role of a launch (logschema.RoleHost or RoleWorker).
+func launchRole(l *launch) string {
+	if l.host {
+		return "host"
+	}
+	return "worker"
+}
 
 // LogSnapshot is the pool's state as the log routes see it. It is never
 // changed after it was published.
@@ -31,6 +42,8 @@ type LogSnapshot struct {
 	// current is the one launch a node holds now, by node id; a node with
 	// none or with more than one is not in it.
 	current map[string]string
+	// roles is host or worker for every node that holds a launch.
+	roles map[string]string
 }
 
 // Node returns a node whose heartbeat would be accepted: registered, not
@@ -85,6 +98,25 @@ func (s *LogSnapshot) Current(nodeID string) (launchID, profile, key string, ok 
 	return id, l.profile, l.key, true
 }
 
+// LaunchRole returns the role of a launch of that node: host or worker; ""
+// when not known.
+func (s *LogSnapshot) LaunchRole(launchID, nodeID string) string {
+	l, ok := s.launches[launchID]
+	if !ok || l.node != nodeID {
+		return ""
+	}
+	return l.role
+}
+
+// Role returns the part a node plays now: host when it holds a host launch,
+// worker when it holds worker launches only, idle when it holds none.
+func (s *LogSnapshot) Role(nodeID string) string {
+	if r, ok := s.roles[nodeID]; ok {
+		return r
+	}
+	return "idle"
+}
+
 // LogSnapshot returns the current snapshot. It takes no lock and never
 // returns nil.
 func (p *Pool) LogSnapshot() *LogSnapshot { return p.logSnap.Load() }
@@ -117,7 +149,7 @@ func (p *Pool) endLaunchLocked(l *launch, confirmed bool) {
 		}
 		p.rebuildLocked()
 	}
-	p.ended = append(p.ended, endedLaunch{l.id, logLaunch{string(l.node), l.profile, l.key}})
+	p.ended = append(p.ended, endedLaunch{l.id, logLaunch{string(l.node), l.profile, l.key, launchRole(l)}})
 	if n := len(p.ended) - keepEndedLaunches; n > 0 {
 		p.ended = append(p.ended[:0:0], p.ended[n:]...)
 	}
@@ -126,7 +158,7 @@ func (p *Pool) endLaunchLocked(l *launch, confirmed bool) {
 // publishLogSnapLocked builds and publishes a new snapshot.
 func (p *Pool) publishLogSnapLocked() {
 	s := &LogSnapshot{nodes: make(map[string]LogNode, len(p.agents)), launches: make(map[string]logLaunch, len(p.launches)+len(p.ended)),
-		current: map[string]string{}}
+		current: map[string]string{}, roles: map[string]string{}}
 	for id, a := range p.agents {
 		if a.left || p.admin[id].Removed {
 			continue
@@ -138,8 +170,12 @@ func (p *Pool) publishLogSnapLocked() {
 	}
 	many := map[string]bool{}
 	for id, l := range p.launches {
-		s.launches[id] = logLaunch{string(l.node), l.profile, l.key}
+		role := launchRole(l)
+		s.launches[id] = logLaunch{string(l.node), l.profile, l.key, role}
 		n := string(l.node)
+		if s.roles[n] != "host" {
+			s.roles[n] = role
+		}
 		if _, dup := s.current[n]; dup {
 			many[n] = true
 		}
@@ -158,6 +194,10 @@ type NodeLogs struct {
 	AcceptedBytes    int64            `json:"accepted_bytes"`
 	AcceptedRequests int64            `json:"accepted_requests"`
 	Refused          map[string]int64 `json:"refused"` // by reason word
+	// Rules is what the noise policy did with the node's lines, by rule
+	// (logschema): dropped, sampled, folded into count records, and kept by
+	// the keep list. Absent before any.
+	Rules map[string]logschema.RuleCounts `json:"rules,omitempty"`
 	// Agent is from the agent's last heartbeat; absent when it reports none
 	// (release 0.1.0, or shipping is off).
 	Agent *agentproto.LogShipping `json:"agent,omitempty"`

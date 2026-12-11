@@ -103,7 +103,8 @@ func logsEnv(t *testing.T, mod ...func(*logrelay.Options)) (*env, *pool.Pool, *l
 		p atomic.Pointer[pool.Pool]
 	)
 	node, launch := LogLookups(p.Load)
-	lo := logrelay.Options{StoreURL: store.srv.URL, Node: node, Launch: launch,
+	role, launchRole := LogRoleLookups(p.Load)
+	lo := logrelay.Options{StoreURL: store.srv.URL, Node: node, Launch: launch, Role: role, LaunchRole: launchRole,
 		Config: func() config.Logs { return e.sched.Config().Logs }}
 	for _, m := range mod {
 		m(&lo)
@@ -223,9 +224,12 @@ func TestLogsThroughTheAPI(t *testing.T) {
 		t.Fatalf("push: %d %s", st, b)
 	}
 	got := store.stored()
-	if len(got) != 1 || got[0].path != "/insert/jsonline" || got[0].body != logLines ||
-		got[0].query["extra_fields"] != "node_id="+id+",node_name=console-1,platform=linux-amd64-vulkan,release=0.1.0,source=agent" ||
-		got[0].query["_stream_fields"] != "source,node_id,unit" || got[0].query["ignore_fields"] != "launch_id,profile,actor,client_addr,instance_key" {
+	// The logging standard: the machine's name and role are trusted fields,
+	// the line gets its service and the source of its level.
+	wantBody := `{"_msg":"registered","level":"info","level_from":"priority","service":"potluck-agent","unit":"potluck-agent.service"}` + "\n"
+	if len(got) != 1 || got[0].path != "/insert/jsonline" || got[0].body != wantBody ||
+		got[0].query["extra_fields"] != "app=potluck,host=console-1,node_id="+id+",node_name=console-1,platform=linux-amd64-vulkan,release=0.1.0,source=agent,role=idle" ||
+		got[0].query["_stream_fields"] != "app,host,service" || got[0].query["ignore_fields"] != "launch_id,profile,actor,client_addr,instance_key" {
 		t.Fatalf("store got %+v", got)
 	}
 	// Identified like the heartbeat.
@@ -242,8 +246,8 @@ func TestLogsThroughTheAPI(t *testing.T) {
 	if st, b, _ := e.ldo("POST", "/api/logs", logLines, "X-Actor", "build-bot"); st != http.StatusNoContent {
 		t.Fatalf("client push: %d %s", st, b)
 	}
-	if g := store.stored()[1]; g.query["extra_fields"] != "source=client,client_addr=127.0.0.1,actor=build-bot" ||
-		g.query["ignore_fields"] != "node_id,node_name,platform,release,launch_id,profile,instance_key" {
+	if g := store.stored()[1]; g.query["extra_fields"] != "app=potluck,source=client,client_addr=127.0.0.1,actor=build-bot" ||
+		g.query["ignore_fields"] != "host,role,node_id,node_name,platform,release,launch_id,profile,instance_key" {
 		t.Fatalf("store got %+v", g)
 	}
 	if st, b, _ := e.ldo("GET", "/api/logs/config", ""); st != 200 || !strings.Contains(b, `"url":"/api/logs"`) {
@@ -298,7 +302,7 @@ func TestLogsSettingsAreLive(t *testing.T) {
 	if st, b, _ := e.ldo("GET", "/api/logs/config", ""); st != 200 || !strings.Contains(b, fmt.Sprintf(`"revision":%d`, rev0)) {
 		t.Fatalf("client config: %d %s", st, b)
 	}
-	if st, m := e.cdo("PATCH", "/api/config/settings", `{"logs_retention_days":30}`, nil); st != 200 {
+	if st, m := e.cdo("PATCH", "/api/config/settings", `{"logs_push_url":"https://logs.example:8443/push"}`, nil); st != 200 {
 		t.Fatalf("patch: %d %v", st, m)
 	}
 	rev1 := relay.Revision()
@@ -320,7 +324,7 @@ func TestLogsSettingsAreLive(t *testing.T) {
 	if st, _, _ := e.ldo("POST", "/api/logs", logLines); st != http.StatusNotFound || relay.Revision() != 0 {
 		t.Fatalf("client push with logging off: %d, revision %d", st, relay.Revision())
 	}
-	if st, m := e.cdo("PATCH", "/api/config/settings", `{"logs_enabled":null,"logs_retention_days":null}`, nil); st != 200 {
+	if st, m := e.cdo("PATCH", "/api/config/settings", `{"logs_enabled":null,"logs_push_url":null}`, nil); st != 200 {
 		t.Fatalf("patch: %d %v", st, m)
 	}
 	if st, _, _ := e.ldo("POST", "/api/logs", logLines); st != http.StatusNoContent || relay.Revision() != rev0 {
@@ -329,9 +333,9 @@ func TestLogsSettingsAreLive(t *testing.T) {
 	if st, m := e.cdo("PATCH", "/api/config/settings", `{"logs_push_url":"not a url"}`, nil); st == 200 {
 		t.Fatalf("a bad logs_push_url was accepted: %v", m)
 	}
-	// The schema lists the five settings, so the settings form shows them.
+	// The schema lists the logging settings, so the settings form shows them.
 	st, b, _ := e.ldo("GET", "/api/config/schema", "")
-	for _, k := range []string{"logs_enabled", "logs_retention_days", "logs_max_disk_gib", "logs_push_url", "logs_client_intake"} {
+	for _, k := range []string{"logs_enabled", "logs_store_url", "logs_push_url", "logs_client_intake", "logs_rules_off"} {
 		if st != 200 || !strings.Contains(b, `"`+k+`"`) {
 			t.Errorf("schema lacks %s (%d)", k, st)
 		}
@@ -386,7 +390,18 @@ func TestLogFloodDoesNotSlowHeartbeatsOrRequests(t *testing.T) {
 			var sent, accepted, refused, unavailable, other atomic.Int64
 			client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 64}, Timeout: 20 * time.Second}
 			defer client.CloseIdleConnections()
-			batch := strings.Repeat(logLines, 40) // about 2.7 KiB
+			// About 2.7 KiB of lines that differ from batch to batch, so the
+			// noise policy's repeat guard does not fold them away before the
+			// store (a batch it empties is answered at once).
+			var seq atomic.Int64
+			batchOf := func() string {
+				n, word := seq.Add(1), ""
+				for ; n > 0; n /= 26 {
+					word += string(rune('a' + n%26))
+				}
+				line := `{"_msg":"registered ` + word + `","level":"info","unit":"potluck-agent.service"}` + "\n"
+				return strings.Repeat(line, 40)
+			}
 			flood := func(path string, hdr ...string) {
 				defer wg.Done()
 				for {
@@ -395,7 +410,7 @@ func TestLogFloodDoesNotSlowHeartbeatsOrRequests(t *testing.T) {
 						return
 					default:
 					}
-					req, _ := http.NewRequest("POST", e.front.URL+path, strings.NewReader(batch))
+					req, _ := http.NewRequest("POST", e.front.URL+path, strings.NewReader(batchOf()))
 					for i := 0; i+1 < len(hdr); i += 2 {
 						req.Header.Set(hdr[i], hdr[i+1])
 					}
@@ -423,7 +438,7 @@ func TestLogFloodDoesNotSlowHeartbeatsOrRequests(t *testing.T) {
 			for _, id := range ids {
 				for range 3 { // three senders per node: two of them always meet "one request per node"
 					wg.Add(1)
-					go flood("/api/pool/nodes/"+id+"/logs?source=journal", agentproto.HeaderAgentStartID, "s1")
+					go flood("/api/pool/nodes/"+id+"/logs?source=agent", agentproto.HeaderAgentStartID, "s1")
 				}
 			}
 			for range 8 {
