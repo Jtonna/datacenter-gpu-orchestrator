@@ -2,6 +2,33 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 scheduler (v116.4) — load-log compute counted per scheduler reservation
+
+- No agent, wire, table or llama change; llama stays potluck-llama-v0.4.6.
+- Fix: internal/instance/loadlog.go summed every "compute buffer size" line. llama.cpp prints a full set on every scheduler re-reservation, and with MTP there are two contexts (target and draft). Desktop CUDA0 compute was counted as 2932 MiB instead of 1466.
+- The projection self-check then marked the MTP key and re-planned qwen4 MTP onto desktop-llm + three consoles, where the MTP gain vanished.
+- Now compute is grouped into reserve rounds: per scheduler the max, summed over schedulers. Mid-load reads are correct. Known limit: on a single-device load where target and draft share a buffer set, it can undercount by the target's growth between rounds (tens of KiB).
+- After the switch, POST /api/needs/forget dropped all six draft-mtp shapes so they re-learn.
+- Live settings changed with this release (config, not code):
+  - PS5 tier (platform linux-amd64-vulkan) headroom_mib 1024 -> 768. Measured: workers kept at least 3029 MiB MemAvailable during a cold 27.6k MTP request, against a pass line of 1500.
+  - qwen4-35b extra_args gain `--spec-type draft-mtp --spec-draft-n-max 1 -ctkd q8_0 -ctvd q8_0`.
+- MTP gate, qwen4-35b, production sampling (temp 1.0, top_k 20, top_p 0.95), 4+4 loads, all on desktop-llm + two consoles:
+  - decode 63.9-65.6 vs 57.8-57.9 tok/s on 1.1k prompts (+12.6%);
+  - tool 70.5-72.4 vs 58.5-59.7 (+20%);
+  - 27.6k 58.9-59.8 vs 50.8-52.2 (+15.6%);
+  - prefill 338 vs 358 (-6%); time to first token at 27.6k 82 vs 77 s.
+  - QA 20/20 questions and 10/10 tool calls. A factory coding A/B (todo app, 14 tests) passed first attempt with and without MTP.
+- qwen4-35b-thinking with MTP was measured only, about +13% decode, and stays off.
+- Live: image llm-scheduler:v116.4-74964d6 since 2026-12-12 01:48:53 UTC. Going back: llm-scheduler:v116.3-2fb5963 (and remove the 6 MTP args from qwen4-35b and set the tier headroom back to 1024).
+
+## 0.1.12 scheduler and programs (v116.3) — settling wait, llama potluck-llama-v0.4.6
+
+- llama potluck-llama-v0.4.6 (5d6c4406): q8_0 B-reuse 2 rows per workgroup and fused n<=2 chains. The fewest-stages rule waits for a discrete host that is settling after its unload, instead of taking alienware-llm + two consoles.
+- Released with the manager repo's Dokploy release.sh; readiness on a copy passed (SERVED UI PASS, 0 ERROR).
+- Gate, qwen4-35b, 4 loads, temp 0: all on desktop-llm + two consoles. Decode 55.2-58.8 / 50.6-52.1 at 27.6k, prefill 360-378 / 358-359, time to first token at 27.6k 77 s, tools 4/4.
+- Back-test (decode short / 27.6k): qwen3.6-35b:128k-q8 73.8/59.5, qwen3.8-27b:32k-3n 18.2/15.5, qwen3-coder-next:64k 58.3/50.4, qwen3.5-122b:32k 35.1/30.3, gemma-4-12b 38.7/35.9. No regressions.
+- Live from 2026-12-11 21:46:31 UTC to 2026-12-12 01:48:53. Going back: llm-scheduler:v116.2-052c3bb with programs/0.1.12-pre-v116.3.
+
 ## 0.1.12 scheduler, agent and programs (v116.2) — the placer on llama.cpp's projection, llama potluck-llama-v0.4.5
 
 The release stays 0.1.12, and no table or migration changes. The scheduler, the node agent (sha256 `ba0a1ef5…`) and the llama programs (`0796ad66b4eb4f7b7558b79d0ad931e46def153b`, potluck-llama-v0.4.5, with `llama-fit-params` in the image) move together.
