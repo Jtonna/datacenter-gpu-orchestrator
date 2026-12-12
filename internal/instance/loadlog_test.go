@@ -294,3 +294,171 @@ func TestLoadStatsDeviceCountIgnoresHostRows(t *testing.T) {
 		t.Fatalf("DeviceCount = %d (%+v), want 2", got, s.Devices)
 	}
 }
+
+// Real order of a desktop MTP load (CUDA0 plus two RPC workers): the target
+// context reserves, the MTP draft context reserves twice, then the target
+// re-reserves. Each reservation replaces its scheduler's previous one.
+var mtpRounds = []string{
+	"2.03.650.100 I llama_context: constructing llama_context",
+	"2.03.650.101 I sched_reserve: reserving ...",
+	"2.03.650.102 I sched_reserve: RPC0[10.0.0.101:50052] compute buffer size =   471.30 MiB",
+	"2.03.650.103 I sched_reserve: RPC0[10.0.0.114:50052] compute buffer size =   467.29 MiB",
+	"2.03.650.104 I sched_reserve:        CPU compute buffer size =   180.78 MiB",
+	"2.03.650.105 I sched_reserve:      CUDA0 compute buffer size =   727.80 MiB",
+	"2.03.650.106 I sched_reserve: graph: nodes = 6864, splits = 4, input objects = 6, input tensors = 20",
+	"2.03.650.107 I sched_reserve: reserve took 555.08 ms, sched copies = 4",
+	"2.03.650.108 I common_speculative_init_result: creating MTP draft context against the target model 'x'",
+	"2.03.650.109 I llama_context: constructing llama_context",
+	"2.03.650.110 I llama_kv_cache:      CUDA0 KV buffer size =   136.00 MiB",
+	"2.03.650.111 I llama_kv_cache:      CUDA0 KV buffer size =    34.00 MiB",
+	"2.03.650.112 I sched_reserve: reserving ...",
+	"2.03.650.113 I sched_reserve:      CUDA0 compute buffer size =   738.26 MiB",
+	"2.03.650.114 I sched_reserve:        CPU compute buffer size =   204.63 MiB",
+	"2.03.650.115 I sched_reserve: graph: nodes = 176, splits = 2, input objects = 2",
+	"2.03.650.116 I sched_reserve: reserve took 40.39 ms, sched copies = 4",
+	"2.03.650.117 I spec common_specu: adding speculative implementation 'draft-mtp'",
+	"2.03.650.118 I h_nextn_dev_alloc:      CUDA0 h_nextn buffer size =    64.03 MiB",
+	"2.03.650.119 I sched_reserve: reserving ...",
+	"2.03.650.120 I sched_reserve:      CUDA0 compute buffer size =   738.26 MiB",
+	"2.03.650.121 I sched_reserve:        CPU compute buffer size =   204.63 MiB",
+	"2.03.650.122 I sched_reserve: reserve took 23.08 ms, sched copies = 4",
+	"2.03.650.123 I srv    load_model: speculative decoding context initialized",
+	"2.03.650.124 I sched_reserve: reserving ...",
+	"2.03.650.125 I sched_reserve: RPC0[10.0.0.101:50052] compute buffer size =   471.30 MiB",
+	"2.03.650.126 I sched_reserve:      CUDA0 compute buffer size =   727.82 MiB",
+	"2.03.650.127 I sched_reserve: RPC0[10.0.0.114:50052] compute buffer size =   467.29 MiB",
+	"2.03.650.128 I sched_reserve:        CPU compute buffer size =   180.79 MiB",
+	"2.03.650.129 I sched_reserve: graph: nodes = 6864, splits = 4, input objects = 6",
+	"2.03.650.130 I sched_reserve: reserve took 177.09 ms, sched copies = 4",
+}
+
+// lineIndex returns the position of the n-th (1-based) line containing sub.
+func lineIndex(lines []string, sub string, n int) int {
+	for i, l := range lines {
+		if strings.Contains(l, sub) {
+			if n--; n == 0 {
+				return i
+			}
+		}
+	}
+	panic(sub)
+}
+
+func TestLoadLogComputePerSchedulerRounds(t *testing.T) {
+	type want struct{ compute, kv float64 }
+	cases := []struct {
+		name  string
+		lines []string
+		want  map[string]want
+	}{
+		{
+			name:  "desktop MTP, full log",
+			lines: mtpRounds,
+			want: map[string]want{
+				"CUDA0":                  {727.82 + 738.26, 170},
+				"RPC0[10.0.0.101:50052]": {471.30, 0},
+				"RPC0[10.0.0.114:50052]": {467.29, 0},
+				"CPU":                    {180.79 + 204.63, 0},
+			},
+		},
+		{
+			name:  "mid-load after the third round",
+			lines: mtpRounds[:lineIndex(mtpRounds, "reserve took", 3)+1],
+			want: map[string]want{
+				"CUDA0":                  {727.80 + 738.26, 170},
+				"RPC0[10.0.0.101:50052]": {471.30, 0},
+				"CPU":                    {180.78 + 204.63, 0},
+			},
+		},
+		{
+			// The open fourth round has only two of its names so far.
+			name:  "mid-load inside the target re-reserve",
+			lines: mtpRounds[:lineIndex(mtpRounds, "727.82", 1)+1],
+			want: map[string]want{
+				"CUDA0":                  {727.82 + 738.26, 170},
+				"RPC0[10.0.0.101:50052]": {471.30, 0},
+				"RPC0[10.0.0.114:50052]": {467.29, 0},
+			},
+		},
+		{
+			name: "no MTP, one context re-reserved twice",
+			lines: []string{
+				"llama_context: constructing llama_context",
+				"sched_reserve: reserving ...",
+				"sched_reserve:      CUDA0 compute buffer size =   500.00 MiB",
+				"sched_reserve:        CPU compute buffer size =    20.00 MiB",
+				"sched_reserve: reserve took 100.00 ms, sched copies = 4",
+				"sched_reserve: reserving ...",
+				"sched_reserve:      CUDA0 compute buffer size =   510.00 MiB",
+				"sched_reserve:        CPU compute buffer size =    19.00 MiB",
+				"sched_reserve: reserve took 50.00 ms, sched copies = 4",
+				"sched_reserve: reserving ...",
+				"sched_reserve:      CUDA0 compute buffer size =   505.00 MiB",
+				"sched_reserve:        CPU compute buffer size =    21.00 MiB",
+				"sched_reserve: reserve took 50.00 ms, sched copies = 4",
+			},
+			want: map[string]want{"CUDA0": {510, 0}, "CPU": {21, 0}},
+		},
+		{
+			name: "old format, no reserving lines, one reservation",
+			lines: []string{
+				"llama_kv_cache:      CUDA0 KV buffer size =    50.00 MiB",
+				"llama_context:      CUDA0 compute buffer size =   266.00 MiB",
+				"llama_context:  RPC0[192.0.2.2:50052] compute buffer size =   100.00 MiB",
+				"llama_context:  CUDA_Host compute buffer size =    20.00 MiB",
+				"llama_context: graph nodes  = 1000",
+			},
+			want: map[string]want{"CUDA0": {266, 50}, "RPC0[192.0.2.2:50052]": {100, 0}, "CUDA_Host": {20, 0}},
+		},
+		{
+			// Target and draft share {CUDA0, CPU}: the target's re-reserve
+			// folds into the draft scheduler (the documented limit).
+			name: "single-device MTP",
+			lines: []string{
+				"llama_context: constructing llama_context",
+				"sched_reserve: reserving ...",
+				"sched_reserve:      CUDA0 compute buffer size =   727.80 MiB",
+				"sched_reserve:        CPU compute buffer size =   180.78 MiB",
+				"sched_reserve: reserve took 500.00 ms, sched copies = 4",
+				"llama_context: constructing llama_context",
+				"sched_reserve: reserving ...",
+				"sched_reserve:      CUDA0 compute buffer size =   738.26 MiB",
+				"sched_reserve:        CPU compute buffer size =   204.63 MiB",
+				"sched_reserve: reserve took 40.00 ms, sched copies = 4",
+				"sched_reserve: reserving ...",
+				"sched_reserve:      CUDA0 compute buffer size =   738.26 MiB",
+				"sched_reserve:        CPU compute buffer size =   204.63 MiB",
+				"sched_reserve: reserve took 20.00 ms, sched copies = 4",
+				"sched_reserve: reserving ...",
+				"sched_reserve:      CUDA0 compute buffer size =   727.82 MiB",
+				"sched_reserve:        CPU compute buffer size =   180.79 MiB",
+				"sched_reserve: reserve took 170.00 ms, sched copies = 4",
+			},
+			// The target's 727.82 folds into the draft's 738.26, so the
+			// target row keeps 727.80: 0.02 MiB under the true 1466.08.
+			want: map[string]want{"CUDA0": {727.80 + 738.26, 0}, "CPU": {180.78 + 204.63, 0}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := NewLoadLog()
+			for _, line := range tc.lines {
+				l.Feed(line)
+			}
+			s := l.Snapshot()
+			for name, w := range tc.want {
+				d, ok := devByName(s, name)
+				if !ok {
+					t.Fatalf("%s missing: %+v", name, s.Devices)
+				}
+				if math.Abs(d.ComputeMiB-w.compute) > 1e-6 || math.Abs(d.KVMiB-w.kv) > 1e-6 {
+					t.Errorf("%s compute %v kv %v, want %v %v", name, d.ComputeMiB, d.KVMiB, w.compute, w.kv)
+				}
+			}
+			// Snapshot must not change state: a second one agrees.
+			if s2 := l.Snapshot(); fmt.Sprint(s2) != fmt.Sprint(s) {
+				t.Errorf("second snapshot differs: %+v vs %+v", s2, s)
+			}
+		})
+	}
+}
