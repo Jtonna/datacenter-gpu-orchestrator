@@ -9,7 +9,8 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 - It stayed hidden while placements had cached projections. On 2026-12-14 a console memory rollback and a forget of learned needs dropped them, and every new shape queued on "no node can host: waiting for llama.cpp's projection of the placement hosted on a node".
 - Now the probe manager gets the address too. A new test checks that a probe's command carries `--host <node address>`; it fails on v116.5 with the empty host.
 - Released with the manager repo's Dokploy release.sh; readiness on a copy passed (SERVED UI PASS, 0 ERROR). The bare-metal agents fetched the new agent by themselves; the two Docker agents got `potluck-agent:0.1.12-390a09c` with `docker-agent-update.sh`.
-- Live: image llm-scheduler:v116.6-390a09c. Going back: llm-scheduler:v116.5-2c2c798 with programs/0.1.12-pre-v116.6 (and the Docker agents' `potluck-agent-pre-0.1.12-390a09c` containers).
+- Known: a probe needs the probe port (50053) open to Potluck on every node. Where it is filtered the probe fails "probe not reachable" and the node gets the 10-minute probe cooldown; the pass then waits for a free node of its kind, as before.
+- Live: image llm-scheduler:v116.6-390a09c since 2026-12-14 03:42:06 UTC. Going back: llm-scheduler:v116.5-2c2c798 with programs/0.1.12-pre-v116.6 (and the Docker agents' `potluck-agent-pre-0.1.12-390a09c` containers).
 
 ## 0.1.12 scheduler and programs (v116.5) — llama potluck-llama-v0.4.7
 
