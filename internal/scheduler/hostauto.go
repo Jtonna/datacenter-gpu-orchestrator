@@ -116,9 +116,15 @@ func toFront[T any](s []T, i int) []T {
 
 // chooseHost picks the host of an auto-hosted load of p on pl (autoHost).
 // gate: also run the reservation gate on the chosen placement (a real start;
-// a plan passes false, so it never moves the gate's mark).
+// a plan passes false, so it never moves the gate's mark). A choice whose
+// placement has more nodes than the profile's max_nodes is refused
+// (maxnodes.go): the request waits with that reason.
 func (c *schedCore) chooseHost(p *core.Profile, pl core.Placement, gate bool) hostChoice {
-	return c.fewerStages(p, pl, c.chooseHostAs(p, pl, gate), gate) // stages.go
+	ch := c.capHostChoice(p, c.fewerStages(p, pl, c.chooseHostAs(p, pl, gate), gate)) // stages.go, maxnodes.go
+	if ch.refused == "" || !c.capBlockedHost(p, ch) {
+		return ch
+	}
+	return c.chooseHostWithinCap(p, pl, gate, ch) // maxnodes.go
 }
 
 // chooseHostAs is chooseHost on pl's own nodes: a placed node hosts, or a
@@ -393,6 +399,12 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 				reasons = append(reasons, fmt.Sprintf("%s cannot host (%s)", c.nodeName(n.ID), why))
 				continue
 			}
+		}
+		// The profile's max_nodes counts the host: an added host may not
+		// take the placement past it (maxnodes.go).
+		if why := c.overCap(p, len(pl.Nodes)+1); why != "" {
+			reasons = append(reasons, c.nodeName(n.ID)+notAddedAsHost+why)
+			continue
 		}
 		// A profile's forced split has no weight for an added node: no
 		// extra host then. A split from the budgets is worked out again.

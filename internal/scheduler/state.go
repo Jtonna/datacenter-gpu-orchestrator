@@ -805,7 +805,7 @@ func (c *schedCore) request(p *core.Profile) (placer.Request, NeedInfo, error) {
 	req := placer.Request{
 		Need: info.Need, AllowTiers: p.AllowTiers, TensorSplit: p.TensorSplit,
 		MaxPool: max(d.MaxPool, 1), MinShareMiB: d.MinShareMiB, DeviceOverheadMiB: d.DeviceOverheadMiB,
-		EqualMiB: d.PlacementToleranceMiB,
+		EqualMiB: d.PlacementToleranceMiB, MaxNodes: p.MaxNodes, // maxnodes.go
 	}
 	// The placer sizes the placement on the need (the projected total, or
 	// the model file before a projection); each node's fit is then decided

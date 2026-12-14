@@ -113,6 +113,32 @@ type Request struct {
 	// checked when forced). The scheduler sets it to ask again for a larger
 	// set when its memory reservation gate refuses a smaller one.
 	MinNodes int
+
+	// MaxNodes is the profile's max_nodes: when above 0, the most nodes a
+	// placement may have, every node counted (a node that hosts the
+	// llama-server and every RPC worker). The placer never returns a larger
+	// set: the pool sizes it tries stop at min(MaxPool, MaxNodes), and
+	// CheckCapacity counts only that many nodes. A forced request listing
+	// more nodes is invalid. 0: no cap of its own (max_pool alone).
+	MaxNodes int
+}
+
+// Limit is the most nodes a placement of req may have: max_pool, or the
+// profile's max_nodes when that is lower.
+func (req Request) Limit() int {
+	if req.MaxNodes > 0 && req.MaxNodes < req.MaxPool {
+		return req.MaxNodes
+	}
+	return req.MaxPool
+}
+
+// capped is the max_nodes a refusal names: the profile's cap when it is what
+// limits the pool (below max_pool), else 0.
+func (req Request) capped() int {
+	if req.MaxNodes > 0 && req.MaxNodes < req.MaxPool {
+		return req.MaxNodes
+	}
+	return 0
 }
 
 // CountNeed is the need and margins of a placement of one node count.
@@ -262,7 +288,8 @@ type PlanResult struct {
 //
 //  1. single nodes that fit: best (lowest) priority, then smallest budget,
 //     then ID;
-//  2. else for k = 2..max_pool, the first k for which some k-node pool fits:
+//  2. else for k = 2..max_pool (or the profile's max_nodes when lower), the
+//     first k for which some k-node pool fits:
 //     best worst-tier (lowest maximum priority), then largest total
 //     budget, then the lexicographically smallest list of sorted IDs;
 //  3. else the next t.
@@ -355,8 +382,8 @@ func CheckCapacity(req Request, eligible []Candidate) error {
 		return nodes[i].ID < nodes[j].ID
 	})
 	lo := req.lowest(candidatesOf(nodes)) // every eligible node's lowest per-device cost: a bound no set beats
-	if len(nodes) > req.MaxPool {
-		nodes = nodes[:req.MaxPool]
+	if len(nodes) > req.Limit() {
+		nodes = nodes[:req.Limit()] // max_pool, or the profile's max_nodes when lower
 	}
 	// A set of the largest k budgets is the best k-node pool (the fit rules
 	// are monotone in budgets), so the need can fit some placement exactly
@@ -400,7 +427,7 @@ func CheckCapacity(req Request, eligible []Candidate) error {
 		required = estimate.MarginMiB(required, req.SkewPermille)
 	}
 	required += len(top) * req.PerNodeReserveMiB // the fill reserve on every node
-	return &NoPlacement{Reason: ExceedsCapacity, NeedMiB: req.Need.MiB, RequiredMiB: required, CapacityMiB: capacity}
+	return &NoPlacement{Reason: ExceedsCapacity, NeedMiB: req.Need.MiB, RequiredMiB: required, CapacityMiB: capacity, MaxNodes: req.capped()}
 }
 
 // Fits reports whether the given budgets together hold the need under the
@@ -576,6 +603,12 @@ func validateRequest(req Request) error {
 	if len(req.Force) == 0 && req.MaxPool < 1 {
 		return invalid("max_pool %d below 1", req.MaxPool)
 	}
+	if req.MaxNodes < 0 {
+		return invalid("max_nodes %d below 0", req.MaxNodes)
+	}
+	if req.MaxNodes > 0 && len(req.Force) > req.MaxNodes {
+		return invalid("force_nodes lists %d nodes, above the profile's max_nodes %d", len(req.Force), req.MaxNodes)
+	}
 	seen := map[core.NodeID]bool{}
 	for _, f := range req.Force {
 		if f.ID == "" {
@@ -659,13 +692,13 @@ func choose(req Request, nodes []cand, ev []Evictable) ([]cand, error) {
 				return best, nil
 			}
 		}
-		for k := max(2, req.MinNodes); k <= req.MaxPool && k <= len(level); k++ {
+		for k := max(2, req.MinNodes); k <= req.Limit() && k <= len(level); k++ {
 			if best := s.bestPool(level, k); best != nil {
 				return best, nil
 			}
 		}
 	}
-	return nil, &NoPlacement{Reason: NoFit, NeedMiB: req.Need.MiB, RequiredMiB: required(req.Need)}
+	return nil, &NoPlacement{Reason: NoFit, NeedMiB: req.Need.MiB, RequiredMiB: required(req.Need), MaxNodes: req.capped()}
 }
 
 func chooseForced(req Request, nodes []cand) ([]cand, error) {

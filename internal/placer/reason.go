@@ -12,7 +12,8 @@ const (
 	// ForcedUnavailable: a force_nodes entry is not in the usable set.
 	// NoPlacement.Missing names them. 8.3: "forced nodes unavailable".
 	ForcedUnavailable Reason = iota + 1
-	// NoFit: no node or pool of at most max_pool usable nodes fits the
+	// NoFit: no node or pool of at most max_pool (or the profile's
+	// max_nodes, when lower) usable nodes fits the
 	// need (Place: the free nodes; Plan: free plus evictable nodes).
 	NoFit
 	// ExceedsCapacity: the need does not fit the best max_pool eligible
@@ -52,6 +53,19 @@ type NoPlacement struct {
 	CapacityMiB int
 	// Detail (InvalidInput) describes the broken precondition.
 	Detail string
+	// MaxNodes (NoFit, ExceedsCapacity) is the profile's max_nodes when it
+	// is what limited the pool (below max_pool): no placement of at most
+	// that many nodes fits. 0 otherwise.
+	MaxNodes int
+}
+
+// capText is the max_nodes part of a refusal: empty when the cap did not
+// limit the pool.
+func (e *NoPlacement) capText() string {
+	if e.MaxNodes <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" within the profile's max_nodes %d (at most %d nodes, the host and every worker counted)", e.MaxNodes, e.MaxNodes)
 }
 
 func (e *NoPlacement) Error() string {
@@ -59,9 +73,9 @@ func (e *NoPlacement) Error() string {
 	case ForcedUnavailable:
 		return "placer: forced nodes unavailable: " + strings.Join(e.Missing, ", ")
 	case NoFit:
-		return fmt.Sprintf("placer: need %d MiB (requires %d MiB) does not fit the available nodes", e.NeedMiB, e.RequiredMiB)
+		return fmt.Sprintf("placer: need %d MiB (requires %d MiB) does not fit the available nodes", e.NeedMiB, e.RequiredMiB) + e.capText()
 	case ExceedsCapacity:
-		return fmt.Sprintf("placer: need %d MiB (requires %d MiB) exceeds cluster capacity %d MiB", e.NeedMiB, e.RequiredMiB, e.CapacityMiB)
+		return fmt.Sprintf("placer: need %d MiB (requires %d MiB) exceeds cluster capacity %d MiB", e.NeedMiB, e.RequiredMiB, e.CapacityMiB) + e.capText()
 	case InvalidInput:
 		return "placer: invalid input: " + e.Detail
 	}

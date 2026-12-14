@@ -2,6 +2,19 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 scheduler (v116.7) — per-profile node cap (max_nodes)
+
+- No agent, wire, table or llama change; llama stays as served with v116.6 (bec9b8e). Built on v116.6 (390a09c, the probe bind-address fix).
+- New optional profile field `max_nodes` (llama only, an int of at least 1; not set = no cap of its own, the setting `max_pool` alone). It is the most nodes one load of the profile may use, **every node of the placement counted: the node that hosts the llama-server and every RPC worker**. The scheduler's machine hosting a load is not a node and is not counted.
+- Where it holds (scheduler maxnodes.go):
+  - the placer's pool sizes stop at min(max_pool, max_nodes), and the fail-fast capacity check counts only that many nodes, so a need no set of that many nodes can hold is refused at once ("exceeds cluster capacity ... within the profile's max_nodes N");
+  - a host added outside the placed nodes (auto host, fewest-stages rule) is not offered when it would take the set past the cap; when that leaves no host, the choice is made again without the cap and held to it, so fewer workers beside an outside host are still found;
+  - a final host choice over the cap is refused, so the request waits with the reason ("max_nodes: ... allows at most N nodes (the host and every worker counted), this placement needs M") and a load never starts on more nodes.
+- Validation: `max_nodes` below 1, not an int, on a `kind: command` profile, or below the number of `force_nodes` is refused.
+- Shown: in the profile document (GET/PUT /api/config/profiles/<id>), the config schema, the profile editor's labels, and in plans: /api/plan and the profiles list carry `max_nodes` and `max_nodes_note`.
+- A running load is not marked stale when a new cap still holds its node count; it is when the cap is below it.
+- Generic: no fleet values in code. The live config sets `max_nodes: 2` on the Gemma 4 26B/31B profiles after the release.
+
 ## 0.1.12 scheduler (v116.4) — load-log compute counted per scheduler reservation
 
 - No agent, wire, table or llama change; llama stays potluck-llama-v0.4.6.

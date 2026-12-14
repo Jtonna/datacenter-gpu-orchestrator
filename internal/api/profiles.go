@@ -146,6 +146,9 @@ func (s *Server) profileEntriesOf(ctx context.Context, cfg *config.Config) []map
 			if rep.TightFit {
 				plan["tight_fit"] = true // the reason says where and by how much
 			}
+			if rep.MaxNodes > 0 { // the profile's node cap, host and workers counted (scheduler maxnodes.go)
+				plan["max_nodes"], plan["max_nodes_note"] = rep.MaxNodes, rep.MaxNodesNote
+			}
 			if rep.LoadMode != "" {
 				plan["load_mode"] = rep.LoadMode
 			}

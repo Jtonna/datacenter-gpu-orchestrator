@@ -55,6 +55,9 @@ func (c *schedCore) waitWhy(p *core.Profile) (Reason, string) {
 				reason, text = ReasonClusterBusy, t
 			} else if r, t, ok := c.filteredWhy(p, req); ok {
 				reason, text = r, t
+				if np.MaxNodes > 0 { // maxnodes.go: the cap stays named
+					text += fmt.Sprintf("; at most %d nodes (the profile's max_nodes, the host and every worker counted)", np.MaxNodes)
+				}
 			}
 		}
 	}

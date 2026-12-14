@@ -299,6 +299,9 @@ type ProfileSpec struct {
 	CheckEndpoint string   `yaml:"check_endpoint" json:"check_endpoint,omitempty"`
 	Aliases       []string `yaml:"aliases" json:"aliases,omitempty"`
 	Generated     *bool    `yaml:"generated" json:"generated,omitempty"`
+	// MaxNodes: the most nodes one load may use, host and workers counted
+	// (see core.Profile.MaxNodes); nil means no cap of its own.
+	MaxNodes *int `yaml:"max_nodes" json:"max_nodes,omitempty"`
 	// CtxAboveTrained: the profile means a ctx above the model's trained
 	// context (written only when true; see core.Profile.CtxAboveTrained).
 	CtxAboveTrained  *bool     `yaml:"ctx_above_trained" json:"ctx_above_trained,omitempty"`
@@ -334,6 +337,9 @@ func (r *ProfileSpec) toCore(name string) *core.Profile {
 	}
 	if r.Ctx != nil {
 		p.Ctx = *r.Ctx
+	}
+	if r.MaxNodes != nil {
+		p.MaxNodes = *r.MaxNodes
 	}
 	if r.CtxAboveTrained != nil {
 		p.CtxAboveTrained = *r.CtxAboveTrained

@@ -169,6 +169,6 @@ func (c *schedCore) zonesMayUse(p *core.Profile) (n int, byPool bool) {
 		}
 		n++
 	}
-	pool := max(c.cfg.Defaults.MaxPool, 1)
+	pool := c.poolLimit(p) // max_pool, or the profile's max_nodes (maxnodes.go)
 	return min(n, pool), n > pool
 }

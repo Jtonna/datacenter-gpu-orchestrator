@@ -39,6 +39,9 @@ func (c *schedCore) staleProfile(in *inst) bool {
 	a.Description, b.Description = "", "" // words for people, not the load
 	a.Stage, b.Stage = "", ""             // marks for people and lists, not the load
 	a.DisplayName, b.DisplayName = "", ""
+	if a.MaxNodes == 0 || len(in.placement.Nodes) <= a.MaxNodes {
+		a.MaxNodes, b.MaxNodes = 0, 0 // a cap the running load keeps within changes nothing for it (maxnodes.go)
+	}
 	return !reflect.DeepEqual(a, b)
 }
 

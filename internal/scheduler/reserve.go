@@ -803,7 +803,7 @@ func (c *schedCore) hypotheticalPlacement(p *core.Profile) core.Placement {
 	if len(cands) == 0 {
 		cands = held
 	}
-	k := max(c.cfg.Defaults.MaxPool, 1)
+	k := c.poolLimit(p) // max_pool, or the profile's max_nodes (maxnodes.go)
 	if localOnly(p) {
 		k = 1
 	}
