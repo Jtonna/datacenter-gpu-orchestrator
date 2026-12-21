@@ -534,6 +534,12 @@ type PlanReport struct {
 	Warning string
 	// RequiredMiB and CapacityMiB are set for a reject on capacity.
 	RequiredMiB, CapacityMiB int
+	// MaxNodes is the profile's max_nodes (0: none), and MaxNodesNote says
+	// what it allows: every node of the placement counts, the host and
+	// every worker (maxnodes.go). A plan refused or waiting for the cap
+	// says so in Reason or HostChoice.
+	MaxNodes     int    `view:"omitempty"`
+	MaxNodesNote string `view:"omitempty"`
 	// LoadMode is how the placement's nodes would get the weights
 	// (file_read, pushed, local; empty when not known), and ReloadFromCache
 	// the reload rule for each placed node. Both are set only with a

@@ -165,6 +165,14 @@ type Profile struct {
 	ForceNodes  []string // llama: node ids or hostnames, in device order; skips the fit check
 	TensorSplit []int    // llama: explicit split, same length as ForceNodes
 	ExtraArgs   []string // llama: appended last to the command line
+	// MaxNodes (llama) is the most nodes one load of this profile may use,
+	// every node of the placement counted: a node that hosts the
+	// llama-server and every RPC worker. The scheduler's machine hosting a
+	// load is not a node and is not counted. 0: no cap of its own (the
+	// setting max_pool alone). A placement over the cap is never chosen;
+	// when none fits within it the request waits or is refused with the
+	// reason (scheduler maxnodes.go).
+	MaxNodes int
 	// CtxAboveTrained: the profile means a ctx above the model's trained
 	// context (<arch>.context_length). The model server caps every slot at
 	// the trained context unless told otherwise, so the scheduler then

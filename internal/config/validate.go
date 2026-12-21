@@ -206,6 +206,14 @@ func (c *Config) validateLlama(p *core.Profile, r *ProfileSpec, pf func(field, f
 			}
 		}
 	}
+	if r.MaxNodes != nil {
+		switch {
+		case *r.MaxNodes < 1:
+			pf("max_nodes", "must be at least 1, got %d", *r.MaxNodes)
+		case len(p.ForceNodes) > *r.MaxNodes:
+			pf("max_nodes", "%d is below the %d nodes force_nodes lists (every node of a load counts, the host too)", *r.MaxNodes, len(p.ForceNodes))
+		}
+	}
 	switch r.Host {
 	case "", core.HostServer:
 	case core.HostNode:
@@ -263,7 +271,7 @@ func validateCommand(p *core.Profile, r *ProfileSpec, pf func(field, format stri
 		{"model", r.Model != ""}, {"ctx", r.Ctx != nil}, {"parallel", r.Parallel != nil},
 		{"kv_quant", r.KVQuant != ""}, {"flash_attn", r.FlashAttn != nil},
 		{"allow_tiers", r.AllowTiers != nil}, {"force_nodes", r.ForceNodes != nil},
-		{"tensor_split", r.TensorSplit != nil}, {"extra_args", r.ExtraArgs != nil},
+		{"tensor_split", r.TensorSplit != nil}, {"max_nodes", r.MaxNodes != nil}, {"extra_args", r.ExtraArgs != nil},
 		{"host", r.Host != ""},
 	}
 	for _, f := range llamaOnly {

@@ -301,6 +301,9 @@ func (c *schedCore) dryPlan(profile string) PlanReport {
 // dryPlanOf is dryPlan for p, which may be a one-off pinned copy (pin.go).
 func (c *schedCore) dryPlanOf(profile string, p *core.Profile) (r PlanReport) {
 	r = PlanReport{Profile: profile}
+	if p != nil && p.MaxNodes > 0 {
+		r.MaxNodes, r.MaxNodesNote = p.MaxNodes, c.maxNodesNote(p) // maxnodes.go
+	}
 	var placed *core.Placement
 	defer func() {
 		if placed != nil && len(r.Placement) > 0 {

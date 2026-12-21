@@ -79,7 +79,7 @@ const zonesText = e => ((e.force_nodes || []).length ? 'Forced on ' + e.force_no
 
 const LABELS = {
   kind: 'Kind', model: 'Model file', ctx: 'Context size', parallel: 'Parallel slots', kv_quant: 'KV cache precision', flash_attn: 'Flash attention',
-  needs_mib: 'Memory need', allow_tiers: 'Allowed tiers', force_nodes: 'Forced zones', tensor_split: 'Tensor split', extra_args: 'Extra arguments',
+  needs_mib: 'Memory need', allow_tiers: 'Allowed tiers', force_nodes: 'Forced zones', max_nodes: 'Most zones per load', tensor_split: 'Tensor split', extra_args: 'Extra arguments',
   cmd: 'Command', check_endpoint: 'Readiness path', aliases: 'Aliases', ttl: 'Idle time before unload', load_timeout: 'Load timeout',
   stall_timeout: 'Stall timeout', load_stall_timeout: 'Load stall timeout', description: 'Description', display_name: 'Display name',
 };
