@@ -27,7 +27,7 @@ if [ -z "$BASE_IMAGE" ]; then
 elif have docker && docker image inspect "$BASE_IMAGE" >/dev/null 2>&1; then
   ok "base image present: $BASE_IMAGE"
 else
-  fail "base image missing: $BASE_IMAGE (build one with deploy/rpc-build.Dockerfile; README, Build the scheduler image)"
+  fail "base image missing: $BASE_IMAGE (build one with deploy/rpc-build.Dockerfile; docs/install.md, Build the scheduler image)"
 fi
 if have docker && docker image inspect llm-scheduler:local >/dev/null 2>&1; then
   ok "llm-scheduler:local is built"

@@ -15,7 +15,7 @@
 # env: REPO (clone URL), POTLUCK_ROOT (default /srv/potluck).
 set -euo pipefail
 S=${1:?commit}; LABEL=${2:?label}; BASE=${3:?base image}
-REPO=${REPO:-https://github.com/Jtonna/datacenter-gpu-orchestrator.git}
+REPO=${REPO:-https://github.com/Jtonna/mixed-hardware-ai-datacenter.git}
 ROOT=${POTLUCK_ROOT:-/srv/potluck}
 D=$HOME/potluck-build-$LABEL-${S:0:7}; O=$D.out
 rm -rf "$D" "$O"

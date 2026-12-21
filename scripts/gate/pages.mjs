@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// pages.mjs: the every-page drawing harness of the release gate (README, "How
-// a release is judged"). It draws every route of the web UI of a running
+// pages.mjs: the every-page drawing harness of the release gate (docs/release-gates.md,
+// "How a release is judged"). It draws every route of the web UI of a running
 // scheduler at given widths, as full-page PNGs, and measures each page:
 // sideways scroll, squeezed texts, overlapping texts, console errors. It sends no write: every
 // request that is not a GET is aborted in the browser (--allow-post lets a

@@ -1,6 +1,6 @@
 // Command potluck-gate holds the programs a release candidate is judged
-// by before it replaces the live scheduler (README, "How a release is
-// judged"). crash and plans work on a COPY of a data folder that they make themselves;
+// by before it replaces the live scheduler (docs/release-gates.md, "How a
+// release is judged"). crash and plans work on a COPY of a data folder that they make themselves;
 // they never open the source folder for writing and never talk to a
 // scheduler they did not start.
 //
