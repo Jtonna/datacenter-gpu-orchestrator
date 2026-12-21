@@ -531,7 +531,12 @@ func (a *Agent) ResolveIdentity() error {
 		a.log.Info("node id from a virtual interface: it is only stable when the container's MAC address is fixed (compose mac_address)",
 			"id", id.ID, "iface", id.Iface)
 	}
+	// Both managers start programs with --host <node address>: the probe's
+	// rpc-server too, or it starts with an empty --host and exits (6.16).
 	a.Launch.SetBindAddr(id.Addr)
+	if a.Probe != nil {
+		a.Probe.SetBindAddr(id.Addr)
+	}
 	return nil
 }
 
