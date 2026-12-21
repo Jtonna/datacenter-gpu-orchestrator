@@ -1,6 +1,8 @@
-# Potluck
+# Mixed Hardware AI Datacenter
 
-Potluck pools mixed Linux machines into one cluster that runs large language models behind an OpenAI-compatible API. Clients ask for a model by name. Potluck picks the machines, loads the model with llama.cpp, and forwards the request. A model too large for one machine is split across several.
+Potluck is the project's internal name; you'll see it in folders, images and commands.
+
+Mixed Hardware AI Datacenter pools mixed Linux machines into one cluster that runs large language models behind an OpenAI-compatible API. Clients ask for a model by name. Potluck picks the machines, loads the model with llama.cpp, and forwards the request. A model too large for one machine is split across several.
 
 The repository holds the scheduler (`llm-scheduler`), the node agent (`potluck-agent`), the web UI and the deployment files.
 
