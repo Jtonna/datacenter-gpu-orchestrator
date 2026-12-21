@@ -15,6 +15,21 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 - A running load is not marked stale when a new cap still holds its node count; it is when the cap is below it.
 - Generic: no fleet values in code. The live config sets `max_nodes: 2` on the Gemma 4 26B/31B profiles after the release.
 
+## 0.1.12 scheduler and agent (v116.6) — the projection probe binds the node's address
+
+- No wire, table or llama change; llama stays potluck-llama-v0.4.7 (bec9b8e0e). Only `agent/` of the release folder changes: agent sha256 `58237324…` (was `ba0a1ef5…`), starter unchanged.
+- Fix: the agent runs two launch managers, one for launches and one for projection probes (6.16). `ResolveIdentity` gave the node's address to the launch manager only, so every probe started as `rpc-server --host  --port 50053` (empty host) and exited `start_failed`. This was the "Known" probe item of v116.2.
+- It stayed hidden while placements had cached projections. On 2026-12-14 a console memory rollback and a forget of learned needs dropped them, and every new shape queued on "no node can host: waiting for llama.cpp's projection of the placement hosted on a node".
+- Now the probe manager gets the address too. A new test checks that a probe's command carries `--host <node address>`; it fails on v116.5 with the empty host.
+- Released with the manager repo's Dokploy release.sh; readiness on a copy passed (SERVED UI PASS, 0 ERROR). The bare-metal agents fetched the new agent by themselves; the two Docker agents got `potluck-agent:0.1.12-390a09c` with `docker-agent-update.sh`.
+- Known: a probe needs the probe port (50053) open to Potluck on every node. Where it is filtered the probe fails "probe not reachable" and the node gets the 10-minute probe cooldown; the pass then waits for a free node of its kind, as before.
+- Live: image llm-scheduler:v116.6-390a09c since 2026-12-14 03:42:06 UTC. Going back: llm-scheduler:v116.5-2c2c798 with programs/0.1.12-pre-v116.6 (and the Docker agents' `potluck-agent-pre-0.1.12-390a09c` containers).
+
+## 0.1.12 scheduler and programs (v116.5) — llama potluck-llama-v0.4.7
+
+- llama potluck-llama-v0.4.7 (bec9b8e0e): speculative drafts roll back in place within the ngram window (change 24); MTP-only profiles keep window 1. Pin commit 2c2c798 changes only `deploy/rpc-build.Dockerfile`.
+- Live from 2026-12-14 01:29:25 UTC. Regression check on qwen4-35b (MTP n1): same tokens and speed as v0.4.6 on the same split. Going back: llm-scheduler:v116.4-74964d6 with programs/0.1.12-pre-v116.5.
+
 ## 0.1.12 scheduler (v116.4) — load-log compute counted per scheduler reservation
 
 - No agent, wire, table or llama change; llama stays potluck-llama-v0.4.6.
