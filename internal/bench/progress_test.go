@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 )
 
 // docOf builds the progress document of a hand-made active run.

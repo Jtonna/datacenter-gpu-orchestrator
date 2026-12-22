@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 // The cell over N x slots is spread by the devices' model buffers, each

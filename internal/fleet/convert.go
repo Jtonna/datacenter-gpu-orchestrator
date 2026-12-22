@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 func gbToMiB(gb float64) int { return int(math.Round(gb * 1024)) }

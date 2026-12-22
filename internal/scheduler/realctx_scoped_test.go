@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
 // scopedTrainedHarness: one console "a" with free MiB, forced_fit_check

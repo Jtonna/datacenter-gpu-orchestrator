@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 // The structured load report: a `load` object on a loading instance and

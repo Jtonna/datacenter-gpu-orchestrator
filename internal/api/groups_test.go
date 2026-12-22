@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/audit"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/groups"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/groups"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 func (e *env) send(method, path, body string) *http.Response {

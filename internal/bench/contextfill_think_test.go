@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 )
 
 // thinksFirst is a model that thinks before it answers unless the request

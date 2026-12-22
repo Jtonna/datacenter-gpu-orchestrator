@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 // The event history (design 9.1): the core appends a history.Event at every

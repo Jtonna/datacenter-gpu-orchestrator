@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // Transcripts (data model step 4): every step that sends prompts saves the

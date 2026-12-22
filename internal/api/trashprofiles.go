@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
 // A profile is refused a model path inside a dot-folder of the models folder

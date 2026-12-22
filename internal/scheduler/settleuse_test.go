@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 // settle_use_mib (B8 F2): what each node gave up one free_average_window

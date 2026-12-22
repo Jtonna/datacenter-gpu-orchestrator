@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // The stats sampler (S3): every PollEvery (2 s, the heartbeat rate) it reads

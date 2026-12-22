@@ -12,13 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fleet"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/startups"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/startups"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // The node view (fleet.View) built from the agents. Remote nodes are the

@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/access"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/audit"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/cfgstore"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/mcpserver"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/usage"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/mcpserver"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/usage"
 )
 
 func accessEnv(t *testing.T) (*env, *mcpserver.Server, *cfgstore.Store) {

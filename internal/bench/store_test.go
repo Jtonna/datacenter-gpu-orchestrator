@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 )
 
 func openTemp(t *testing.T) (*Store, string) {

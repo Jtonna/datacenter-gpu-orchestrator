@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	agentpool "github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
+	agentpool "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // The agents scenario: the status of a scheduler whose machines join through

@@ -3,7 +3,7 @@ package agent
 import (
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
 // A discrete Nvidia device's free figure follows nvidia-smi (the exporter)

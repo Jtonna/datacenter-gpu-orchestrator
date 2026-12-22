@@ -3,8 +3,8 @@ package scheduler
 import (
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 )
 
 // Helpers of the figures measured beside a projection (projresidual.go):

@@ -3,7 +3,7 @@ package scheduler
 import (
 	"context"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 // Answers of Project besides why no pass can run.

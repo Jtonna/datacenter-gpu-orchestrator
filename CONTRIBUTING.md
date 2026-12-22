@@ -1,6 +1,6 @@
 # Contributing
 
-Potluck is the internal name of Mixed Hardware AI Datacenter; the code, folders and commands use it. The Go module path is still `github.com/Jtonna/datacenter-gpu-orchestrator`, the repository's old name.
+Potluck is the internal name of Mixed Hardware AI Datacenter; the code, folders and commands use it. The Go module path is `github.com/Jtonna/mixed-hardware-ai-datacenter`.
 
 ## Build and test
 

@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/audit"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/mcpserver"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/usage"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/mcpserver"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/usage"
 )
 
 // canary is a credential of another provider, as a client sends by habit.

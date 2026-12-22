@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // PhaseOK is the outcome of a phase that did what it should.

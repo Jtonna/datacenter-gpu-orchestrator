@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/usage"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/usage"
 )
 
 type reqFrame struct {

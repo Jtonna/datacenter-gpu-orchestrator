@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 )
 
 // The editors (board bench-editors/editors.html, five states) on the

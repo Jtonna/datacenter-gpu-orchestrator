@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/availability"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/availability"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
 )
 
 // Per-machine availability (UI slice 1a, S3; internal/availability):

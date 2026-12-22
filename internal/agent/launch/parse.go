@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
 // workerStartedRE matches the line rpc-server prints when it starts serving.

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/release"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/progtree"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/release"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/progtree"
 )
 
 // The registration answer names the sha256 of the agent binary Potluck

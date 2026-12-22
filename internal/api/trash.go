@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/audit"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/cfgstore"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/cfgsvc"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/modelfiles"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgsvc"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelfiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // Models slice 3: delete a model file to the trash, and restore it.

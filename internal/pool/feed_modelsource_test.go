@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
 // The feed's model_source keeps the registration's target after the first

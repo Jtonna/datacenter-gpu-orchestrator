@@ -1,7 +1,7 @@
 package pool
 
 import (
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
 // TierNoMatch is a zone's tier_reason when no configured tier matches it.

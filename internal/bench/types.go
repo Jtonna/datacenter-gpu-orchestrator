@@ -9,7 +9,7 @@ import (
 	"errors"
 	"sort"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 )
 
 // Item sources: where a benchmark or suite came from.

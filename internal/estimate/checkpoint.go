@@ -1,6 +1,6 @@
 package estimate
 
-import "github.com/Jtonna/datacenter-gpu-orchestrator/internal/gguf"
+import "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
 
 // Ckpt is the size of one context checkpoint of a model: the copy of a
 // slot's state the model server keeps in the HOST process's memory (up to

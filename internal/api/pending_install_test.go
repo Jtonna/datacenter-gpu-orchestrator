@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	agentdeploy "github.com/Jtonna/datacenter-gpu-orchestrator/deploy/agent"
+	agentdeploy "github.com/Jtonna/mixed-hardware-ai-datacenter/deploy/agent"
 )
 
 // installRun runs the install script made for zone z at host on a fake

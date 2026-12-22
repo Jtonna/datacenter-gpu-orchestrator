@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
 // b162acdModelMigrations is how many model_migrations steps the image before

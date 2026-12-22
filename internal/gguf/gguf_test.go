@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
 func TestReadValid(t *testing.T) {

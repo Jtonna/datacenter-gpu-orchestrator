@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/usage"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/usage"
 )
 
 // peakCycles is GET /api/needs peak_cycles: how many load-to-unload cycles

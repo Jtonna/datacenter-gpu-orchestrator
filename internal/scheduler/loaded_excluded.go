@@ -3,7 +3,7 @@ package scheduler
 import (
 	"context"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
 // LoadedOnExcluded lists the instances running now on a node that cfg's

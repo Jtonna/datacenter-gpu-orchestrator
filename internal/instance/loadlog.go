@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // maxLineBytes bounds one buffered output line; longer lines are cut.

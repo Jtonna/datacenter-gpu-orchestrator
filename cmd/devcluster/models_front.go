@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/api"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/api"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 )
 
 // The model catalog in the scripted and recorded scenarios. GET /api/models,

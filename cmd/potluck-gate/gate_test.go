@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/harness"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/progtree"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/progtree"
 )
 
 func TestScanLog(t *testing.T) {

@@ -21,7 +21,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
 // AgentFolder is the folder that holds the agent binaries and the starter.

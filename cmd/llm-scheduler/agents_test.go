@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/harness"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/progtree"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/progtree"
 )
 
 // The same-build rule (agent contract 5.1) against fakellama's --version.

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 )
 
 // importSeed makes a database with two profiles (import-config), as a

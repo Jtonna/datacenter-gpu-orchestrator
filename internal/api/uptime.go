@@ -6,9 +6,9 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/availability"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/groups"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/availability"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/groups"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
 )
 
 // GET /api/nodes/uptime?days=7: uptime over the last days (1 to 90,

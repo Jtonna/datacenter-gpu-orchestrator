@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // Error is a request-level failure with the HTTP status to answer.

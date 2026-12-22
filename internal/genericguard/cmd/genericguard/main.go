@@ -14,7 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/genericguard"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/genericguard"
 )
 
 func staged(path string) ([]byte, error) {

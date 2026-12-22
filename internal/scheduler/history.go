@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fleet"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 )
 
 // Event history (design 9.1). The core never writes anything: at the points

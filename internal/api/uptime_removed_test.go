@@ -3,8 +3,8 @@ package api
 import (
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/availability"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/groups"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/availability"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/groups"
 )
 
 // A removed machine has no uptime: it is not in zones[], its seconds are

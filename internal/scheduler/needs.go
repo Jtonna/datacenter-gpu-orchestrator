@@ -4,18 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/release"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/release"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/llamaflags"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/llamaflags"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // Learned needs across a restart (design 7.2a). What a load measured, or what

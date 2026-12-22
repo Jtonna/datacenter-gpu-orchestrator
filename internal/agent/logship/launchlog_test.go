@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/launch"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/runner"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/launch"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/runner"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
 // The test binary doubles as a launch that writes as fast as it can.

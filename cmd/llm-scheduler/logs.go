@@ -5,11 +5,11 @@ import (
 	"os"
 	"strings"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/api"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logrelay"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/selflog"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/api"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logrelay"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/selflog"
 )
 
 // envLogsStoreURL is the address at which Potluck reaches the log store

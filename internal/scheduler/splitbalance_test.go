@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 var errTestNoModel = errors.New("test: model not readable")

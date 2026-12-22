@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 )
 
 // Models slice 1 (M1, read additions): ttl_s on every profile row of

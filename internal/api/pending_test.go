@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	agentdeploy "github.com/Jtonna/datacenter-gpu-orchestrator/deploy/agent"
+	agentdeploy "github.com/Jtonna/mixed-hardware-ai-datacenter/deploy/agent"
 )
 
 // A zone made before its machine: the served script fills in Potluck's

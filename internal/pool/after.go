@@ -3,7 +3,7 @@ package pool
 import (
 	"sync"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // Work that must not run under p.mu: writes to the start-up store and

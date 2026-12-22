@@ -1,4 +1,4 @@
-module github.com/Jtonna/datacenter-gpu-orchestrator
+module github.com/Jtonna/mixed-hardware-ai-datacenter
 
 go 1.25
 

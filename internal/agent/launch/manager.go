@@ -22,10 +22,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/osx"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/runner"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/modelpath"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/osx"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/runner"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
 
 // Gate is what the rest of the agent tells the launch manager for its checks.

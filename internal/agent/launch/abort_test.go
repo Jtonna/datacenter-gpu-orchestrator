@@ -3,7 +3,7 @@ package launch
 import (
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
 // The fork's file-load timeout is a GGML_ABORT: its line carries a

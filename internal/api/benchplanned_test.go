@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/mcpserver"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/mcpserver"
 )
 
 // A planned or blocked scenario is a suite with a status and a reason and no

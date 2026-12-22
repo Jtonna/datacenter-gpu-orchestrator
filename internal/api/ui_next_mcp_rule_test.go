@@ -3,7 +3,7 @@ package api
 import (
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/mcpserver"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/mcpserver"
 )
 
 // The fixture's GET /api/mcp/tools carries the same group notes as the

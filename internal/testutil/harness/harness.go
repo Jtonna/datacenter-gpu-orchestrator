@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ports"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ports"
 )
 
 var (

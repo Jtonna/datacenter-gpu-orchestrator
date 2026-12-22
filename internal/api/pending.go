@@ -15,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	agentdeploy "github.com/Jtonna/datacenter-gpu-orchestrator/deploy/agent"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/audit"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	agentdeploy "github.com/Jtonna/mixed-hardware-ai-datacenter/deploy/agent"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // Create new zone (Zones-Create): a pending zone is a name (and a group)

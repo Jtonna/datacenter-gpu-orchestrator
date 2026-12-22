@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 )
 
 const coldLoadRecipe = `{"id":"cold-load","name":"Cold load","inputs":{"ctx":8192,"placement":"any:2"},

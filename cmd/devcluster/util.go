@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/proxy"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/proxy"
 )
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

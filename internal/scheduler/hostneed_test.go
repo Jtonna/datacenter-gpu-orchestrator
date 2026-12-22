@@ -3,7 +3,7 @@ package scheduler
 import (
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // The instance's node list shows the host node's own device share as a

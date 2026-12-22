@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/estimate"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/gguf"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/estimate"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
 )
 
 // modelCkpts sizes each profile's checkpoint by its name.

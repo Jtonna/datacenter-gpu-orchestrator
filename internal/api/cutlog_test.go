@@ -5,7 +5,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/proxy"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/proxy"
 )
 
 // The request log's sentence for a request a forced unload cut is the reason

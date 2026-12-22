@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/modelname"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelname"
 )
 
 type rowWatch struct{ rows []Request }

@@ -3,7 +3,7 @@ package instance
 import (
 	"sync"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // ring keeps the last n lines added. Safe for concurrent use.

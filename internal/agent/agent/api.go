@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/filecache"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/launch"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/filecache"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/launch"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
 // ReasonNotCurrent answers a stop of an id that is not the current launch.

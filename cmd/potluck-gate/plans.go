@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ports"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ports"
 )
 
 const plansUsage = `potluck-gate plans: every profile's plan under two builds, on the same data.

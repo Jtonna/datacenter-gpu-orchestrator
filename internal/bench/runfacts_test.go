@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 )
 
 // Benchmarks slice 2 (B1, B2, B3): the run list carries what the boards draw

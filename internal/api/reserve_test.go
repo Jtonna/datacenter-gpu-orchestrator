@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // planMemoryKeys and planMemoryNodeKeys are the memory section of a plan

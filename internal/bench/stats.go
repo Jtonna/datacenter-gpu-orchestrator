@@ -5,7 +5,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 )
 
 // Summarize returns mean, median, min, max and the sample standard deviation

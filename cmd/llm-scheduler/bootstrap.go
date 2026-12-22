@@ -4,7 +4,7 @@ import (
 	"flag"
 	"os"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
 // Environment variables for the bootstrap values; a flag wins over its variable.

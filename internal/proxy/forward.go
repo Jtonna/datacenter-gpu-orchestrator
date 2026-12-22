@@ -1,7 +1,7 @@
 package proxy
 
 import (
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 	"math"
 
 	"bytes"

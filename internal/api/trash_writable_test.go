@@ -3,7 +3,7 @@ package api
 import (
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/modelfiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelfiles"
 )
 
 // models_writable: whether the models folder can be written, read without
