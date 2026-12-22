@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 // uiExec runs scripts/ui-exec.mjs under node with these cases: it executes

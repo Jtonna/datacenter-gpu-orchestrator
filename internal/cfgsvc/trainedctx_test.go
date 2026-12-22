@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/cfgstore"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
 // A write that sets a ctx above the model's trained context is refused

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 // Loads, plans and statuses that do not use a chosen-zones load are as

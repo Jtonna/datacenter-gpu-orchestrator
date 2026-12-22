@@ -19,8 +19,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // FillResult is what a context_fill phase filled and read.

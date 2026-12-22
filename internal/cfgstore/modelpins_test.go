@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 )
 
 // Models slice 2: pins live in model_pins under their own ledger

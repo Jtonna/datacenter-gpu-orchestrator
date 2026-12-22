@@ -9,12 +9,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/gguf"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/modelpath"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // Clock is the time source of the scheduler. The core only calls Now; the

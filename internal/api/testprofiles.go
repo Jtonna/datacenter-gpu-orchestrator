@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"sort"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 )
 
 // GET /api/profiles/test (observe): the Test profiles page (profiles plan,

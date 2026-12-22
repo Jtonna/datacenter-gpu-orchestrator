@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/audit"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/usage"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/usage"
 )
 
 // Run and Cancel from the Benchmarks pages (release v88).

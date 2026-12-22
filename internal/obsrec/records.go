@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logschema"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/usage"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/usage"
 )
 
 // Local names Potluck's own machine on records that are about the fleet or

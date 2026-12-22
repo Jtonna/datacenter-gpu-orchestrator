@@ -15,9 +15,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/access"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/audit"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/cfgstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 )
 
 // MCP access keys (design 9.6; the MCP page). Access is open: the web UI and

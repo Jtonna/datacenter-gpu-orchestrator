@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 )
 
 // selfCheckLoad loads e of projectedDevHarness (2000 model + 400 context +

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
 )
 
 // A pending zone never takes a name or id Potluck already knows: an active

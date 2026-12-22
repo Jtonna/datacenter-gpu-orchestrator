@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/audit"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
 )
 
 // auditRec is a recorder that remembers every call.

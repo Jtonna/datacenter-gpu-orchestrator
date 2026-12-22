@@ -16,20 +16,20 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/docs"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/api"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/audit"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/cfgstore"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/cfgsvc"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fleet"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/mcpserver"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/fakefleet"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/docs"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/api"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgsvc"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/mcpserver"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/fakefleet"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
 // cluster is the REAL server underneath the harness, wired as
@@ -72,7 +72,7 @@ const devVersion = "0.1.0-devcluster"
 func moduleRoot() (string, error) {
 	isRoot := func(dir string) bool {
 		b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-		return err == nil && bytes.Contains(b, []byte("module github.com/Jtonna/datacenter-gpu-orchestrator"))
+		return err == nil && bytes.Contains(b, []byte("module github.com/Jtonna/mixed-hardware-ai-datacenter"))
 	}
 	if wd, err := os.Getwd(); err == nil {
 		for d := wd; ; d = filepath.Dir(d) {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 )
 
 // Reports (data model step 4) are made by fixed templates from the recorded

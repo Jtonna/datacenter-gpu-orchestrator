@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // DefaultLogKeep is how many child log files are kept when LogKeep is unset.

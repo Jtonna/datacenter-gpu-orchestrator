@@ -57,8 +57,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/fakeagent"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/fakeagent"
 )
 
 // Node is one fake agent, as nodes.json lists it.

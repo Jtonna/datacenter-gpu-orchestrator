@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/availability"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/cfgstore"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/availability"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // Zone facts on each node entry of GET /api/nodes and of /api/status's

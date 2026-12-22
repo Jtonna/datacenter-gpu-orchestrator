@@ -22,14 +22,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/hw"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/launch"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/modelsrc"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/osx"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/runner"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/agenttest"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ports"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/hw"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/launch"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/modelsrc"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/osx"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/runner"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agenttest"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ports"
 )
 
 func TestMain(m *testing.M) {

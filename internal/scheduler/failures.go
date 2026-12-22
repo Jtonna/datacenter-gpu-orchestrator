@@ -6,9 +6,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/fleet"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 )
 
 // quarantine is design 8.4: 30 s, doubling per repeat up to 10 min.

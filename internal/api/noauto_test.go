@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // CR-9 review, C: GET and PUT /api/config/no-auto-nodes, in the style of

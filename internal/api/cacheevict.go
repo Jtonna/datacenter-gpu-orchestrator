@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/filecache"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/proxy"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/filecache"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/proxy"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // localCacheMu makes the scheduler machine's evictions one at a time.

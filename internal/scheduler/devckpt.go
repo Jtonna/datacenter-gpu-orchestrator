@@ -3,8 +3,8 @@ package scheduler
 import (
 	"strconv"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/llamaflags"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/llamaflags"
 )
 
 // Context checkpoints kept on the devices (llama --ctx-checkpoints-device N,

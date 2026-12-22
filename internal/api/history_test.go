@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 )
 
 func openStore(t *testing.T, mod ...func(*history.Options)) *history.Store {

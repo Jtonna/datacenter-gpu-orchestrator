@@ -4,8 +4,8 @@ import (
 	"context"
 	"sort"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
 )
 
 // tierZone is one entry of GET /api/config/tiers tier_zones, in the order of

@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/needstore"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/placer"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 // The reported case (design 0): a model whose stored layers run more than

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/access"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
 var updateDocs = flag.Bool("update-docs", false, "rewrite the access table in docs/runbook.md from routeScopes")

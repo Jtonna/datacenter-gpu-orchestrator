@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
 // The ring drops its oldest lines first, of whatever key, and the next batch

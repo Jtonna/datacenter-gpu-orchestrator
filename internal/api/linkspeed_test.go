@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 )
 
 func loadEvent(ts int64, profile, outcome string, loadS float64, detail any) history.Event {

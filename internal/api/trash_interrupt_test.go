@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/cfgstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 )
 
 // Models slice 3, Ruling 1: a delete with interrupt: true force unloads the

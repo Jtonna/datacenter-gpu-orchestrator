@@ -3,7 +3,7 @@ package api
 import (
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/access"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
 )
 
 // GET /api/bench/compare?a=<run>&b=<run>: two runs side by side

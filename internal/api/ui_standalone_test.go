@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
 // The UI words the two memberships with the same table as the scheduler, so

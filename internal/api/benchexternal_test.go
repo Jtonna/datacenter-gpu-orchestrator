@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 )
 
 const extBody = `{"id":"ctx-1","title":"Context scaling","note":"synthetic",

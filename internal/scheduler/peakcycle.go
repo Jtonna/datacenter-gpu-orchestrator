@@ -1,6 +1,6 @@
 package scheduler
 
-import "github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+import "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 
 // Per-cycle peaks, collected only. The scheduler keeps one stored peak per
 // placement (reserve.go): a normal cycle replaces it, so the spread of peaks

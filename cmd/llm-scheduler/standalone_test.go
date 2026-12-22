@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
 // syncBuf is a log sink that the scheduler's goroutines and the test share.

@@ -5,7 +5,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/osx"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/osx"
 )
 
 // DefaultLogCap is the launch log cap (contract 6.1): when the kept part is

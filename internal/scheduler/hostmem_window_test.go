@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/estimate"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/gguf"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/estimate"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // gemma4Cell is Gemma 4 12B's proven bound at f16: 320.00 MiB.

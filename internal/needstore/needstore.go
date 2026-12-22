@@ -26,7 +26,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/llamaflags"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/llamaflags"
 )
 
 // DB is what the store needs from the scheduler database (bench.Store): the

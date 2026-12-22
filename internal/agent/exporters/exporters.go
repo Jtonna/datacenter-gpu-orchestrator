@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/runner"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/stats"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/runner"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/stats"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
 // UnitName returns the unit (or child) name of an exporter.

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 )
 
 var t0 = time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC)

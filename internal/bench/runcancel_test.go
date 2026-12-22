@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 )
 
 // Run and Cancel from the Benchmarks pages: who started a run and why, who

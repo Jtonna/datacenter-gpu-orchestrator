@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/llamaflags"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/modelpath"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/llamaflags"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
 
 // BuildOptions are the policy values the command builder needs besides the

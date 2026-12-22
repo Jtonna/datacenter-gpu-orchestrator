@@ -1,6 +1,6 @@
 package scheduler
 
-import "github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+import "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 
 // serverOff reports whether the scheduler's own machine is
 // switched off: its node is excluded by config (exclude_nodes) or paused

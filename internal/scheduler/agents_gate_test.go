@@ -3,7 +3,7 @@ package scheduler
 import (
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 // A node the view lists as not placeable (programs not verified, model source

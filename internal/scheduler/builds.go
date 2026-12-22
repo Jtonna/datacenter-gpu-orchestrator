@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/release"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/release"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // Trust in stored needs depends on two llama builds: the host program's and

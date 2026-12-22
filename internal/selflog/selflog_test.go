@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/instance"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logrelay"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/agenttest"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logrelay"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agenttest"
 )
 
 // helperEnv makes the test binary a child that writes output and exits.

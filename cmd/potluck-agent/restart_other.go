@@ -2,6 +2,6 @@
 
 package main
 
-import "github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/osx"
+import "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/osx"
 
 func restartExec(exe string) error { return osx.ErrUnsupported }

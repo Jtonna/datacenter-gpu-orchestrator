@@ -30,17 +30,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/agent"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/busyfile"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/filecache"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/hw"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/identity"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/launch"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/modelsrc"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/osx"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/runner"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/startup"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/agent"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/busyfile"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/filecache"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/hw"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/identity"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/launch"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/modelsrc"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/osx"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/runner"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/startup"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
 // Release is the agent's release (agentproto.Release); it can be set at

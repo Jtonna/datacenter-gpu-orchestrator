@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 // The stable order (Request.EqualMiB above 0).

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/harness"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
 )
 
 func TestMain(m *testing.M) {

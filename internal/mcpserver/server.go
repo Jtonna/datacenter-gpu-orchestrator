@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/access"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
 )
 
 // Protocol versions this server speaks, newest first. initialize answers with

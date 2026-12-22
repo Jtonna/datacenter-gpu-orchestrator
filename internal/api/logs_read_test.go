@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/config"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/logrelay"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/selflog"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logrelay"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/selflog"
 )
 
 // The read side on the real API: the store's pages and the query pass

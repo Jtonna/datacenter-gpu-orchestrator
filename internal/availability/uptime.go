@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/usage"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/usage"
 )
 
 // Uptime over a window of days (the Zones page's "Uptime, 7 days"), per

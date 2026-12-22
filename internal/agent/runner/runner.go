@@ -11,7 +11,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/osx"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/osx"
 )
 
 // Spec describes one process to start.

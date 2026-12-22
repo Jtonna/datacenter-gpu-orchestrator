@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/hw"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/osx"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/agenttest"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/hw"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/osx"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agenttest"
 )
 
 // CR-9: the agent reports its watchdog floor at registration and in every

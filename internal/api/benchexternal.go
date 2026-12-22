@@ -4,7 +4,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 )
 
 // External result sets: benchmark results produced outside the bench runner,

@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/modelpath"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
 
 // DefaultMinGap is the shortest time between two evictions on one machine.

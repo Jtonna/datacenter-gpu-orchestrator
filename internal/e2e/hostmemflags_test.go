@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agentproto"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/agenttest"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/fakeagent"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/progtree"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agenttest"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/fakeagent"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/progtree"
 )
 
 // p33: a profile's --ctx-checkpoints and --cache-ram in extra_args are

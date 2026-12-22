@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/gguf"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
 func TestContextCache_TrainedCtx(t *testing.T) {

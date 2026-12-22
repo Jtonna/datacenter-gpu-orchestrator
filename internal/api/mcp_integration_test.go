@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/mcpserver"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/mcpserver"
 )
 
 // The MCP tools run through the real REST handler of a real scheduler on

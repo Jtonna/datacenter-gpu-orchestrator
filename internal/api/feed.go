@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/pool"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // The node feed: GET /api/nodes, for a reader outside Potluck (a dashboard

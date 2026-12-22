@@ -3,7 +3,7 @@ package gguf_test
 import (
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/ggufgen"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
 // The need estimate's KV cache counts only the trunk's attention layers, as

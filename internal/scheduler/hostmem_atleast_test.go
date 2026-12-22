@@ -3,9 +3,9 @@ package scheduler
 import (
 	"testing"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/core"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/estimate"
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/gguf"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/estimate"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
 )
 
 // When the checkpoint size is unknown the figure is a floor, never a

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/testutil/fakefleet"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/fakefleet"
 )
 
 // Recovery requests end to end: the real llm-scheduler binary, the fake fleet

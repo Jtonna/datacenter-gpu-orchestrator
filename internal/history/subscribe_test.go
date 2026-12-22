@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 func TestSubscribeSeesEveryRecordedEventInOrder(t *testing.T) {

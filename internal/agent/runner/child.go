@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Jtonna/datacenter-gpu-orchestrator/internal/agent/osx"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/osx"
 )
 
 // Child runs processes as children of the agent (Docker install). The
