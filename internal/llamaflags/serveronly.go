@@ -72,10 +72,15 @@ func StripCheckpointCost(args []string) []string {
 // otherModelFile lists the flags that load a second file beside the model
 // (a projector, a draft model, an adapter, a vocoder). The projection's
 // plausibility rule compares the model buffers with the model file alone,
-// so a profile that carries one of these gets no projection.
+// so a profile that carries one of these gets no projection. It holds every
+// alias the llama fork's common/arg.cpp gives these options, including its
+// own --spec-draft-* spellings and the two server presets that set a draft
+// model; the vocoder flags are upstream spellings the fork does not have.
 var otherModelFile = []string{
 	"-mm", "--mmproj", "-mmu", "--mmproj-url",
-	"-md", "--model-draft", "-hfd", "-hfrd", "--hf-repo-draft",
+	"-md", "--model-draft", "--spec-draft-model",
+	"-hfd", "-hfrd", "--hf-repo-draft", "--spec-draft-hf",
+	"--fim-qwen-7b-spec", "--fim-qwen-14b-spec",
 	"--lora", "--lora-scaled", "--control-vector", "--control-vector-scaled",
 	"-mv", "--model-vocoder", "-hfv", "--hf-repo-v",
 }
