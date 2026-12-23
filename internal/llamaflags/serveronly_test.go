@@ -40,3 +40,40 @@ func TestOtherModelFileAndFitFlag(t *testing.T) {
 		t.Fatalf("got %q", f)
 	}
 }
+
+// Every alias of a flag that loads a second model file is caught, in both
+// the two-argument and the "=" form.
+func TestOtherModelFileAliases(t *testing.T) {
+	for _, flag := range []string{
+		"-mm", "--mmproj", "-mmu", "--mmproj-url",
+		"-md", "--model-draft", "--spec-draft-model",
+		"-hfd", "-hfrd", "--hf-repo-draft", "--spec-draft-hf",
+		"--lora", "--lora-scaled", "--control-vector", "--control-vector-scaled",
+		"-mv", "--model-vocoder", "-hfv", "--hf-repo-v",
+	} {
+		t.Run(flag, func(t *testing.T) {
+			if f := OtherModelFile([]string{"--threads", "4", flag, "x.gguf"}); f != flag {
+				t.Fatalf("two-argument form: got %q", f)
+			}
+			if f := OtherModelFile([]string{flag + "=x.gguf"}); f != flag+"=x.gguf" {
+				t.Fatalf("= form: got %q", f)
+			}
+		})
+	}
+	// The presets take no value.
+	for _, flag := range []string{"--fim-qwen-7b-spec", "--fim-qwen-14b-spec"} {
+		t.Run(flag, func(t *testing.T) {
+			if f := OtherModelFile([]string{"--threads", "4", flag}); f != flag {
+				t.Fatalf("got %q", f)
+			}
+		})
+	}
+	// Draft settings that load no file are not caught.
+	for _, flag := range []string{"--spec-draft-ngl", "--spec-draft-n-max", "--spec-type", "--spec-draft-device"} {
+		t.Run(flag, func(t *testing.T) {
+			if f := OtherModelFile([]string{flag, "1"}); f != "" {
+				t.Fatalf("got %q", f)
+			}
+		})
+	}
+}
