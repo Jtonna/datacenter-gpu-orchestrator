@@ -854,7 +854,8 @@ table.runs{width:100%;border-collapse:collapse;position:relative} /* relative: a
 .rpc-n{flex:0 0 auto;max-width:100%}
 .rpc-m{flex:0 1 auto}
 /* the Requests table scrolls inside its card when the figures alone are wider (a phone) */
-.rq-scroll{overflow-x:auto;container-type:inline-size}
+.rq-scroll{overflow-x:auto}
+.rq-scroll{container-type:inline-size}
 /* a card narrower than the headers on one line (1280 px with the menu open: "Client" was 17 px past the card):
    the headers wrap at their spaces ("Tokens / out"), so every column fits and no cell's text is cut further */
 @container (max-width:1040px){.rq-scroll .runs th{white-space:normal}}
